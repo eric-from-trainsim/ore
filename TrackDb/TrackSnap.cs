@@ -1,0 +1,288 @@
+// ORE - Other Route Editor
+// File: TrackDb/TrackSnap.cs
+// Licensed under the GNU General Public License v3 or later, in line with Open Rails.
+//
+// Change history:
+//   2026-12-18 13:50 UTC  Created (P3 track laying). Piece ends and end-to-end snapping:
+//                           Ends()      every end of a piece layout, facing outward (away from the piece)
+//                           OpenEnds()  ends of a set of pieces that no other end meets within the join gap; this
+//                                       covers TDB end nodes, open junction pins and pieces not in the database alike
+//                           Nearest()   the open end nearest a place (horizontal distance), track or road only
+//                           Solve()     the pose that puts end N of a new piece exactly on a target end, facing
+//                                       away from it, with the target's grade (or level).
+//                                       Solved numerically on the real
+//                                       layout, so the .w QDirection conventions can't be got wrong.
+//                           MstsRotation() heading / pitch / roll in degrees -> .w QDirection quaternion, the same
+//                                       conversion the editor uses for placed objects.
+//   2026-12-18 14:11 UTC  Components(): which pieces are connected (ends meeting within the join gap), so laying a piece that
+//                         joins two ends of one network can warn about a loop (user: loops allowed, warned).
+//   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Microsoft.Xna.Framework;
+
+namespace ORE.TrackDb
+{
+    /// <summary>One end of a track piece. Outward faces away from the piece (the way new track would leave it).</summary>
+    public struct PieceEnd
+    {
+        public PieceKey Piece;
+        public int End;
+        public TrackPose Outward;
+        public bool IsRoad;
+        /// <summary>True when the end belongs to a junction (two or more paths start there).</summary>
+        public bool AtJunction;
+        public override string ToString() => Piece + " end " + End;
+    }
+
+    /// <summary>Result of Solve: where the new piece goes.</summary>
+    public struct SnapPose
+    {
+        public int TileX, TileZ;
+        public Vector3 Position;
+        /// <summary>Heading (compass degrees, clockwise), pitch and roll in degrees, as the editor's PlacePose.</summary>
+        public Vector3 Hpr;
+        /// <summary>The attached end after solving, and how far off it ended (metres, degrees), for the log.</summary>
+        public float ErrorM, ErrorDeg;
+    }
+
+    public static class TrackSnap
+    {
+        /// <summary>.w QDirection for heading/pitch/roll in degrees (same as the editor's QDirectionOf).</summary>
+        public static Quaternion MstsRotation(Vector3 hprDeg)
+        {
+            var r = hprDeg * (float)(Math.PI / 180);
+            var q = Quaternion.CreateFromYawPitchRoll(-r.X, r.Y, r.Z);
+            return new Quaternion(q.X, q.Y, -q.Z, q.W);
+        }
+
+        /// <summary>Every end of a layout, outward. A junction's shared start is listed once.</summary>
+        public static List<PieceEnd> Ends(PieceLayout layout)
+        {
+            var result = new List<PieceEnd>();
+            if (layout?.Piece == null) return result;
+            var seen = new HashSet<int>();
+            var junctionEnds = new HashSet<int>(layout.Junctions.Select(j => j.End));
+            foreach (var path in layout.Paths)
+            {
+                if (path.Count == 0) continue;
+                var first = path[0];
+                var last = path[path.Count - 1];
+                if (seen.Add(first.EndFrom))
+                    result.Add(new PieceEnd { Piece = layout.Piece.Key, End = first.EndFrom, Outward = TrackGeometry.Reverse(first.Start), IsRoad = layout.Piece.IsRoad, AtJunction = junctionEnds.Contains(first.EndFrom) });
+                if (seen.Add(last.EndTo))
+                    result.Add(new PieceEnd { Piece = layout.Piece.Key, End = last.EndTo, Outward = last.End, IsRoad = layout.Piece.IsRoad, AtJunction = junctionEnds.Contains(last.EndTo) });
+            }
+            return result;
+        }
+
+        static (long, long) Cell(in TrackPose p, float size) =>
+            ((long)Math.Floor((p.TileX * (double)TrackGeometry.TileSize + p.P.X) / size), (long)Math.Floor((p.TileZ * (double)TrackGeometry.TileSize + p.P.Z) / size));
+
+        /// <summary>Ends that no other end meets within gap metres (horizontal and vertical).</summary>
+        public static List<PieceEnd> OpenEnds(IEnumerable<PieceLayout> layouts, float gap = 0.19f)
+        {
+            var all = layouts.Where(l => l != null && l.Problem == null).SelectMany(Ends).ToList();
+            var cells = new Dictionary<(long, long), List<int>>();
+            const float size = 4f;
+            for (var i = 0; i < all.Count; i++)
+            {
+                var c = Cell(all[i].Outward, size);
+                if (!cells.TryGetValue(c, out var list)) cells[c] = list = new List<int>();
+                list.Add(i);
+            }
+            var result = new List<PieceEnd>();
+            for (var i = 0; i < all.Count; i++)
+            {
+                var (cx, cz) = Cell(all[i].Outward, size);
+                var met = false;
+                for (var dx = -1; dx <= 1 && !met; dx++)
+                    for (var dz = -1; dz <= 1 && !met; dz++)
+                        if (cells.TryGetValue((cx + dx, cz + dz), out var list))
+                            foreach (var j in list)
+                            {
+                                if (j == i || all[j].IsRoad != all[i].IsRoad) continue;
+                                if (all[j].Piece == all[i].Piece && all[j].End == all[i].End) continue;
+                                if (TrackGeometry.Distance(all[i].Outward, all[j].Outward) <= gap) { met = true; break; }
+                            }
+                if (!met) result.Add(all[i]);
+            }
+            return result;
+        }
+
+        /// <summary>Connected groups of pieces: ends of the same kind meeting within gap join their pieces. Piece -> group number.</summary>
+        public static Dictionary<PieceKey, int> Components(IEnumerable<PieceLayout> layouts, float gap = 0.19f)
+        {
+            var all = layouts.Where(l => l != null && l.Problem == null).SelectMany(Ends).ToList();
+            var parent = new Dictionary<PieceKey, PieceKey>();
+            PieceKey Find(PieceKey k)
+            {
+                while (!parent[k].Equals(k)) { parent[k] = parent[parent[k]]; k = parent[k]; }
+                return k;
+            }
+            foreach (var e in all) if (!parent.ContainsKey(e.Piece)) parent[e.Piece] = e.Piece;
+            const float size = 4f;
+            var cells = new Dictionary<(long, long), List<int>>();
+            for (var i = 0; i < all.Count; i++)
+            {
+                var c = Cell(all[i].Outward, size);
+                if (!cells.TryGetValue(c, out var list)) cells[c] = list = new List<int>();
+                list.Add(i);
+            }
+            for (var i = 0; i < all.Count; i++)
+            {
+                var (cx, cz) = Cell(all[i].Outward, size);
+                for (var dx = -1; dx <= 1; dx++)
+                    for (var dz = -1; dz <= 1; dz++)
+                        if (cells.TryGetValue((cx + dx, cz + dz), out var list))
+                            foreach (var j in list)
+                            {
+                                if (j <= i || all[j].IsRoad != all[i].IsRoad || all[j].Piece.Equals(all[i].Piece)) continue;
+                                if (TrackGeometry.Distance(all[i].Outward, all[j].Outward) > gap) continue;
+                                var a = Find(all[i].Piece);
+                                var b = Find(all[j].Piece);
+                                if (!a.Equals(b)) parent[a] = b;
+                            }
+            }
+            var groups = new Dictionary<PieceKey, int>();
+            var numbers = new Dictionary<PieceKey, int>();
+            foreach (var k in parent.Keys.ToList())
+            {
+                var root = Find(k);
+                if (!numbers.TryGetValue(root, out var n)) numbers[root] = n = numbers.Count;
+                groups[k] = n;
+            }
+            return groups;
+        }
+
+        /// <summary>The open end nearest place within radius (horizontal distance), of the same kind (track or road).</summary>
+        public static PieceEnd? Nearest(IEnumerable<PieceEnd> ends, in TrackPose place, float radius, bool road)
+        {
+            PieceEnd? best = null;
+            var bestD = radius;
+            foreach (var e in ends)
+            {
+                if (e.IsRoad != road) continue;
+                var d = TrackGeometry.Delta(place, e.Outward);
+                var h = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z);
+                if (h <= bestD) { bestD = h; best = e; }
+            }
+            return best;
+        }
+
+        /// <summary>How many distinct ends a piece has (what X cycles through).</summary>
+        public static int EndCount(TrackPiece proto, TsectionCatalog catalog)
+        {
+            var piece = Copy(proto, 0, 0, Vector3.Zero, Vector3.Zero);
+            return Ends(TrackPieces.Layout(piece, catalog)).Count;
+        }
+
+        static TrackPiece Copy(TrackPiece proto, int tileX, int tileZ, Vector3 position, Vector3 hprDeg)
+        {
+            var piece = new TrackPiece
+            {
+                Key = new PieceKey(tileX, tileZ, -1),
+                FileName = proto.FileName,
+                ShapeIndex = proto.ShapeIndex,
+                IsDynamic = proto.IsDynamic,
+                IsRoad = proto.IsRoad,
+                Position = position,
+                Rotation = MstsRotation(hprDeg),
+            };
+            piece.DynamicSections.AddRange(proto.DynamicSections);
+            return piece;
+        }
+
+        /// <summary>The end (by index into Ends) of proto placed at tile/position/hpr, facing into the piece.</summary>
+        static bool InwardEnd(TrackPiece proto, TsectionCatalog catalog, int tileX, int tileZ, Vector3 position, Vector3 hpr, int endIndex, out TrackPose inward)
+        {
+            inward = default;
+            var layout = TrackPieces.Layout(Copy(proto, tileX, tileZ, position, hpr), catalog);
+            if (layout.Problem != null) return false;
+            var ends = Ends(layout);
+            if (ends.Count == 0) return false;
+            inward = TrackGeometry.Reverse(ends[((endIndex % ends.Count) + ends.Count) % ends.Count].Outward);
+            return true;
+        }
+
+        /// <summary>Pitch (radians, MSTS AX convention) of a grade: AX = -asin(rise per metre along).</summary>
+        static float Wrap(float a) => MathHelper.WrapAngle(a);
+
+        /// <summary>
+        /// Pose that puts end endIndex of proto on target, facing away from it (along target.Outward). With matchGrade
+        /// the piece takes the target's grade; without, it is level (gradeAx = 0) unless a grade is given.
+        /// </summary>
+        public static bool Solve(TrackPiece proto, TsectionCatalog catalog, int endIndex, in TrackPose target, bool matchGrade, out SnapPose result, float? gradeAx = null)
+        {
+            result = default;
+            var wantAy = target.AY;
+            var wantAx = gradeAx ?? (matchGrade ? target.AX : 0f);
+            var hpr = Vector3.Zero;
+            var tileX = target.TileX;
+            var tileZ = target.TileZ;
+            var position = Vector3.Zero;
+            // Heading and pitch: a few Newton steps with finite differences on the real layout.
+            for (var iteration = 0; iteration < 6; iteration++)
+            {
+                if (!InwardEnd(proto, catalog, tileX, tileZ, position, hpr, endIndex, out var e)) return false;
+                var dAy = Wrap(wantAy - e.AY);
+                var dAx = Wrap(wantAx - e.AX);
+                if (Math.Abs(dAy) < 1e-6 && Math.Abs(dAx) < 1e-6) break;
+                const float h = 0.001f;   // degrees
+                if (!InwardEnd(proto, catalog, tileX, tileZ, position, hpr + new Vector3(h, 0, 0), endIndex, out var eh)) return false;
+                if (!InwardEnd(proto, catalog, tileX, tileZ, position, hpr + new Vector3(0, h, 0), endIndex, out var ep)) return false;
+                // Jacobian of (AY, AX) by (heading deg, pitch deg).
+                var a11 = Wrap(eh.AY - e.AY) / h; var a21 = Wrap(eh.AX - e.AX) / h;
+                var a12 = Wrap(ep.AY - e.AY) / h; var a22 = Wrap(ep.AX - e.AX) / h;
+                var det = a11 * a22 - a12 * a21;
+                if (Math.Abs(det) < 1e-12)
+                {
+                    // Only the heading can be solved (e.g. a vertical end); fall back to heading alone.
+                    if (Math.Abs(a11) < 1e-12) return false;
+                    hpr.X += dAy / a11;
+                }
+                else
+                {
+                    hpr.X += (a22 * dAy - a12 * dAx) / det;
+                    hpr.Y += (-a21 * dAy + a11 * dAx) / det;
+                }
+                hpr.X = (hpr.X % 360f + 360f) % 360f;
+            }
+            // Position: move the piece so the end sits on the target.
+            if (!InwardEnd(proto, catalog, tileX, tileZ, position, hpr, endIndex, out var placed)) return false;
+            var shift = TrackGeometry.Delta(placed, target);
+            var at = TrackGeometry.Normalize(new TrackPose(tileX, tileZ, position + shift, 0, 0, 0));
+            if (!InwardEnd(proto, catalog, at.TileX, at.TileZ, at.P, hpr, endIndex, out var check)) return false;
+            result = new SnapPose
+            {
+                TileX = at.TileX,
+                TileZ = at.TileZ,
+                Position = at.P,
+                Hpr = hpr,
+                ErrorM = TrackGeometry.Distance(check, target),
+                ErrorDeg = MathHelper.ToDegrees(Math.Abs(Wrap(check.AY - wantAy)) + Math.Abs(Wrap(check.AX - wantAx))),
+            };
+            return true;
+        }
+
+        /// <summary>The tiles a placed piece touches (its section ends and midpoints).</summary>
+        public static HashSet<(int, int)> TilesTouched(PieceLayout layout)
+        {
+            var tiles = new HashSet<(int, int)>();
+            foreach (var s in layout.Segments)
+            {
+                tiles.Add((s.Start.TileX, s.Start.TileZ));
+                tiles.Add((s.End.TileX, s.End.TileZ));
+                var length = s.Length;
+                for (var d = 5f; d < length; d += 5f)
+                {
+                    var p = TrackGeometry.Advance(s.Start, s.Geom, d);
+                    tiles.Add((p.TileX, p.TileZ));
+                }
+            }
+            return tiles;
+        }
+    }
+}

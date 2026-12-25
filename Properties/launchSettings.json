@@ -1,0 +1,9 @@
+{
+  "profiles": {
+    "ORE": {
+      "commandName": "Executable",
+      "executablePath": "$(ProjectDir)bin\\$(Configuration)\\ORE.exe",
+      "workingDirectory": "$(ProjectDir)bin\\$(Configuration)"
+    }
+  }
+}

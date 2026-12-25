@@ -1,0 +1,15 @@
+<!--
+  ORE - Other Route Editor
+  File: ORE.local.props.example
+
+  Change history:
+    2026-12-17 02:58 UTC  Created. Copy to ORE.local.props (same folder as ORE.csproj) and change the path if
+                          your Open Rails build is not in E:\ORTS. ORE.local.props is per machine; keep it out
+                          of shared copies of the source.
+-->
+<Project>
+  <PropertyGroup>
+    <!-- Open Rails install folder of the build the Orts\ source came from (unstable U2026.12.02). -->
+    <ORTSLibDir>E:\ORTS</ORTSLibDir>
+  </PropertyGroup>
+</Project>

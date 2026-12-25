@@ -1,0 +1,26 @@
+ORE - Other Route Editor  (build X)
+
+What is in this folder:
+  ORE.exe       the program
+  Reference\    KEYS.md (keys and instructions), ORE-beta-test-script.md, EXPERIMENTAL.md
+  Libraries\    everything the program needs, including its own copy of the Open Rails libraries
+                (unstable build U2026.12.02), so Open Rails updates cannot break it
+  UserData\     made at the first start: your settings, map services and keys, logs, downloads
+
+New install
+1. Unzip into a new folder, e.g. E:\ORE (NOT into the Open Rails folder).
+2. Run ORE.exe, pick the content folder and a route, press Open Route.
+   Needs the .NET 6 Desktop Runtime (already there if Open Rails unstable runs).
+
+Update
+1. Close ORE.
+2. Coming from a build before 2026-12-23 19:02 UTC: delete everything in the ORE folder except ORE.ini
+   and anything you put there yourself. ORE used to keep its libraries beside ORE.exe; they are not used now.
+   Later updates: delete Libraries and Reference only. Never delete UserData.
+3. Unzip the new build over the folder.
+   ORE.ini and the files in %AppData%\Open Rails\ORE move into UserData at the first start.
+
+UserData\ImageryKeys.ini holds your map service keys as plain text: leave UserData out when you give
+the folder to someone else.
+
+Log: UserData\Logs (or Settings > General > Logfile folder)

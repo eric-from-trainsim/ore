@@ -1,0 +1,16 @@
+# Build output
+bin/
+obj/
+.vs/
+*.user
+*.binlog
+
+# Per-machine build settings (see ORE.local.props.example)
+ORE.local.props
+
+# Files ORE makes at run time: settings, map service keys, logs, downloads
+UserData/
+ORE.ini
+ImageryKeys.ini
+ImageryServices.ini
+OreLog*.txt

@@ -1,0 +1,479 @@
+// ORE - Other Route Editor
+// File: Viewport/PlanView.cs
+// Licensed under the GNU General Public License v3 or later, in line with Open Rails.
+//
+// Change history:
+//   2026-12-21 23:44 UTC  Created (P6 plan view, user: a pane, .w footprints on by default). A top-down 2D map of the
+//                         route drawn from the editor's own TDB / RDB copy (TdbSession): track yellow, roads blue,
+//                         pending Z adds orange, junctions red, track items as small ticks, the tile grid (tiles with
+//                         a .w shaded), object footprints from the editor's .w copies (moved objects show where they
+//                         are now; boxes once the shape is read, else a 4 m square), selected objects highlighted,
+//                         the camera as an arrow. Drag = pan, wheel = zoom at the pointer, click = select the object
+//                         under the pointer (shared with the 3D view), double-click = move the camera there,
+//                         Home = centre on the camera, Follow tick keeps it centred. Lines are rebuilt in the
+//                         background when the TDB copy changes (TdbSession.Version).
+//   2026-12-22 20:08 UTC  Number of objects in each tile (red above 1500, the MSTS guide's limit).
+//   2026-12-23 22:56 UTC  The Objects tick follows Settings while the route is open.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Orts.Viewer3D;
+using ORE.TrackDb;
+using XVector3 = Microsoft.Xna.Framework.Vector3;
+
+namespace ORE
+{
+    public sealed class PlanView : UserControl
+    {
+        sealed class Line { public PointF[] Points; public int Kind; }   // 0 track, 1 road, 2 pending
+        sealed class Footprint { public EditorObject Object; public PointF[] Corners; public PointF Centre; public int Kind; }   // 0 other, 1 track, 2 signal
+
+        readonly ObjectSelection selection;
+        readonly Func<(int TileX, int TileZ, float X, float Z, float Heading)?> cameraPlace;
+        readonly Action<int, int, float, float> moveCamera;
+        readonly string worldFolder;
+
+        // View: world metres (east, north) at the control's centre; pixels per metre.
+        double centreE, centreN;
+        double scale = 0.25;
+        bool centred;
+        Point dragFrom; bool dragging, dragMoved;
+
+        volatile List<Line> lines = new List<Line>();
+        volatile List<PointF> junctions = new List<PointF>();
+        volatile List<PointF> items = new List<PointF>();
+        int linesVersion = int.MinValue, linesPending = -1;
+        bool linesBusy;
+        readonly HashSet<(int, int)> worldTiles = new HashSet<(int, int)>();
+        readonly Dictionary<(int, int), List<Footprint>> footprints = new Dictionary<(int, int), List<Footprint>>();
+        readonly HashSet<(int, int)> footprintsLoading = new HashSet<(int, int)>();
+        int footprintWorldVersion = -1;
+
+        readonly CheckBox showObjects, showItems, follow;
+        readonly Label info;
+        readonly PictureBox canvas;
+        readonly Timer timer = new Timer { Interval = 300 };
+
+        bool following;
+
+        /// <summary>Settings were changed: the tick follows, without being saved again.</summary>
+        public void SettingsChanged(ICollection<string> changed)
+        {
+            if (!changed.Contains("planViewObjects")) return;
+            following = true;
+            try { showObjects.Checked = EditorSettings.Current.GetBool("planViewObjects", true); }
+            finally { following = false; }
+        }
+
+        public PlanView(ObjectSelection selection, string routePath, Func<(int, int, float, float, float)?> cameraPlace, Action<int, int, float, float> moveCamera)
+        {
+            this.selection = selection;
+            this.cameraPlace = cameraPlace;
+            this.moveCamera = moveCamera;
+            worldFolder = Path.Combine(routePath, "WORLD");
+            ReadWorldTiles();
+
+            var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
+            showObjects = new CheckBox { Text = "Objects", Checked = EditorSettings.Current.GetBool("planViewObjects", true), AutoSize = true };
+            showItems = new CheckBox { Text = "Items", Checked = true, AutoSize = true };
+            follow = new CheckBox { Text = "Follow camera", Checked = false, AutoSize = true };
+            showObjects.CheckedChanged += (s, e) =>
+            {
+                if (following) { canvas.Invalidate(); return; }
+                EditorSettings.Current.TrySetText("planViewObjects", showObjects.Checked ? "true" : "false", out _);
+                try { EditorSettings.Current.Save(); } catch (Exception) { }
+                canvas.Invalidate();
+            };
+            showItems.CheckedChanged += (s, e) => canvas.Invalidate();
+            follow.CheckedChanged += (s, e) => { if (follow.Checked) CentreOnCamera(); };
+            var home = new Button { Text = "Camera", AutoSize = true };
+            home.Click += (s, e) => CentreOnCamera();
+            bar.Controls.AddRange(new Control[] { showObjects, showItems, follow, home });
+            info = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 18, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8f) };
+            canvas = new DoubleBufferedBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(236, 236, 228) };
+            canvas.Paint += (s, e) => Draw(e.Graphics);
+            canvas.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right) { dragFrom = e.Location; dragging = true; dragMoved = false; canvas.Focus(); } };
+            canvas.MouseMove += (s, e) =>
+            {
+                var (east, north) = ToWorld(e.Location);
+                var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
+                info.Text = string.Format(CultureInfo.InvariantCulture, "Tile {0} {1}   x {2:F0}  z {3:F0}   {4:F2} px/m", tx, tz, east - tx * 2048.0, north - tz * 2048.0, scale);
+                if (!dragging) return;
+                if (Math.Abs(e.X - dragFrom.X) + Math.Abs(e.Y - dragFrom.Y) > 3) dragMoved = true;
+                if (!dragMoved) return;
+                centreE -= (e.X - dragFrom.X) / scale;
+                centreN += (e.Y - dragFrom.Y) / scale;
+                dragFrom = e.Location;
+                follow.Checked = false;
+                canvas.Invalidate();
+            };
+            canvas.MouseUp += (s, e) =>
+            {
+                var click = dragging && !dragMoved && e.Button == MouseButtons.Left;
+                dragging = false;
+                if (click) SelectAt(e.Location);
+            };
+            canvas.MouseDoubleClick += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                var (east, north) = ToWorld(e.Location);
+                var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
+                moveCamera(tx, tz, (float)(east - tx * 2048.0), (float)(north - tz * 2048.0));
+            };
+            canvas.MouseWheel += (s, e) =>
+            {
+                var before = ToWorld(e.Location);
+                scale = Math.Max(0.002, Math.Min(20, scale * (e.Delta > 0 ? 1.25 : 0.8)));
+                var after = ToWorld(e.Location);
+                centreE += before.East - after.East;
+                centreN += before.North - after.North;
+                canvas.Invalidate();
+            };
+            canvas.Resize += (s, e) => canvas.Invalidate();
+            Controls.Add(canvas);
+            Controls.Add(info);
+            Controls.Add(bar);
+            timer.Tick += (s, e) => Tick();
+            VisibleChanged += (s, e) => timer.Enabled = Visible;
+            timer.Enabled = true;
+        }
+
+        sealed class DoubleBufferedBox : PictureBox
+        {
+            public DoubleBufferedBox() { DoubleBuffered = true; SetStyle(ControlStyles.Selectable, true); TabStop = true; }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) timer.Dispose();
+            base.Dispose(disposing);
+        }
+
+        void ReadWorldTiles()
+        {
+            try
+            {
+                if (!Directory.Exists(worldFolder)) return;
+                foreach (var file in Directory.EnumerateFiles(worldFolder, "w*.w"))
+                {
+                    var name = Path.GetFileNameWithoutExtension(file);
+                    if (name.Length == 15 && int.TryParse(name.Substring(1, 7), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var x)
+                        && int.TryParse(name.Substring(8, 7), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var z))
+                        worldTiles.Add((x, z));
+                }
+            }
+            catch (Exception error) { OreLog.Write("Plan view: world folder not read: " + error.Message); }
+        }
+
+        (double East, double North) ToWorld(Point p) => (centreE + (p.X - canvas.Width / 2.0) / scale, centreN - (p.Y - canvas.Height / 2.0) / scale);
+        PointF ToScreen(double east, double north) => new PointF((float)((east - centreE) * scale + canvas.Width / 2.0), (float)(canvas.Height / 2.0 - (north - centreN) * scale));
+
+        void CentreOnCamera()
+        {
+            var c = cameraPlace();
+            if (c == null) return;
+            centreE = c.Value.TileX * 2048.0 + c.Value.X;
+            centreN = c.Value.TileZ * 2048.0 + c.Value.Z;
+            centred = true;
+            canvas.Invalidate();
+        }
+
+        int lastSelectionVersion = -1;
+
+        void Tick()
+        {
+            if (!Visible) return;
+            if (!centred) CentreOnCamera();
+            if (follow.Checked) CentreOnCamera();
+            if (TdbSession.Ready && TdbSession.Version != linesVersion && !linesBusy)
+                RebuildLines();
+            var worldVersion = WorldEdits.Version;
+            if (worldVersion != footprintWorldVersion)
+            {
+                footprintWorldVersion = worldVersion;
+                lock (footprints) footprints.Clear();
+            }
+            if (selection.Version != lastSelectionVersion) lastSelectionVersion = selection.Version;
+            canvas.Invalidate();
+        }
+
+        // ------------------------------------------------------------------ track lines (background)
+
+        void RebuildLines()
+        {
+            linesBusy = true;
+            linesPending = TdbSession.Version;
+            Task.Run(() =>
+            {
+                var newLines = new List<Line>();
+                var newJunctions = new List<PointF>();
+                var newItems = new List<PointF>();
+                var version = linesPending;
+                try
+                {
+                    lock (TdbSession.Lock)
+                    {
+                        version = TdbSession.Version;
+                        var hidden = TdbSession.PendingExcludeKeys();
+                        var catalog = TdbSession.Catalog;
+                        AddModel(newLines, newJunctions, newItems, catalog, TdbSession.Tdb, hidden, 0);
+                        AddModel(newLines, newJunctions, null, catalog, TdbSession.Rdb, hidden, 1);
+                        List<PieceLayout> pending = null;
+                        try { pending = TdbSession.PendingIncludeLayouts(); } catch (Exception) { }
+                        if (pending != null)
+                            foreach (var layout in pending)
+                                foreach (var segment in layout.Segments)
+                                    AddSection(newLines, segment.Start, segment.Geom, 2);
+                    }
+                }
+                catch (Exception error)
+                {
+                    OreLog.Write("Plan view: track lines not drawn: " + error.Message);
+                }
+                BeginInvoke((Action)(() =>
+                {
+                    lines = newLines; junctions = newJunctions; items = newItems;
+                    linesVersion = version;
+                    linesBusy = false;
+                    canvas.Invalidate();
+                }));
+            });
+        }
+
+        static void AddModel(List<Line> lines, List<PointF> junctions, List<PointF> items, TsectionCatalog catalog, TdbModel model, HashSet<PieceKey> hidden, int kind)
+        {
+            if (model == null || catalog == null) return;
+            foreach (var node in model.AllNodes)
+            {
+                if (node.Kind != TdbNodeKind.Vector)
+                {
+                    if (node.Kind == TdbNodeKind.Junction && !hidden.Contains(node.Piece))
+                        junctions.Add(new PointF(node.Pose.TileX * 2048f + node.Pose.P.X, node.Pose.TileZ * 2048f + node.Pose.P.Z));
+                    continue;
+                }
+                foreach (var section in node.Sections)
+                {
+                    if (hidden.Contains(section.Piece)) continue;
+                    try { AddSection(lines, section.Start, catalog.Section(section.SectionIndex), kind); }
+                    catch (Exception) { }
+                }
+            }
+            if (items == null) return;
+            foreach (var item in model.Items)
+            {
+                var data = item?.Block("TrItemRData");
+                if (data == null) continue;
+                var v = data.Values.Select(x => x.Raw).ToList();
+                if (v.Count >= 5 && float.TryParse(v[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
+                    && float.TryParse(v[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z)
+                    && int.TryParse(v[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var tx)
+                    && int.TryParse(v[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out var tz))
+                    items.Add(new PointF(tx * 2048f + x, tz * 2048f + z));
+            }
+        }
+
+        static void AddSection(List<Line> lines, TrackPose start, SectionGeom geom, int kind)
+        {
+            if (geom == null) return;
+            var steps = geom.IsCurve ? Math.Max(1, (int)Math.Ceiling(Math.Abs(geom.AngleDegrees) / 3.0)) : 1;
+            var points = new PointF[steps + 1];
+            points[0] = new PointF(start.TileX * 2048f + start.P.X, start.TileZ * 2048f + start.P.Z);
+            for (var i = 1; i <= steps; i++)
+            {
+                var pose = TrackGeometry.Advance(start, geom, geom.Length * i / steps);
+                points[i] = new PointF(pose.TileX * 2048f + pose.P.X, pose.TileZ * 2048f + pose.P.Z);
+            }
+            lines.Add(new Line { Points = points, Kind = kind });
+        }
+
+        // ------------------------------------------------------------------ object footprints (background, per tile)
+
+        List<Footprint> TileFootprints(int tileX, int tileZ)
+        {
+            lock (footprints)
+            {
+                if (footprints.TryGetValue((tileX, tileZ), out var list)) return list;
+                if (!footprintsLoading.Add((tileX, tileZ))) return null;
+            }
+            Task.Run(() =>
+            {
+                var list = new List<Footprint>();
+                try
+                {
+                    foreach (var obj in selection.ObjectsInTile(tileX, tileZ))
+                        list.Add(MakeFootprint(obj));
+                }
+                catch (Exception error) { OreLog.Write("Plan view: objects of tile " + tileX + " " + tileZ + " not read: " + error.Message); }
+                lock (footprints)
+                {
+                    footprints[(tileX, tileZ)] = list;
+                    footprintsLoading.Remove((tileX, tileZ));
+                }
+                try { BeginInvoke((Action)(() => canvas.Invalidate())); } catch (Exception) { }
+            });
+            return null;
+        }
+
+        static Footprint MakeFootprint(EditorObject obj)
+        {
+            var baseE = obj.TileX * 2048f; var baseN = obj.TileZ * 2048f;
+            var m = obj.XnaMatrix;
+            var kind = obj.Source is Orts.Formats.Msts.SignalObj ? 2 : (obj.Source is Orts.Formats.Msts.TrackObj || obj.Source is Orts.Formats.Msts.DyntrackObj) ? 1 : 0;
+            var min = obj.BoxReady ? obj.Box.Min : new XVector3(-2, 0, -2);
+            var max = obj.BoxReady ? obj.Box.Max : new XVector3(2, 0, 2);
+            if (max.X - min.X < 0.5f) { min.X -= 1; max.X += 1; }
+            if (max.Z - min.Z < 0.5f) { min.Z -= 1; max.Z += 1; }
+            var local = new[] { new XVector3(min.X, 0, min.Z), new XVector3(max.X, 0, min.Z), new XVector3(max.X, 0, max.Z), new XVector3(min.X, 0, max.Z) };
+            // XNA tile coordinates: Z points south, so north = -Z.
+            var corners = local.Select(p => { var w = XVector3.Transform(p, m); return new PointF(baseE + w.X, baseN - w.Z); }).ToArray();
+            return new Footprint { Object = obj, Corners = corners, Centre = new PointF(baseE + m.Translation.X, baseN - m.Translation.Z), Kind = kind };
+        }
+
+        void SelectAt(Point p)
+        {
+            if (!showObjects.Checked) return;
+            var (east, north) = ToWorld(p);
+            var best = (Footprint)null; var bestD = 12 / scale;
+            foreach (var fp in VisibleFootprints())
+            {
+                if (Inside(fp.Corners, (float)east, (float)north)) { best = fp; break; }
+                var d = Math.Sqrt((fp.Centre.X - east) * (fp.Centre.X - east) + (fp.Centre.Y - north) * (fp.Centre.Y - north));
+                if (d < bestD) { bestD = d; best = fp; }
+            }
+            selection.SelectOnly(best?.Object);
+            canvas.Invalidate();
+        }
+
+        static bool Inside(PointF[] poly, float x, float y)
+        {
+            var inside = false;
+            for (int i = 0, j = poly.Length - 1; i < poly.Length; j = i++)
+                if ((poly[i].Y > y) != (poly[j].Y > y) && x < (poly[j].X - poly[i].X) * (y - poly[i].Y) / (poly[j].Y - poly[i].Y) + poly[i].X)
+                    inside = !inside;
+            return inside;
+        }
+
+        IEnumerable<Footprint> VisibleFootprints()
+        {
+            if (scale < 0.05) yield break;   // too far out: footprints would be specks
+            var (west, north) = ToWorld(new Point(0, 0));
+            var (east, south) = ToWorld(new Point(canvas.Width, canvas.Height));
+            for (var tx = (int)Math.Floor((west + 1024) / 2048); tx <= (int)Math.Floor((east + 1024) / 2048); tx++)
+                for (var tz = (int)Math.Floor((south + 1024) / 2048); tz <= (int)Math.Floor((north + 1024) / 2048); tz++)
+                {
+                    if (!worldTiles.Contains((tx, tz))) continue;
+                    var list = TileFootprints(tx, tz);
+                    if (list == null) continue;
+                    foreach (var fp in list)
+                        if (!fp.Object.Deleted) yield return fp;
+                }
+        }
+
+        // ------------------------------------------------------------------ drawing
+
+        void Draw(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var (west, north) = ToWorld(new Point(0, 0));
+            var (east, south) = ToWorld(new Point(canvas.Width, canvas.Height));
+
+            // Tile grid; tiles with a .w file shaded.
+            using (var shade = new SolidBrush(Color.FromArgb(222, 226, 210)))
+            using (var gridPen = new Pen(Color.FromArgb(190, 190, 180)))
+            using (var labelBrush = new SolidBrush(Color.FromArgb(150, 150, 140)))
+            using (var labelFont = new Font("Segoe UI", 7f))
+            {
+                var tx0 = (int)Math.Floor((west + 1024) / 2048); var tx1 = (int)Math.Floor((east + 1024) / 2048);
+                var tz0 = (int)Math.Floor((south + 1024) / 2048); var tz1 = (int)Math.Floor((north + 1024) / 2048);
+                if ((tx1 - tx0) * (tz1 - tz0) < 20000)
+                    for (var tx = tx0; tx <= tx1; tx++)
+                        for (var tz = tz0; tz <= tz1; tz++)
+                        {
+                            var a = ToScreen(tx * 2048.0 - 1024, tz * 2048.0 + 1024);
+                            var b = ToScreen(tx * 2048.0 + 1024, tz * 2048.0 - 1024);
+                            var r = RectangleF.FromLTRB(a.X, a.Y, b.X, b.Y);
+                            if (worldTiles.Contains((tx, tz))) g.FillRectangle(shade, r);
+                            if (r.Width > 6) g.DrawRectangle(gridPen, r.X, r.Y, r.Width, r.Height);
+                            if (r.Width > 90) g.DrawString(tx + " " + tz, labelFont, labelBrush, r.X + 2, r.Y + 2);
+                            // C5: objects per tile, once its footprints are read.
+                            List<Footprint> there = null;
+                            if (r.Width > 90) lock (footprints) footprints.TryGetValue((tx, tz), out there);
+                            if (there != null)
+                            {
+                                var n = there.Count(f => !f.Object.Deleted && !f.Object.IsSound);
+                                g.DrawString(n + " objects", labelFont, n > RouteScan.TileLimit ? Brushes.Red : (Brush)labelBrush, r.X + 2, r.Y + 13);
+                            }
+                        }
+            }
+
+            // Object footprints, selected ones highlighted.
+            HashSet<EditorObject> selected;
+            lock (selection.Lock) selected = new HashSet<EditorObject>(selection.Selected);
+            if (showObjects.Checked)
+                using (var other = new Pen(Color.FromArgb(150, 120, 90)))
+                using (var track = new Pen(Color.FromArgb(130, 130, 130)))
+                using (var signal = new Pen(Color.FromArgb(200, 40, 40)))
+                using (var sel = new Pen(Color.FromArgb(0, 120, 255), 2.5f))
+                    foreach (var fp in VisibleFootprints())
+                    {
+                        var pts = fp.Corners.Select(c => ToScreen(c.X, c.Y)).ToArray();
+                        g.DrawPolygon(selected.Contains(fp.Object) ? sel : fp.Kind == 2 ? signal : fp.Kind == 1 ? track : other, pts);
+                    }
+
+            // Track and roads.
+            var lineWidth = (float)Math.Max(1.2, Math.Min(4, 1.435 * scale));
+            using (var trackPen = new Pen(Color.FromArgb(210, 160, 0), lineWidth))
+            using (var roadPen = new Pen(Color.FromArgb(40, 110, 255), lineWidth))
+            using (var pendingPen = new Pen(Color.FromArgb(255, 120, 0), lineWidth + 1))
+                foreach (var line in lines)
+                {
+                    var pts = line.Points;
+                    var inView = false;
+                    foreach (var p in pts)
+                        if (p.X >= west - 100 && p.X <= east + 100 && p.Y >= south - 100 && p.Y <= north + 100) { inView = true; break; }
+                    if (!inView) continue;
+                    g.DrawLines(line.Kind == 2 ? pendingPen : line.Kind == 1 ? roadPen : trackPen, pts.Select(p => ToScreen(p.X, p.Y)).ToArray());
+                }
+            using (var junctionBrush = new SolidBrush(Color.FromArgb(220, 30, 30)))
+                foreach (var j in junctions)
+                {
+                    if (j.X < west || j.X > east || j.Y < south || j.Y > north) continue;
+                    var p = ToScreen(j.X, j.Y);
+                    g.FillEllipse(junctionBrush, p.X - 3, p.Y - 3, 6, 6);
+                }
+            if (showItems.Checked && scale > 0.05)
+                using (var itemBrush = new SolidBrush(Color.FromArgb(120, 0, 160)))
+                    foreach (var i in items)
+                    {
+                        if (i.X < west || i.X > east || i.Y < south || i.Y > north) continue;
+                        var p = ToScreen(i.X, i.Y);
+                        g.FillRectangle(itemBrush, p.X - 2, p.Y - 2, 4, 4);
+                    }
+
+            // Camera arrow.
+            var c = cameraPlace();
+            if (c != null)
+            {
+                var p = ToScreen(c.Value.TileX * 2048.0 + c.Value.X, c.Value.TileZ * 2048.0 + c.Value.Z);
+                var h = c.Value.Heading * Math.PI / 180;
+                PointF At(double angle, float r) => new PointF(p.X + (float)(Math.Sin(h + angle) * r), p.Y - (float)(Math.Cos(h + angle) * r));
+                var arrow = new[] { At(0, 14), At(2.5, 9), At(Math.PI, 3), At(-2.5, 9) };
+                using (var camBrush = new SolidBrush(Color.FromArgb(220, 0, 160, 60)))
+                using (var camPen = new Pen(Color.Black))
+                {
+                    g.FillPolygon(camBrush, arrow);
+                    g.DrawPolygon(camPen, arrow);
+                }
+            }
+            using (var hint = new Font("Segoe UI", 7.5f))
+                g.DrawString("N \u2191   drag pan, wheel zoom, click select, double-click move camera", hint, Brushes.DimGray, 4, canvas.Height - 16);
+        }
+    }
+}

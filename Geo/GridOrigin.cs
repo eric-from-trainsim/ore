@@ -1,0 +1,48 @@
+// ORE - Other Route Editor
+// File: Geo/GridOrigin.cs
+// Licensed under the GNU General Public License v3 or later, in line with Open Rails.
+//
+// Change history:
+//   2026-12-23 11:59 UTC  Created (user 2026-12-23: which latitude / longitude origin a route uses is a route setting, Open
+//                         Rails' for new routes). Route editors do not all start the MSTS tile grid at the same
+//                         corner: on the second grid a latitude / longitude lands 11 m further east and 16 m further south. Setting
+//                         gridOrigin; every conversion goes through MstsGeo, so imagery, height imports, the map
+//                         overlays, marker flags and typed or shown coordinates always agree.
+//   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 03:20 UTC  User: the second grid is called alternate in settings and code; the older name in a route is still understood.
+
+using System;
+
+namespace ORE.Geo
+{
+    /// <summary>Which program's tile grid the route in use follows for latitude / longitude.</summary>
+    public static class GridOrigin
+    {
+        public const string Key = "gridOrigin", OpenRails = "openrails", Alternate = "alternate";
+        /// <summary>The second grid seen from Open Rails': metres east and north that a place moves by.</summary>
+        public const double AlternateEast = 11, AlternateNorth = -16;
+
+        /// <summary>The setting's text for a route: its own value, else the one for all routes.</summary>
+        public static Func<string, string> ValueFor = routePath =>
+            EditorSettings.Current.ReadRouteValues(routePath).TryGetValue(Key, out var own) ? own : EditorSettings.Current.GetGlobalText(Key);
+
+        /// <summary>True when the route in use follows the second grid, not Open Rails'.</summary>
+        public static bool IsAlternate { get => alternate; private set => alternate = value; }
+        static volatile bool alternate;
+
+        /// <summary>True for "alternate" and for the name earlier builds saved for the second grid: anything but openrails or nothing.</summary>
+        public static bool IsAlternateText(string text) =>
+            !string.IsNullOrWhiteSpace(text) && !string.Equals(text.Trim(), OpenRails, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>Takes over a route's setting (null = Open Rails). True when that changed something.</summary>
+        public static bool Use(string routePath)
+        {
+            var was = alternate;
+            alternate = !string.IsNullOrEmpty(routePath) && IsAlternateText(ValueFor(routePath));
+            return was != alternate;
+        }
+
+        internal static double East => alternate ? AlternateEast : 0;
+        internal static double North => alternate ? AlternateNorth : 0;
+    }
+}

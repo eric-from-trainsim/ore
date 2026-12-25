@@ -1,0 +1,265 @@
+﻿<!--
+  ORE - Other Route Editor
+  File: ORE.csproj
+
+  Change history:
+    2026-12-15 17:20 UTC  Created (net6.0-windows).
+    2026-12-15 17:24 UTC  Retargeted to .NET Framework 4.7.2 AnyCPU to match the Open Rails release build; references Orts.*.dll from ORTSInstallDir.
+    2026-12-15 18:05 UTC  Added the Open Rails 1.6.1 viewer source (Orts\ folder, GPL-3.0-or-later) and the
+                          install DLLs it needs (Orts.Simulation, MonoGame, etc.). Same compile symbols as RunActivity.
+    2026-12-15 18:10 UTC  Binding redirects now come from App.config (copied from RunActivity.exe.config).
+    2026-12-15 18:30 UTC  Retargeted to net6.0-windows for the user's Open Rails unstable install (E:\ORTS,
+                          U2026.12.02, .NET 6). Viewer source now from the Open Rails unstable source. No
+                          ORE.deps.json, so .NET loads the Open Rails DLLs from ORE's folder. App.config removed.
+                          Windows Forms via FrameworkReference (System.Resources.Extensions comes with the .NET 6 Windows Desktop runtime).
+    2026-12-15 18:38 UTC  ORE now lives in its own folder: the build output bundles the Open Rails libraries,
+                          shaders (Content) and OpenAL (Native) from ORTSLibDir, so ORE keeps working whatever
+                          Open Rails version is installed. ORTSInstallDir renamed ORTSLibDir; deploy-to-ORTS removed.
+    2026-12-15 18:45 UTC  ORE.defaults.ini (editor settings reference file) is copied to the build output.
+    2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
+    2026-12-17 02:58 UTC  Visual Studio 2026: opened through ORE.sln; on Windows Windows Forms comes from
+                          UseWindowsForms (so the forms designer works), elsewhere from the FrameworkReference;
+                          optional ORE.local.props (not in the zip) sets ORTSLibDir without editing this file;
+                          no "out of support" warning for .NET 6 (CheckEolTargetFramework false); x64 platform.
+    2026-12-17 03:10 UTC  LaunchForm.Designer.cs shown under LaunchForm.cs (designer form).
+    2026-12-20 15:02 UTC  ORE icon: ApplicationIcon Resources\OpenRailEditor.ico (embedded in ORE.exe, also copied); loading splash image
+                          Resources\ORE_Splash.png copied to the output.
+    2026-12-20 15:05 UTC  Resources\ORE_Launcher.png (launcher logo) copied to the output.
+    2026-12-21 17:17 UTC  P7 height import: NuGet packages BitMiracle.LibTiff.NET 2.4.660 (GeoTIFF, BSD) and laszip.net 2.2.1
+                          (LAS / LAZ point clouds, LGPL LASzip port); their DLLs are copied to the output beside ORE.exe.
+    2026-12-23 22:36 UTC  User: ORE.exe alone in the program folder, all libraries and program files in Libraries\ (target RootExe).
+    2026-12-24 22:05 UTC  BuildNumber.txt in ORE.dll (build number in the window bar).
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    ORE - Other Route Editor
+    A standalone .NET 6 Windows program in its own folder. It is built against one Open Rails
+    build (ORTSLibDir, currently unstable U2026.12.02) and the build output (bin\Release) carries
+    a copy of that build's libraries, shaders and OpenAL, so later Open Rails updates cannot break it.
+
+    The world viewport reuses the Open Rails 3D viewer source (copied into the Orts\ folder)
+    so the editor draws a route exactly like the simulator.
+    Open Rails is GPL-3.0-or-later, so ORE is licensed the same way.
+
+    Build:
+      dotnet build ORE.csproj -c Release -p:ORTSLibDir="E:\ORTS"
+    or open ORE.sln in Visual Studio 2026 (see BUILDING-VS.md).
+
+    ORTSLibDir is an Open Rails install folder of the build ORE's Orts\ source came from
+    (it holds OpenRails.exe, RunActivity.exe, Orts.*.dll, Content and Native).
+    Copy all of bin\Release to wherever ORE should live, e.g. E:\ORE.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>ORE</RootNamespace>
+    <AssemblyName>ORE</AssemblyName>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <Platforms>x64</Platforms>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!-- ORE.exe goes one folder up (target RootExe), everything else is in Libraries. -->
+    <OutputPath>bin\$(Configuration)\Libraries\</OutputPath>
+    <RunCommand>$(MSBuildProjectDirectory)\bin\$(Configuration)\ORE.exe</RunCommand>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <GenerateResourceUsePreserializedResources>true</GenerateResourceUsePreserializedResources>
+    <DefineConstants>TRACE;WINDOWS;NEW_ACTION;WITH_NEW_SAVE;ACTIVITY_EDITOR</DefineConstants>
+    <NoWarn>1591;0618;0612;0649;0169;0414;0219;0162;0168;CA1416;SYSLIB0011;SYSLIB0014</NoWarn>
+
+    <AssemblyTitle>ORE - Other Route Editor</AssemblyTitle>
+    <Product>ORE - Other Route Editor</Product>
+    <Description>Route editor for Open Rails</Description>
+    <Version>0.3.0</Version>
+  </PropertyGroup>
+
+  <!-- Optional per-machine settings, e.g. <ORTSLibDir>D:\OpenRails</ORTSLibDir> (see BUILDING-VS.md). -->
+  <Import Project="ORE.local.props" Condition="Exists('ORE.local.props')" />
+
+  <PropertyGroup>
+    <ORTSLibDir Condition="'$(ORTSLibDir)' == ''">E:\ORTS</ORTSLibDir>
+  </PropertyGroup>
+
+  <!-- Windows Forms: UseWindowsForms on Windows (Visual Studio's forms designer needs it); a framework
+       reference elsewhere (same result, and it builds with SDKs that lack the Windows Desktop targets). -->
+  <PropertyGroup Condition="'$(OS)' == 'Windows_NT'">
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OS)' != 'Windows_NT'">
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
+  </ItemGroup>
+
+  <!-- Open Rails libraries ORE compiles against (copied to the output by BundleOpenRails below). -->
+  <ItemGroup>
+    <Reference Include="Orts.Common">
+      <HintPath>$(ORTSLibDir)\Orts.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Settings">
+      <HintPath>$(ORTSLibDir)\Orts.Settings.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Menu">
+      <HintPath>$(ORTSLibDir)\Orts.Menu.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Formats.Msts">
+      <HintPath>$(ORTSLibDir)\Orts.Formats.Msts.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Formats.OR">
+      <HintPath>$(ORTSLibDir)\Orts.Formats.OR.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Parsers.Msts">
+      <HintPath>$(ORTSLibDir)\Orts.Parsers.Msts.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Parsers.OR">
+      <HintPath>$(ORTSLibDir)\Orts.Parsers.OR.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Content">
+      <HintPath>$(ORTSLibDir)\Orts.Content.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Orts.Simulation">
+      <HintPath>$(ORTSLibDir)\Orts.Simulation.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="MonoGame.Framework">
+      <HintPath>$(ORTSLibDir)\MonoGame.Framework.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GNU.Gettext">
+      <HintPath>$(ORTSLibDir)\GNU.Gettext.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="GNU.Gettext.WinForms">
+      <HintPath>$(ORTSLibDir)\GNU.Gettext.WinForms.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="glTFLoader">
+      <HintPath>$(ORTSLibDir)\glTFLoader.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="EmbedIO">
+      <HintPath>$(ORTSLibDir)\EmbedIO.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Swan.Lite">
+      <HintPath>$(ORTSLibDir)\Swan.Lite.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(ORTSLibDir)\Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="RailDriver">
+      <HintPath>$(ORTSLibDir)\RailDriver.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX">
+      <HintPath>$(ORTSLibDir)\SharpDX.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.Direct2D1">
+      <HintPath>$(ORTSLibDir)\SharpDX.Direct2D1.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.Direct3D11">
+      <HintPath>$(ORTSLibDir)\SharpDX.Direct3D11.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.Direct3D9">
+      <HintPath>$(ORTSLibDir)\SharpDX.Direct3D9.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.DXGI">
+      <HintPath>$(ORTSLibDir)\SharpDX.DXGI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.Mathematics">
+      <HintPath>$(ORTSLibDir)\SharpDX.Mathematics.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.MediaFoundation">
+      <HintPath>$(ORTSLibDir)\SharpDX.MediaFoundation.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.XAudio2">
+      <HintPath>$(ORTSLibDir)\SharpDX.XAudio2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SharpDX.XInput">
+      <HintPath>$(ORTSLibDir)\SharpDX.XInput.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System.Management">
+      <HintPath>$(ORTSLibDir)\System.Management.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- P7 height import: GeoTIFF and LAS / LAZ readers. -->
+  <ItemGroup>
+    <PackageReference Include="BitMiracle.LibTiff.NET" Version="2.4.660" />
+    <PackageReference Include="laszip.net" Version="2.2.1" />
+  </ItemGroup>
+
+  <!-- Designer forms: the .Designer.cs file sits under its form in Solution Explorer. -->
+  <ItemGroup>
+    <Compile Update="LaunchForm.cs" SubType="Form" />
+    <Compile Update="LaunchForm.Designer.cs" DependentUpon="LaunchForm.cs" />
+  </ItemGroup>
+
+  <!-- Editor settings reference file, read at run time by EditorSettings. -->
+  <ItemGroup>
+    <None Include="ORE.defaults.ini" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- The build number (BuildInfo.cs). -->
+  <ItemGroup>
+    <EmbeddedResource Include="BuildNumber.txt" LogicalName="ORE.BuildNumber.txt" />
+  </ItemGroup>
+
+  <!-- ORE icon (embedded in ORE.exe) and the loading splash image. -->
+  <PropertyGroup>
+    <ApplicationIcon>Resources\OpenRailEditor.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="Resources\OpenRailEditor.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Resources\ORE_Splash.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Resources\ORE_Launcher.png" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Bundle the Open Rails build ORE was compiled against: every library except the other
+       Open Rails programs, their tests and the updater, plus the shaders/textures (Content)
+       and OpenAL (Native). There is no ORE.deps.json, so .NET loads them from ORE's folder. -->
+  <Target Name="BundleOpenRails" AfterTargets="Build">
+    <ItemGroup>
+      <OrtsBundle Include="$(ORTSLibDir)\*.dll" Exclude="$(ORTSLibDir)\Contrib.*.dll;$(ORTSLibDir)\ContentChecker.dll;$(ORTSLibDir)\Menu.dll;$(ORTSLibDir)\OpenRails.dll;$(ORTSLibDir)\RunActivity.dll;$(ORTSLibDir)\Updater.dll;$(ORTSLibDir)\Orts.Updater.dll;$(ORTSLibDir)\MultiPlayerServer.dll;$(ORTSLibDir)\Tests.dll;$(ORTSLibDir)\xunit.*.dll;$(ORTSLibDir)\Microsoft.TestPlatform.*.dll;$(ORTSLibDir)\Microsoft.VisualStudio.*.dll;$(ORTSLibDir)\NuGet.Frameworks.dll;$(ORTSLibDir)\LibGit2Sharp.dll;$(ORTSLibDir)\git2-*.dll;$(ORTSLibDir)\System.Resources.Extensions.dll;$(ORTSLibDir)\ORE.dll" />
+      <OrtsContent Include="$(ORTSLibDir)\Content\**\*" />
+      <OrtsNative Include="$(ORTSLibDir)\Native\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(OrtsBundle)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(OrtsContent)" DestinationFolder="$(OutDir)Content\%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(OrtsNative)" DestinationFolder="$(OutDir)Native\%(RecursiveDir)" SkipUnchangedFiles="true" />
+    <Message Importance="high" Text="ORE bundled with the Open Rails libraries from $(ORTSLibDir)" />
+  </Target>
+
+  <!-- ORE.exe beside the Libraries folder, starting Libraries\ORE.dll. -->
+  <Target Name="RootExe" AfterTargets="Build">
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(OutDir)..\ORE.exe" AppBinaryName="Libraries\ORE.dll" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')" WindowsGraphicalUserInterface="true" />
+    <Delete Files="$(OutDir)ORE.exe" />
+  </Target>
+
+</Project>

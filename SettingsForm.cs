@@ -1,0 +1,615 @@
+﻿// ORE - Other Route Editor
+// File: SettingsForm.cs
+// Licensed under the GNU General Public License v3 or later, in line with Open Rails.
+//
+// Change history:
+//   2026-12-15 18:45 UTC  Created. Settings page (one tab per group,
+//                         token / value / description rows). Built from ORE.defaults.ini at run time;
+//                         saves to ORE.ini through EditorSettings.
+//   2026-12-15 19:45 UTC  Shows the full ORE.ini path; after Save, confirms how many values were saved
+//                         (or shows exactly which did not save). Added Open ORE.ini button.
+//   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
+//   2026-12-17 03:56 UTC  "Saved Locations" tab (user): the chosen route's saved locations (ORE-saved.mkr) with
+//                         Rename and Delete, saved to the file straight away. Opened from the launcher (route chosen
+//                         there) and from the editor's Locations menu (opens on that tab).
+//   2026-12-18 00:33 UTC  Choice settings shown as a drop-down list.
+//   2026-12-18 04:59 UTC  "Settings for" drop-down (when a route is chosen): All routes (ORE.ini) or This route only
+//                         (the route's ORE-route.ini [Settings]). In route mode a blue label = this route differs from
+//                         All routes; Reset puts rows back to the All routes value. Save writes both.
+//   2026-12-20 16:53 UTC  User rule: names, keys and file names compare case-insensitively (no case-sensitive lookups).
+//   2026-12-21 23:41 UTC  P6: Keys tab (KeysPage) before Saved Locations; Save commits it first and refuses while keys clash.
+//   2026-12-23 18:34 UTC  User: labels and tick boxes line up at the top of their row.
+//   2026-12-23 22:56 UTC  Settings that only work at the next start of a route or of ORE say so (SettingsLive.WaitsFor).
+//   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 03:20 UTC  User: an older name of the second grid origin shows as alternate.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace ORE
+{
+    /// <summary>
+    /// The launcher's Settings page. Every row comes from ORE.defaults.ini, so adding a setting there
+    /// adds it here. A label in bold means the value differs from the default.
+    /// </summary>
+    public class SettingsForm : Form
+    {
+        readonly EditorSettings Settings;
+        readonly Dictionary<string, SettingEditor> Editors = new Dictionary<string, SettingEditor>(StringComparer.OrdinalIgnoreCase);
+        readonly ToolTip Tips = new ToolTip { AutoPopDelay = 15000 };
+
+        TabControl Tabs;
+        readonly string RoutePath;
+        ListView SavedList;
+        ComboBox Scope;
+        KeysPage KeysTab;
+
+        /// <summary>True while the rows show (and edit) the chosen route's values.</summary>
+        internal bool RouteMode;
+        /// <summary>Rows' text per mode while the page is open: All routes, and This route (effective values).</summary>
+        readonly Dictionary<string, string> GlobalTexts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> RouteTexts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        bool HadRouteValues;
+
+        /// <param name="routePath">Route whose saved locations the Saved Locations tab shows (null = none chosen).</param>
+        /// <param name="openSavedLocations">Open on the Saved Locations tab.</param>
+        public SettingsForm(EditorSettings settings, string routePath = null, bool openSavedLocations = false)
+        {
+            Settings = settings;
+            RoutePath = routePath;
+            BuildLayout();
+            if (openSavedLocations)
+                Tabs.SelectedIndex = Tabs.TabPages.Count - 1;
+            var routeValues = RoutePath != null && Settings.LoadError == null ? Settings.ReadRouteValues(RoutePath) : new Dictionary<string, string>();
+            HadRouteValues = routeValues.Count > 0;
+            foreach (var editor in Editors.Values)
+            {
+                var key = editor.Definition.Key;
+                GlobalTexts[key] = Settings.GetGlobalText(key);
+                RouteTexts[key] = routeValues.TryGetValue(key, out var v) ? v : GlobalTexts[key];
+                editor.SetText(GlobalTexts[key]);
+            }
+        }
+
+        /// <summary>The All routes text of a row (pending edits included) - what a route value is compared with.</summary>
+        internal string GlobalTextFor(string key)
+        {
+            if (!RouteMode && Editors.TryGetValue(key, out var editor))
+                return editor.GetText();
+            return GlobalTexts.TryGetValue(key, out var text) ? text : null;
+        }
+
+        /// <summary>Switch the rows between All routes and This route, keeping what was typed in each.</summary>
+        void SetRouteMode(bool route)
+        {
+            if (route == RouteMode)
+                return;
+            var from = RouteMode ? RouteTexts : GlobalTexts;
+            foreach (var editor in Editors.Values)
+                from[editor.Definition.Key] = editor.GetText();
+            RouteMode = route;
+            var to = RouteMode ? RouteTexts : GlobalTexts;
+            foreach (var editor in Editors.Values)
+                editor.SetText(to[editor.Definition.Key]);
+        }
+
+        void BuildLayout()
+        {
+            Text = "ORE Settings";
+            StartPosition = FormStartPosition.CenterParent;
+            AutoScaleMode = AutoScaleMode.Font;
+            Font = new Font("Segoe UI", 9F);
+            MinimumSize = new Size(760, 500);
+            Size = new Size(980, 720);
+            ShowInTaskbar = false;
+            MinimizeBox = false;
+
+            var root = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(10), ColumnCount = 1, RowCount = 3 };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            var top = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false, Dock = DockStyle.Fill, Margin = Padding.Empty };
+            top.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Margin = new Padding(3, 0, 3, 6),
+                Text = "Defaults come from " + EditorSettings.DefaultsFilePath + ".\nOnly values you change are saved, to " +
+                       OreSettings.FilePath + ". Bold labels differ from the default." +
+                       (RoutePath != null ? "\nThis route only: values saved to " + ORE.Formats.RoutePreferences.PathFor(RoutePath) + "; a blue label differs from All routes." : ""),
+            });
+            if (RoutePath != null)
+            {
+                var scopeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
+                scopeRow.Controls.Add(new Label { Text = "Settings for:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
+                Scope = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
+                Scope.Items.Add("All routes (ORE.ini)");
+                Scope.Items.Add("This route only: " + Path.GetFileName(RoutePath.TrimEnd('\\', '/')) + " (ORE-route.ini)");
+                Scope.SelectedIndex = 0;
+                Scope.SelectedIndexChanged += (s, e) => SetRouteMode(Scope.SelectedIndex == 1);
+                scopeRow.Controls.Add(Scope);
+                top.Controls.Add(scopeRow);
+            }
+            root.Controls.Add(top, 0, 0);
+
+            Tabs = new TabControl { Dock = DockStyle.Fill };
+            if (Settings.LoadError != null)
+            {
+                var page = new TabPage("Error");
+                page.Controls.Add(new Label { Dock = DockStyle.Fill, Padding = new Padding(12), Text = "The editor settings could not be loaded:\n\n" + Settings.LoadError });
+                Tabs.TabPages.Add(page);
+            }
+            foreach (var section in Settings.Sections)
+                Tabs.TabPages.Add(BuildTab(section));
+            KeysTab = new KeysPage();
+            Tabs.TabPages.Add(KeysTab);
+            Tabs.TabPages.Add(BuildSavedLocationsTab());
+            root.Controls.Add(Tabs, 0, 1);
+
+            var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
+            var resetTab = new Button { Text = "Reset Tab", AutoSize = true };
+            Tips.SetToolTip(resetTab, "All routes: back to the defaults. This route only: back to the All routes values.");
+            resetTab.Click += (s, e) => ResetToDefaults(Tabs.SelectedTab?.Text);
+            var resetAll = new Button { Text = "Reset All", AutoSize = true };
+            resetAll.Click += (s, e) =>
+            {
+                var question = RouteMode ? "Drop every value of this route, so it uses the All routes values?" : "Put every setting back to its default?";
+                if (MessageBox.Show(this, question, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                    ResetToDefaults(null);
+            };
+            var openIni = new Button { Text = "Open ORE.ini", AutoSize = true };
+            openIni.Click += (s, e) =>
+            {
+                try
+                {
+                    OreSettings.EnsureFileExists();
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("notepad.exe", "\"" + OreSettings.FilePath + "\"") { UseShellExecute = true });
+                }
+                catch (Exception error)
+                {
+                    MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            };
+            var spacer = new Label { Width = 40 };
+            var save = new Button { Text = "Save", AutoSize = true, Enabled = Settings.LoadError == null };
+            save.Click += (s, e) => SaveAndClose();
+            var cancel = new Button { Text = "Cancel", AutoSize = true, DialogResult = DialogResult.Cancel };
+            buttons.Controls.AddRange(new Control[] { resetTab, resetAll, openIni, spacer, save, cancel });
+            root.Controls.Add(buttons, 0, 2);
+
+            Controls.Add(root);
+            AcceptButton = save;
+            CancelButton = cancel;
+        }
+
+        TabPage BuildTab(string section)
+        {
+            var page = new TabPage(section) { AutoScroll = true, Padding = new Padding(6) };
+            var grid = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 3,
+                Dock = DockStyle.Top,
+            };
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 230F));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 360F));
+            grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            // Header row.
+            var bold = new Font(Font, FontStyle.Bold);
+            grid.Controls.Add(new Label { Text = "Setting", Font = bold, AutoSize = true, Anchor = AnchorStyles.Right }, 0, 0);
+            grid.Controls.Add(new Label { Text = "Value", Font = bold, AutoSize = true }, 1, 0);
+            grid.Controls.Add(new Label { Text = "Description", Font = bold, AutoSize = true }, 2, 0);
+
+            var row = 1;
+            foreach (var definition in Settings.Definitions.Where(d => string.Equals(d.Section, section, StringComparison.OrdinalIgnoreCase)))
+            {
+                var editor = new SettingEditor(definition, this);
+                Editors[definition.Key] = editor;
+
+                var tip = definition.Key + " (default: " + (definition.DefaultText.Length == 0 ? "empty" : definition.DefaultText) + ")";
+                Tips.SetToolTip(editor.Label, tip);
+                grid.Controls.Add(editor.Label, 0, row);
+                grid.Controls.Add(editor.Input, 1, row);
+                grid.Controls.Add(new Label { Text = definition.Help + (SettingsLive.WaitsFor.TryGetValue(definition.Key, out var when) ? "\nUsed " + when + "." : ""), AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 3, 3) }, 2, row);
+                row++;
+            }
+            page.Controls.Add(grid);
+            return page;
+        }
+
+        const string SavedLocationsTab = "Saved Locations";
+
+        /// <summary>The route's saved locations (ORE-saved.mkr): rename (double-click or F2) and delete, saved at once.</summary>
+        TabPage BuildSavedLocationsTab()
+        {
+            var page = new TabPage(SavedLocationsTab) { Padding = new Padding(6) };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            page.Controls.Add(layout);
+
+            if (string.IsNullOrEmpty(RoutePath))
+            {
+                layout.Controls.Add(new Label { AutoSize = true, Margin = new Padding(3, 6, 3, 6), Text = "Choose a route in the launcher first; saved locations belong to a route." }, 0, 0);
+                return page;
+            }
+            layout.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Margin = new Padding(3, 0, 3, 6),
+                Text = "Saved camera views of this route, kept in " + SavedLocations.PathFor(RoutePath) + ".\n" +
+                       "Changes here are written to that file straight away (Save and Cancel don't affect them). " +
+                       "New ones are saved in the editor with right-click > Save current location, or Ctrl+L.",
+            }, 0, 0);
+
+            SavedList = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = true, LabelEdit = true, HideSelection = false };
+            SavedList.Columns.Add("Name", 280);
+            SavedList.Columns.Add("Tile X, Z", 110);
+            SavedList.Columns.Add("x", 80);
+            SavedList.Columns.Add("y", 70);
+            SavedList.Columns.Add("z", 80);
+            SavedList.Columns.Add("Heading", 70);
+            SavedList.Columns.Add("Pitch", 60);
+            SavedList.AfterLabelEdit += SavedList_AfterLabelEdit;
+            SavedList.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.F2 && SavedList.SelectedItems.Count == 1)
+                    SavedList.SelectedItems[0].BeginEdit();
+                else if (e.KeyCode == Keys.Delete)
+                    DeleteSavedLocations();
+            };
+            layout.Controls.Add(SavedList, 0, 1);
+
+            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0, 6, 0, 0) };
+            var rename = new Button { Text = "Rename", AutoSize = true };
+            rename.Click += (s, e) =>
+            {
+                if (SavedList.SelectedItems.Count == 1)
+                    SavedList.SelectedItems[0].BeginEdit();
+            };
+            var delete = new Button { Text = "Delete", AutoSize = true };
+            delete.Click += (s, e) => DeleteSavedLocations();
+            buttons.Controls.Add(rename);
+            buttons.Controls.Add(delete);
+            layout.Controls.Add(buttons, 0, 2);
+            Tips.SetToolTip(rename, "Rename the selected location (or double-click its name, or F2)");
+            Tips.SetToolTip(delete, "Delete the selected locations (Del)");
+            FillSavedLocations(null);
+            return page;
+        }
+
+        void FillSavedLocations(string select)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            SavedList.BeginUpdate();
+            SavedList.Items.Clear();
+            try
+            {
+                foreach (var entry in SavedLocations.Read(RoutePath))
+                {
+                    var p = entry.Place;
+                    var item = new ListViewItem(entry.Name) { Tag = entry.Name };
+                    item.SubItems.Add(p.TileX.ToString(inv) + ", " + p.TileZ.ToString(inv));
+                    item.SubItems.Add(p.X.ToString("F2", inv));
+                    item.SubItems.Add(p.Y.ToString("F2", inv));
+                    item.SubItems.Add(p.Z.ToString("F2", inv));
+                    item.SubItems.Add(p.HasHeading ? p.HeadingDeg.ToString("F1", inv) : "-");
+                    item.SubItems.Add(p.HasPitch ? p.PitchDeg.ToString("F1", inv) : "-");
+                    SavedList.Items.Add(item);
+                    if (string.Equals(entry.Name, select, StringComparison.OrdinalIgnoreCase))
+                        item.Selected = true;
+                }
+            }
+            catch (Exception error)
+            {
+                SavedList.Items.Add(new ListViewItem("Can't read " + SavedLocations.FileName + ": " + error.Message));
+            }
+            SavedList.EndUpdate();
+        }
+
+        void SavedList_AfterLabelEdit(object sender, LabelEditEventArgs e)
+        {
+            e.CancelEdit = true;   // the list is refilled from the file instead
+            if (e.Label == null || !(SavedList.Items[e.Item].Tag is string oldName))
+                return;
+            try
+            {
+                var name = SavedLocations.Rename(RoutePath, oldName, e.Label);
+                BeginInvoke((Action)(() => FillSavedLocations(name)));
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, "Not renamed: " + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        void DeleteSavedLocations()
+        {
+            var names = SavedList.SelectedItems.Cast<ListViewItem>().Select(i => i.Tag as string).Where(n => n != null).ToList();
+            if (names.Count == 0)
+                return;
+            var question = names.Count == 1 ? "Delete the saved location \"" + names[0] + "\"?" : "Delete " + names.Count + " saved locations?";
+            if (MessageBox.Show(this, question, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+            try
+            {
+                foreach (var name in names)
+                    SavedLocations.Delete(RoutePath, name);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, "Not deleted: " + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            FillSavedLocations(null);
+        }
+
+        void ResetToDefaults(string section)
+        {
+            foreach (var editor in Editors.Values)
+                if (section == null || string.Equals(editor.Definition.Section, section, StringComparison.OrdinalIgnoreCase))
+                    editor.SetText(RouteMode ? GlobalTexts[editor.Definition.Key] : editor.Definition.DefaultText);
+        }
+
+        void SaveAndClose()
+        {
+            // Check everything first so nothing is half-saved.
+            var problems = new List<string>();
+            foreach (var editor in Editors.Values)
+                if (!EditorSettings.TryNormalize(editor.Definition.Type, editor.GetText(), out _, out var error))
+                    problems.Add(editor.Definition.Section + " / " + editor.Definition.Label + ": " + error);
+            if (problems.Count > 0)
+            {
+                MessageBox.Show(this, "Please correct these values:\n\n" + string.Join("\n", problems), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // The other mode's rows were checked when typed only if shown, so check the kept texts too.
+            var current = RouteMode ? RouteTexts : GlobalTexts;
+            foreach (var editor in Editors.Values)
+                current[editor.Definition.Key] = editor.GetText();
+            foreach (var pair in GlobalTexts.Concat(RouteTexts))
+            {
+                var definition = Settings.GetDefinition(pair.Key);
+                if (definition != null && !EditorSettings.TryNormalize(definition.Type, pair.Value, out _, out var error))
+                    problems.Add(definition.Section + " / " + definition.Label + ": " + error);
+            }
+            if (problems.Count > 0)
+            {
+                MessageBox.Show(this, "Please correct these values (check both All routes and This route only):\n\n" + string.Join("\n", problems.Distinct()), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var keysProblem = KeysTab?.Commit();
+            if (keysProblem != null)
+            {
+                Tabs.SelectedTab = KeysTab;
+                MessageBox.Show(this, keysProblem, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            foreach (var pair in GlobalTexts)
+                Settings.TrySetText(pair.Key, pair.Value, out _);
+
+            try
+            {
+                Settings.Save();
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, "The settings could not be saved to " + OreSettings.FilePath + ":\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            // Route values: only those that differ from All routes are kept.
+            var routeCount = 0;
+            if (RoutePath != null)
+            {
+                var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var pair in RouteTexts)
+                {
+                    var definition = Settings.GetDefinition(pair.Key);
+                    EditorSettings.TryNormalize(definition.Type, pair.Value, out var routeValue, out _);
+                    if (routeValue != Settings.GetGlobalText(pair.Key))
+                        overrides[pair.Key] = routeValue;
+                }
+                routeCount = overrides.Count;
+                if (overrides.Count > 0 || HadRouteValues)
+                {
+                    try
+                    {
+                        Settings.SaveRoute(RoutePath, overrides);
+                    }
+                    catch (Exception error)
+                    {
+                        MessageBox.Show(this, "The route's settings could not be saved to " + ORE.Formats.RoutePreferences.PathFor(RoutePath) + ":\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                }
+            }
+
+            var changed = Settings.ChangedCount;
+            MessageBox.Show(this,
+                (changed == 0 ? "All settings are at their defaults." : changed == 1 ? "1 setting differs from the default and was saved." : changed + " settings differ from the defaults and were saved.") +
+                "\n\n" + OreSettings.FilePath +
+                (RoutePath != null ? "\n\nThis route: " + (routeCount == 0 ? "no values of its own." : routeCount + " value(s) of its own, in " + ORE.Formats.RoutePreferences.PathFor(RoutePath)) : ""),
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+
+        /// <summary>The label and input control for one setting.</summary>
+        sealed class SettingEditor
+        {
+            public readonly SettingDefinition Definition;
+            public readonly Label Label;
+            public readonly Control Input;
+
+            readonly SettingsForm Owner;
+            readonly Font RegularFont;
+            readonly Font BoldFont;
+            CheckBox Check;
+            TextBox Box;
+            ComboBox Choice;
+            TextBox Box2;
+            Panel Swatch;
+
+            public SettingEditor(SettingDefinition definition, SettingsForm owner)
+            {
+                Definition = definition;
+                Owner = owner;
+                RegularFont = owner.Font;
+                BoldFont = new Font(owner.Font, FontStyle.Bold);
+                // At the top of the row, level with its input, also when the description takes several lines.
+                Label = new Label { Text = definition.Label, AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, Margin = new Padding(3, 6, 6, 3) };
+                Input = BuildInput();
+            }
+
+            Control BuildInput()
+            {
+                switch (Definition.Type)
+                {
+                    case SettingType.Bool:
+                        Check = new CheckBox { AutoSize = true, Text = "", Margin = new Padding(3, 6, 3, 3) };
+                        Check.CheckedChanged += (s, e) => Changed();
+                        return Check;
+
+                    case SettingType.Int:
+                    case SettingType.Float:
+                        Box = new TextBox { Width = 90 };
+                        Box.TextChanged += (s, e) => Changed();
+                        return Box;
+
+                    case SettingType.Float2:
+                    {
+                        var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+                        Box = new TextBox { Width = 90 };
+                        Box2 = new TextBox { Width = 90 };
+                        Box.TextChanged += (s, e) => Changed();
+                        Box2.TextChanged += (s, e) => Changed();
+                        panel.Controls.Add(Box);
+                        panel.Controls.Add(Box2);
+                        return panel;
+                    }
+
+                    case SettingType.Dir:
+                    {
+                        var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+                        Box = new TextBox { Width = 300 };
+                        Box.TextChanged += (s, e) => Changed();
+                        var browse = new Button { Text = "...", Width = 32, Height = Box.Height + 2 };
+                        browse.Click += (s, e) =>
+                        {
+                            using (var dialog = new FolderBrowserDialog { Description = Definition.Label, UseDescriptionForTitle = true })
+                            {
+                                if (Directory.Exists(Box.Text))
+                                    dialog.SelectedPath = Box.Text;
+                                if (dialog.ShowDialog(Owner) == DialogResult.OK)
+                                    Box.Text = dialog.SelectedPath;
+                            }
+                        };
+                        panel.Controls.Add(Box);
+                        panel.Controls.Add(browse);
+                        return panel;
+                    }
+
+                    case SettingType.Color:
+                    {
+                        var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+                        Box = new TextBox { Width = 90 };
+                        Box.TextChanged += (s, e) => Changed();
+                        Swatch = new Panel { Width = 24, Height = Box.Height - 2, BorderStyle = BorderStyle.FixedSingle, Margin = new Padding(3, 4, 3, 3) };
+                        var pick = new Button { Text = "Color...", AutoSize = true };
+                        pick.Click += (s, e) =>
+                        {
+                            using (var dialog = new ColorDialog { FullOpen = true, Color = Swatch.BackColor })
+                            {
+                                if (dialog.ShowDialog(Owner) == DialogResult.OK)
+                                    Box.Text = "#" + dialog.Color.R.ToString("X2") + dialog.Color.G.ToString("X2") + dialog.Color.B.ToString("X2");
+                            }
+                        };
+                        panel.Controls.Add(Box);
+                        panel.Controls.Add(Swatch);
+                        panel.Controls.Add(pick);
+                        return panel;
+                    }
+
+                    case SettingType.Choice:
+                        Choice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+                        Choice.Items.AddRange(Definition.Choices);
+                        Choice.SelectedIndexChanged += (s, e) => Changed();
+                        return Choice;
+
+                    default: // String
+                        Box = new TextBox { Width = 340 };
+                        Box.TextChanged += (s, e) => Changed();
+                        return Box;
+                }
+            }
+
+            public string GetText()
+            {
+                if (Check != null)
+                    return Check.Checked ? "true" : "false";
+                if (Choice != null)
+                    return Choice.SelectedItem as string ?? Definition.DefaultText;
+                if (Box2 != null)
+                    return Box.Text.Trim() + ", " + Box2.Text.Trim();
+                return Box.Text;
+            }
+
+            public void SetText(string text)
+            {
+                text = text ?? "";
+                if (Check != null)
+                    Check.Checked = text == "true";
+                else if (Choice != null)
+                {
+                    var index = Array.FindIndex(Definition.Choices, c => string.Equals(c, text.Trim(), StringComparison.OrdinalIgnoreCase));
+                    // The second grid had another name in earlier builds.
+                    if (index < 0 && Definition.Key == ORE.Geo.GridOrigin.Key && ORE.Geo.GridOrigin.IsAlternateText(text))
+                        index = Array.FindIndex(Definition.Choices, c => c == ORE.Geo.GridOrigin.Alternate);
+                    if (index < 0) index = Array.FindIndex(Definition.Choices, c => c == Definition.DefaultText);
+                    Choice.SelectedIndex = Math.Max(0, index);
+                }
+                else if (Box2 != null)
+                {
+                    var parts = text.Split(',');
+                    Box.Text = parts.Length > 0 ? parts[0].Trim() : "";
+                    Box2.Text = parts.Length > 1 ? parts[1].Trim() : "";
+                }
+                else
+                    Box.Text = text;
+                Changed();
+            }
+
+            /// <summary>Show invalid values in red, changed-from-default labels in bold, and the colour swatch.</summary>
+            void Changed()
+            {
+                var valid = EditorSettings.TryNormalize(Definition.Type, GetText(), out var normalized, out _);
+                var invalidColor = Color.MistyRose;
+                if (Box != null)
+                    Box.BackColor = valid ? SystemColors.Window : invalidColor;
+                if (Box2 != null)
+                    Box2.BackColor = valid ? SystemColors.Window : invalidColor;
+                Label.Font = valid && normalized == Definition.DefaultText ? RegularFont : BoldFont;
+                var differsFromAll = false;
+                if (Owner.RouteMode && valid)
+                {
+                    EditorSettings.TryNormalize(Definition.Type, Owner.GlobalTextFor(Definition.Key) ?? "", out var all, out _);
+                    differsFromAll = normalized != all;
+                }
+                Label.ForeColor = differsFromAll ? Color.RoyalBlue : SystemColors.ControlText;
+                if (Swatch != null)
+                    Swatch.BackColor = valid ? ColorTranslator.FromHtml(normalized) : SystemColors.Control;
+            }
+        }
+    }
+}
