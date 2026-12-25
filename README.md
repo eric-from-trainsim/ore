@@ -103,7 +103,7 @@ registry, so it shares them with the installed Open Rails. Its own settings are 
 
 ## Credits
 
-Some concepts ported from modifications made in the Trainsim.Com Fork v0.8.006c.
+Some concepts ported from modifications made in the Trainsim.Com Fork v0.8.006c, and also from the Microsoft Train Simulator Route Editor. Michael Vone's excellent end-user documentation of the MSTS route editor functionality was invaluable, and supplied the initial framework and roadmap for this project.
 
 ## Requirements
 
