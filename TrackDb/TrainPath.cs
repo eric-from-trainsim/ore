@@ -8,6 +8,7 @@
 //                         and the choices made after it (switch legs, reverse points, waiting points, passing paths, end);
 //                         Walk() works out the way from them. ToPat / FromPat: Open Rails' .pat nodes and places.
 //                         No window code here, so Tests/PathTests can run it.
+//   2026-12-26 20:23 UTC  The point named in a message is never beyond the last.
 
 using System;
 using System.Collections.Generic;
@@ -590,7 +591,7 @@ namespace ORE.TrackDb
         public static TrainPath FromPat(Pat pat, PathGraph graph)
         {
             if (pat.Nodes.Count < 2) throw new InvalidDataException("the path has fewer than two points");
-            Exception Broken(int n) => new InvalidDataException("the track does not run on at point " + (n + 1) + " of " + pat.Nodes.Count);
+            Exception Broken(int n) => new InvalidDataException("the track does not run on at point " + Math.Min(n + 1, pat.Nodes.Count) + " of " + pat.Nodes.Count);
             var spots = new Dictionary<int, (int Junction, int Vector, float Offset)>();
             var junctions = graph.Nodes.Where(n => n.Kind == TdbNodeKind.Junction).ToList();
             (int Junction, int Vector, float Offset) Spot(int n)

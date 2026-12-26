@@ -40,6 +40,8 @@
 //   2026-12-23 22:36 UTC  User: libraries in a subfolder; program files are looked for there (ProgramFolders).
 //   2026-12-24 22:05 UTC  The build number is in the window bar (BuildInfo).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-26 20:38 UTC  The log says what the launcher found: window shown, content folder, what is missing, routes, errors that were
+//                         passed over before (testers' logs ended at "Launcher: opening").
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -138,6 +140,7 @@ namespace ORE
             LoadOrtsFolders();
             LoadFolderCombo();
             LoadEnvironment();
+            Shown += (s, e) => OreLog.Step("Launcher: window shown");
 
             var last = Settings.LastContentFolder;
             if (!string.IsNullOrEmpty(last))
@@ -175,9 +178,11 @@ namespace ORE
                     .Select(f => new Folder(f.Key, f.Value))
                     .OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase)
                     .ToList();
+                OreLog.Step("Launcher: " + OrtsFolders.Count + " content folder(s) from Open Rails");
             }
-            catch (Exception)
+            catch (Exception error)
             {
+                OreLog.Step("Launcher: Open Rails' folder list not read: " + error.Message);
                 OrtsFolders = new List<Folder>();
             }
         }
@@ -287,6 +292,20 @@ namespace ORE
             UpdateFolderState();
         }
 
+        string lastState;
+
+        /// <summary>The state of the chosen folder in the log, once for each change.</summary>
+        void LogState(string path, List<ContentFolder.ContentCheck> checks)
+        {
+            var missing = checks.Where(c => !c.Exists).Select(c => c.RelativePath).ToList();
+            var state = string.IsNullOrWhiteSpace(path) ? "no content folder chosen"
+                : !Directory.Exists(path) ? "content folder " + path + " does not exist"
+                : "content folder " + path + ", " + RouteCombo.Items.Count + " route(s), " + (missing.Count == 0 ? "nothing missing" : "missing: " + string.Join(", ", missing) + " (Open Route stays off)");
+            if (state == lastState) return;
+            lastState = state;
+            OreLog.Step("Launcher: " + state);
+        }
+
         /// <summary>Re-check the required folders and files and, when the Routes folder is present, reload the routes.</summary>
         void UpdateFolderState()
         {
@@ -322,6 +341,7 @@ namespace ORE
             else
                 StatusLabel.Text = RouteCombo.Items.Count == 1 ? "Content folder OK. 1 route found." : $"Content folder OK. {RouteCombo.Items.Count} routes found.";
 
+            LogState(path, checks);
             UpdateOpenButton();
         }
 
@@ -359,6 +379,7 @@ namespace ORE
             catch (Exception error)
             {
                 LoadedRoutesFolder = null;
+                OreLog.Write("Launcher: routes not read: " + error);
                 MessageBox.Show(this, "Could not read the routes:\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
@@ -411,8 +432,9 @@ namespace ORE
                 {
                     Paths = MenuPath.GetPaths(route, true).Where(p => p != null).ToList();
                 }
-                catch (Exception)
+                catch (Exception error)
                 {
+                    OreLog.Step("Launcher: paths of " + route.Path + " not read: " + error.Message);
                     Paths = new List<MenuPath>();
                 }
                 finally

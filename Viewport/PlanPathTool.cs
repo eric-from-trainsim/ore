@@ -8,6 +8,7 @@
 //                         marker changes it between main and diverging; the right-click menu has every tool for the
 //                         place under the pointer, with passing paths and taking points out. The way itself is worked
 //                         out by TrackDb/TrainPath.cs.
+//   2026-12-26 20:23 UTC  A path that no longer fits the track is not taken for a changed one when it is only looked at.
 
 using System;
 using System.Collections.Generic;
@@ -368,7 +369,7 @@ namespace ORE
             catch (Exception error) { Say(System.IO.Path.GetFileName(file) + " can't be shown: " + error.Message + "."); return; }
             Drop();
             path = read; openedFile = file;
-            changed = read.Problem != null;
+            changed = false;
             Say(read.Problem == null ? "" : "This path does not fit the track any more: " + read.Problem + ". Shown up to there, then along the main legs.");
             var places = Enumerable.Range(0, path.Points.Count).Select(i => { var p = path.Points[i]; return p.Kind == TrainPath.PointKind.Switch ? path.Graph[p.Node].Pose : path.Graph.At(p.Vector, p.Offset); }).ToList();
             surface.ShowArea(places.Min(p => p.TileX * 2048.0 + p.P.X), places.Min(p => p.TileZ * 2048.0 + p.P.Z), places.Max(p => p.TileX * 2048.0 + p.P.X), places.Max(p => p.TileZ * 2048.0 + p.P.Z));
