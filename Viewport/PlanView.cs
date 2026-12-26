@@ -19,6 +19,7 @@
 //                         again. They are now made once the pane is shown, and the tick takes them over.
 //   2026-12-26 19:08 UTC  Train paths (user): the path row, right click = path menu (PlanPathTool).
 //   2026-12-26 19:17 UTC  Drawn only when something changed, and faster on large routes.
+//   2026-12-26 20:49 UTC  User: tiles with map pictures and heights are cream, terrain without map pictures is pale blue (TerrainCover).
 
 using System;
 using System.Collections.Generic;
@@ -30,6 +31,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Orts.Viewer3D;
+using ORE.Terrain;
 using ORE.TrackDb;
 using XVector3 = Microsoft.Xna.Framework.Vector3;
 
@@ -103,6 +105,7 @@ namespace ORE
             this.moveCamera = moveCamera;
             worldFolder = Path.Combine(routePath, "WORLD");
             ReadWorldTiles();
+            cover = new TerrainCover(routePath);
 
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             showObjects = new CheckBox { Text = "Objects", Checked = EditorSettings.Current.GetBool("planViewObjects", true), AutoSize = true };
@@ -179,7 +182,7 @@ namespace ORE
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { timer.Dispose(); picture?.Dispose(); }
+            if (disposing) { cover.Stop(); timer.Dispose(); picture?.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -223,6 +226,7 @@ namespace ORE
             if (follow.Checked) CentreOnCamera();
             if (TdbSession.Ready && TdbSession.Version != linesVersion && !linesBusy)
                 RebuildLines();
+            ReadCover();
             var worldVersion = WorldEdits.Version;
             if (worldVersion != footprintWorldVersion)
             {
@@ -231,11 +235,55 @@ namespace ORE
             }
             // Drawn again only when something to be seen has changed: a whole large route takes a while.
             var camera = cameraPlace();
-            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera)) return;
+            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw()) return;
             drawnWorldVersion = worldVersion;
             lastSelectionVersion = selection.Version;
             lastCamera = camera;
             canvas.Invalidate();
+        }
+
+        // ------------------------------------------------------------------ what the ground shows (background)
+
+        static readonly Color MapColor = Color.FromArgb(250, 236, 188), PlainColor = Color.FromArgb(204, 224, 244);
+        readonly TerrainCover cover;
+        volatile bool coverBusy;
+        bool coverRead;
+        /// <summary>TerrainSession.Edits when the tiles in the editor were last looked at.</summary>
+        int coverEdits = -1;
+        int drawnCover;
+        DateTime coverDrawn;
+
+        /// <summary>The tile files once, after the track; tiles in the editor again after each change, undo and save.</summary>
+        void ReadCover()
+        {
+            var edits = TerrainSession.Edits;
+            if (coverBusy || edits == coverEdits || !TdbSession.Ready) return;
+            coverBusy = true;
+            coverEdits = edits;
+            var all = !coverRead;
+            coverRead = true;
+            Task.Run(() =>
+            {
+                try
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    if (all) cover.ReadAll(OnlineFiles.IsOnlineOnly);
+                    if (all) DebugLog.Write("plan", "terrain tiles read in " + watch.ElapsedMilliseconds + " ms");
+                    var store = TerrainSession.Store;
+                    if (store != null) cover.TakeLoaded(store.LoadedTiles, TerrainSession.Lock);
+                }
+                catch (Exception error) { OreLog.Write("Plan view: terrain tiles not read: " + error.Message); }
+                finally { coverBusy = false; }
+            });
+        }
+
+        /// <summary>New tiles to show; at most once a second while the files are being read.</summary>
+        bool CoverToDraw()
+        {
+            if (cover.Version == drawnCover || coverBusy && (DateTime.UtcNow - coverDrawn).TotalSeconds < 1) return false;
+            drawnCover = cover.Version;
+            coverDrawn = DateTime.UtcNow;
+            return true;
         }
 
         int drawnWorldVersion = -1;
@@ -445,7 +493,12 @@ namespace ORE
             var (west, north) = ToWorld(new Point(0, 0));
             var (east, south) = ToWorld(new Point(canvas.Width, canvas.Height));
 
-            // Tile grid; tiles with a .w file shaded.
+            // Tile grid; tiles with a .w file shaded, tiles with terrain in the color of their ground (paler without a .w file).
+            Color Paler(Color c) => Color.FromArgb((c.R + canvas.BackColor.R) / 2, (c.G + canvas.BackColor.G) / 2, (c.B + canvas.BackColor.B) / 2);
+            using (var map = new SolidBrush(MapColor))
+            using (var plain = new SolidBrush(PlainColor))
+            using (var mapOnly = new SolidBrush(Paler(MapColor)))
+            using (var plainOnly = new SolidBrush(Paler(PlainColor)))
             using (var shade = new SolidBrush(Color.FromArgb(222, 226, 210)))
             using (var gridPen = new Pen(Color.FromArgb(190, 190, 180)))
             using (var labelBrush = new SolidBrush(Color.FromArgb(150, 150, 140)))
@@ -460,7 +513,11 @@ namespace ORE
                             var a = ToScreen(tx * 2048.0 - 1024, tz * 2048.0 + 1024);
                             var b = ToScreen(tx * 2048.0 + 1024, tz * 2048.0 - 1024);
                             var r = RectangleF.FromLTRB(a.X, a.Y, b.X, b.Y);
-                            if (worldTiles.Contains((tx, tz))) g.FillRectangle(shade, r);
+                            var world = worldTiles.Contains((tx, tz));
+                            var ground = cover.Of(tx, tz);
+                            if (ground == GroundCover.Map) g.FillRectangle(world ? map : mapOnly, r);
+                            else if (ground == GroundCover.Plain) g.FillRectangle(world ? plain : plainOnly, r);
+                            else if (world) g.FillRectangle(shade, r);
                             if (r.Width > 6) g.DrawRectangle(gridPen, r.X, r.Y, r.Width, r.Height);
                             if (r.Width > 90) g.DrawString(tx + " " + tz, labelFont, labelBrush, r.X + 2, r.Y + 2);
                             // C5: objects per tile, once its footprints are read.
@@ -539,6 +596,21 @@ namespace ORE
             }
             using (var hint = new Font("Segoe UI", 7.5f))
                 g.DrawString("N \u2191   drag pan, wheel zoom, click select, double-click move camera", hint, Brushes.DimGray, 4, canvas.Height - 16);
+            if (cover.Any)
+                using (var legend = new Font("Segoe UI", 7.5f))
+                using (var edge = new Pen(Color.FromArgb(150, 150, 140)))
+                {
+                    var y = 4f;
+                    foreach (var (color, text) in new[] { (MapColor, "Map textures and heights"), (PlainColor, "Terrain, no map textures") })
+                    {
+                        var size = g.MeasureString(text, legend);
+                        var x = canvas.Width - size.Width - 22;
+                        using (var brush = new SolidBrush(color)) g.FillRectangle(brush, x, y + 1, 12, 10);
+                        g.DrawRectangle(edge, x, y + 1, 12, 10);
+                        g.DrawString(text, legend, Brushes.DimGray, x + 15, y - 1);
+                        y += 15;
+                    }
+                }
         }
     }
 }

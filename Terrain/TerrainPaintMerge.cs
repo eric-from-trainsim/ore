@@ -11,6 +11,7 @@
 //                         memory a tile always has its original patch textures; only the saved .t (and the 3D view's copy)
 //                         points to the merged ones. The originals are kept in <route>\ORE-paintmerge.txt.
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
+//   2026-12-26 20:49 UTC  Mark can be read by TerrainCover.
 
 using System;
 using System.Collections.Concurrent;
@@ -28,7 +29,8 @@ namespace ORE.Terrain
     public sealed class TerrainPaintMerge
     {
         public const string FileName = "ORE-paintmerge.txt";
-        const string Mark = "_paint_", Heading = "ORE paint merge 1";
+        internal const string Mark = "_paint_";
+        const string Heading = "ORE paint merge 1";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         /// <summary>Folders Open Rails takes seasonal terrain textures from; "" is the base folder.</summary>
         static readonly string[] Seasons = { "", "Snow", "Spring", "Autumn" };

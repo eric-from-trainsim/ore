@@ -210,6 +210,7 @@ Change history:
 - 2026-12-26 18:52 UTC  Plan view shows the track also when it is opened after the route has loaded.
 - 2026-12-26 19:20 UTC  Plan view: train paths (.pat) can be made, opened, changed and saved. The map redraws only when something changed.
 - 2026-12-26 20:04 UTC  Ctrl always moves the camera 10 times slower and Shift 4 times faster than the camera speed. The settings Camera speed (Ctrl) and Camera speed (Shift) are gone.
+- 2026-12-26 20:50 UTC  Plan view: tiles with map textures and heights are cream, terrain without map textures is pale blue.
 
 ## Starting ORE
 
@@ -828,7 +829,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 
 
 ### Plan view (F3, View > Plan view)
-- A top-down map in its own pane, drawn from ORE's working copy of the track database: track yellow, roads blue, pieces toggled in with Z orange, junctions red dots, track items small purple squares, the tile grid (tiles with a .w file shaded, tile numbers when zoomed in), object footprints (on by default; boxes once the shape has been read, else 4 m squares; signals red, track grey) and the camera as a green arrow.
+- A top-down map in its own pane, drawn from ORE's working copy of the track database: track yellow, roads blue, pieces toggled in with Z orange, junctions red dots, track items small purple squares, the tile grid (tiles with a .w file shaded, tile numbers when zoomed in); tile colors: **cream** = map textures and heights, **pale blue** = terrain without map textures (both paler where there is no .w file), grey-green = a .w file but no terrain, map textures on ground that is flat all over, or a tile file that is only online, object footprints (on by default; boxes once the shape has been read, else 4 m squares; signals red, track grey) and the camera as a green arrow.
 - Drag (left or right button) = pan, wheel = zoom at the pointer, click = select the object under the pointer (the same selection as the 3D view; F2 shows it), double-click = move the camera there (same height, heading and pitch). **Camera** centres on the camera; **Follow camera** keeps it centred. **Objects** / **Items** ticks hide footprints / items.
 - Footprints only draw when zoomed in (more than 0.05 px per metre) and are read tile by tile in the background.
 
