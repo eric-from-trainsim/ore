@@ -207,6 +207,9 @@ Change history:
 - 2026-12-26 15:56 UTC  Small gaps between track pieces are smoothed in the TDB (Settings > Track, up to 15 cm).
 - 2026-12-26 17:01 UTC  Camera and mouse speeds can go down to 0.001; Ctrl also slows straight up / down to a tenth.
 - 2026-12-26 17:11 UTC  Settings are the same for every route: "Settings for: This route only" is gone, and values older builds kept in a route's ORE-route.ini are no longer used. Only the latitude / longitude origin stays with the route.
+- 2026-12-26 18:52 UTC  Plan view shows the track also when it is opened after the route has loaded.
+- 2026-12-26 19:20 UTC  Plan view: train paths (.pat) can be made, opened, changed and saved. The map redraws only when something changed.
+- 2026-12-26 20:04 UTC  Ctrl always moves the camera 10 times slower and Shift 4 times faster than the camera speed. The settings Camera speed (Ctrl) and Camera speed (Shift) are gone.
 
 ## Starting ORE
 
@@ -746,8 +749,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 | Any+Space | CameraVertical | Global | Held: forward / back keys move up / down |  |
 | Any+PageUp | CameraUp | Global | Camera up | zplus |
 | Any+PageDown | CameraDown | Global | Camera down | zminus |
-| Any+LeftShift, Any+RightShift | CameraFast | Global | Held: camera at top speed |  |
-| Any+LeftControl, Any+RightControl | CameraSlow | Global | Held: camera at low speed |  |
+| Any+LeftShift, Any+RightShift | CameraFast | Global | Held: camera 4 times faster (keys, wheel, straight up / down) |  |
+| Any+LeftControl, Any+RightControl | CameraSlow | Global | Held: camera 10 times slower (keys, wheel, straight up / down) |  |
 | C | CameraSnapToggle | Global | Camera follows the track on / off |  |
 | . | CameraLockHeight | Global | Lock the camera height on / off |  |
 | / | EditorCameraCollisionToggle | Global | Camera sticks to the terrain on / off | EditorCameraCollisionToggle |
@@ -828,6 +831,20 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 - A top-down map in its own pane, drawn from ORE's working copy of the track database: track yellow, roads blue, pieces toggled in with Z orange, junctions red dots, track items small purple squares, the tile grid (tiles with a .w file shaded, tile numbers when zoomed in), object footprints (on by default; boxes once the shape has been read, else 4 m squares; signals red, track grey) and the camera as a green arrow.
 - Drag (left or right button) = pan, wheel = zoom at the pointer, click = select the object under the pointer (the same selection as the 3D view; F2 shows it), double-click = move the camera there (same height, heading and pitch). **Camera** centres on the camera; **Follow camera** keeps it centred. **Objects** / **Items** ticks hide footprints / items.
 - Footprints only draw when zoomed in (more than 0.05 px per metre) and are read tile by tile in the background.
+
+### Train paths (.pat) in the plan view
+The row of buttons above the map. The path is a magenta line with arrows; it is dashed while it has no end.
+- **Create path**, then click the track where the train starts (or right-click the track > **Start a train path here**). The path runs on over the main leg of every switch until the track ends.
+- **Flip start direction**: the train leaves the other way. The switches, stops and end you had set further on are dropped, because the train no longer comes past them.
+- **Switches**: a green dot = main, an orange dot = diverging. Click a dot to change it; everything after it follows the new track. Switches passed from the other side have no dot, there is nothing to choose. Where the path passes a switch more than once, right-click lists each pass.
+- **Reverse point**, then click the path where the train turns back. Put it far enough past a switch for the whole train to clear it.
+- **Waiting point...**, then click the path. Only AI trains in activities obey it, not timetables. Choices: wait some seconds, wait until a time of day, uncouple and keep the front or the rear cars, blow the horn, horn for a level crossing, join the train ahead, ask to pass a signal at red.
+- **End path**, then click the path where it ends. Without an end the path can't be saved.
+- **Right-click** the path: reverse point, waiting point or end right there. Right-click a mark: remove or change it. Right-click a switch dot: **Add passing path over the other track** (teal dashes), where Open Rails lets AI trains meet; it works where the other track comes back to the path.
+- **Undo** steps back within the path (Ctrl+Z stays with the 3D view's edits). **Close path** takes it off the map. Leaving with an unsaved path asks first.
+- **Open path...** loads a .pat of the route. If the track has changed since and the path no longer fits, it loads up to the fault and says at which point.
+- **Save path...** asks for the name in the list, "starting at" and "heading to" (suggested from platforms and sidings), the file name, and whether Open Rails offers it to the player. It writes `PATHS\<file name>.pat`; an existing file is kept as `<file name>.pat.YYYYMMDD-HHMM.bak`. Services refer to a path by its file name, so changing that breaks them; the name in the list can change freely.
+- Paths follow the track database as it is in ORE now: save the route (Ctrl+S) too when you made a path over new track.
 
 ### Layout (Window menu)
 - ORE remembers which panes are open, their sides (left / right / floating), floating window places and sizes, pane heights and side widths, and restores them at the next start. The tool pane opens on its Objects tab (the Terrain tab switches terrain mode on).
@@ -1100,7 +1117,7 @@ items / active minutes (0 = off).
 
 | In settings.txt | ORE setting |
 |---|---|
-| numRecentItems, useImperial, writeEnabled, deleteTrWatermarks, deleteViewDbSpheres, legacySupport, sortTileObjects, useQuadTree, defaultMoveStep, maxAutoPlacement, snapableRadius, snapableOnlyRot, geoPath, cameraSpeedStd / Min / Max, mouseSpeed, wireLineHeight, selectedColor, selectedWidth | the setting of the same name |
+| numRecentItems, useImperial, writeEnabled, deleteTrWatermarks, deleteViewDbSpheres, legacySupport, sortTileObjects, useQuadTree, defaultMoveStep, maxAutoPlacement, snapableRadius, snapableOnlyRot, geoPath, cameraSpeedStd, mouseSpeed, wireLineHeight, selectedColor, selectedWidth | the setting of the same name |
 | logFileMax, logFileDays | Logs to keep, Delete logs older than |
 | debugOutput, extendedDebug | Log level: debug when one is on, else normal |
 | deepUnderground (-100) | Deep object depth (100) |

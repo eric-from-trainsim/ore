@@ -58,6 +58,8 @@
 //   2026-12-26 01:53 UTC  User: Shift makes straight up / down 5 times faster (Space + W / S or the arrows, PgUp / PgDn), like Shift + wheel.
 //   2026-12-26 17:01 UTC  Error report: camera and mouse still too fast at the slowest setting. Lower limits (0.001 instead of 0.05); Ctrl is never faster than the
 //                         usual speed; straight up / down follows the camera speed, Ctrl = a tenth.
+//   2026-12-26 20:04 UTC  User: Ctrl is always 10 times slower and Shift 4 times faster than the camera speed (keys, wheel, straight up / down); their own
+//                         settings are gone. Raising / lowering objects with Shift + wheel stays 5 times.
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
@@ -83,20 +85,20 @@ namespace Orts.Viewer3D
     ///   F6                     show/hide the properties window (selected objects)
     ///   F10                    show/hide the warnings window
     ///   Esc                    clear the selection (File > Exit closes)
-    /// Speeds: movement is 30 x speed metres per second (standard 3, Ctrl 1, Shift 40),
+    /// Speeds: movement is 30 x speed metres per second (standard 3; Ctrl a tenth, Shift four times),
     /// vertical speed a third of the standard speed (30 m/s), mouse look is mouseSpeed x pixels / 30 x (FOV / 45) radians.
     /// </summary>
     public class OreEditorCamera : FreeRoamCamera
     {
-        // Defaults of TSRE's settings.txt. To be moved to ORE.ini with the settings page.
-        /// <summary>User: Ctrl + wheel moves a tenth of the usual step, Shift + wheel five times.</summary>
-        static float WheelFactor => ORE.EditorKeys.Down("CameraSlow") ? 0.1f : ORE.EditorKeys.Down("CameraFast") ? FastFactor : 1f;
-        /// <summary>Shift: the wheel and straight up / down go this much faster.</summary>
-        const float FastFactor = 5f;
+        /// <summary>User: Ctrl goes 10 times slower than the camera speed, Shift 4 times faster.</summary>
+        public const float SlowFactor = 0.1f, FastFactor = 4f;
+        /// <summary>Shift + wheel raises / lowers selected objects by this many usual steps.</summary>
+        const float FastObjectFactor = 5f;
 
-        public static float CameraSpeedMin = 1.0f;
+        /// <summary>How much the held keys change the usual speed; with both held, Shift counts.</summary>
+        public static float HeldFactor(bool slow, bool fast, float fastFactor = FastFactor) => fast ? fastFactor : slow ? SlowFactor : 1f;
+
         public static float CameraSpeedStd = 3.0f;
-        public static float CameraSpeedMax = 40.0f;
         public static float CameraSpeedVertical = 1.0f;
         public static float MouseSpeed = 1.0f;
         public static bool StickToTerrain = true;
@@ -105,14 +107,11 @@ namespace Orts.Viewer3D
         public static ORE.OreStartLocation StartLocation;
         const float DefaultSpeedStd = 3f;
 
-        /// <summary>Takes over the speeds of the settings, within limits, so the camera can always move. Ctrl never moves faster than the usual
-        /// speed, also when only that one was made slower. Straight up / down is a third of the usual speed.</summary>
-        public static void SetSpeeds(float usual, float slow, float fast, float mouse)
+        /// <summary>Takes over the speeds of the settings, within limits, so the camera can always move. Straight up / down is a third of the usual speed.</summary>
+        public static void SetSpeeds(float usual, float mouse)
         {
             const float lowest = 0.001f, highest = 1000f;
             CameraSpeedStd = MathHelper.Clamp(usual, lowest, highest);
-            CameraSpeedMin = Math.Min(MathHelper.Clamp(slow, lowest, highest), CameraSpeedStd);
-            CameraSpeedMax = MathHelper.Clamp(fast, lowest, highest);
             CameraSpeedVertical = CameraSpeedStd / DefaultSpeedStd;
             MouseSpeed = MathHelper.Clamp(mouse, lowest, 20f);
         }
@@ -307,14 +306,13 @@ namespace Orts.Viewer3D
 
             // Settings > Viewport, read here so a change works at once. Limited, so the camera can always move.
             var settings = ORE.EditorSettings.Current;
-            SetSpeeds(settings.GetFloat("cameraSpeedStd", DefaultSpeedStd), settings.GetFloat("cameraSpeedMin", 1f), settings.GetFloat("cameraSpeedMax", 40f), settings.GetFloat("mouseSpeed", 1f));
+            SetSpeeds(settings.GetFloat("cameraSpeedStd", DefaultSpeedStd), settings.GetFloat("mouseSpeed", 1f));
 
-            // Speed modifiers (Shift = max, Ctrl = min, else standard).
-            var speed = CameraSpeedStd;
-            if (ORE.EditorKeys.Down("CameraFast"))
-                speed = CameraSpeedMax;
-            else if (ORE.EditorKeys.Down("CameraSlow"))
-                speed = CameraSpeedMin;
+            // Held keys: Shift = 4 times faster, Ctrl = 10 times slower than the camera speed.
+            var slowHeld = ORE.EditorKeys.Down("CameraSlow");
+            var fastHeld = ORE.EditorKeys.Down("CameraFast");
+            var held = HeldFactor(slowHeld, fastHeld);
+            var speed = CameraSpeedStd * held;
 
             if (ORE.EditorKeys.Pressed("PositionWindow"))
                 TogglePositionWindowRequested = true;
@@ -442,8 +440,9 @@ namespace Orts.Viewer3D
                 FollowBlocked = true;
             }
             // Wheel with movable objects selected raises / lowers them; otherwise it moves the camera.
-            var wheelTurn = UserInput.MouseWheelChange * WheelFactor;
-            var wheelMoves = UserInput.IsMouseWheelChanged && !(Viewer.EditorSelection?.TakeWheelForSelection(wheelTurn) ?? false);
+            var wheelTurn = UserInput.MouseWheelChange * held;
+            var wheelMoves = UserInput.IsMouseWheelChanged
+                && !(Viewer.EditorSelection?.TakeWheelForSelection(UserInput.MouseWheelChange * HeldFactor(slowHeld, fastHeld, FastObjectFactor)) ?? false);
             var movingAlong = (!verticalMode && (forwardKey || backKey)) || wheelMoves;
             if (TrackSnap && Follow == null && (movingAlong || FollowBlocked))
             {
@@ -454,8 +453,8 @@ namespace Orts.Viewer3D
                     StartFollowing(track);
             }
 
-            // Space + W/S, or PgUp/PgDn: straight up/down; Shift = 5 times faster, Ctrl = a tenth, as with the wheel.
-            var climb = step * CameraSpeedVertical * WheelFactor;
+            // Space + W/S, or PgUp/PgDn: straight up/down; Shift and Ctrl count here too.
+            var climb = step * CameraSpeedVertical * held;
             if ((verticalMode && forwardKey) || pageUp)
                 move.Y += climb;
             if ((verticalMode && backKey) || pageDown)

@@ -14,6 +14,11 @@
 //                         background when the TDB copy changes (TdbSession.Version).
 //   2026-12-22 20:08 UTC  Number of objects in each tile (red above 1500, the MSTS guide's limit).
 //   2026-12-23 22:56 UTC  The Objects tick follows Settings while the route is open.
+//   2026-12-26 18:50 UTC  Fixed: no track when the pane was opened after the track database had loaded. The lines were
+//                         made while the pane had no window yet, handing them over failed, and they were never made
+//                         again. They are now made once the pane is shown, and the tick takes them over.
+//   2026-12-26 19:08 UTC  Train paths (user): the path row, right click = path menu (PlanPathTool).
+//   2026-12-26 19:17 UTC  Drawn only when something changed, and faster on large routes.
 
 using System;
 using System.Collections.Generic;
@@ -30,8 +35,24 @@ using XVector3 = Microsoft.Xna.Framework.Vector3;
 
 namespace ORE
 {
-    public sealed class PlanView : UserControl
+    public sealed class PlanView : UserControl, IPlanSurface
     {
+        /// <summary>Train paths: the row of buttons, the mouse and the drawing.</summary>
+        public PlanPathTool PathTool { get; }
+        double IPlanSurface.Scale => scale;
+        (double East, double North) IPlanSurface.ToWorld(Point p) => ToWorld(p);
+        PointF IPlanSurface.ToScreen(double east, double north) => ToScreen(east, north);
+        void IPlanSurface.Redraw() => canvas?.Invalidate();
+        float? IPlanSurface.CameraHeading => cameraPlace()?.Heading;
+        Control IPlanSurface.Canvas => canvas;
+        void IPlanSurface.ShowArea(double west, double south, double east, double north)
+        {
+            follow.Checked = false; centred = true;
+            centreE = (west + east) / 2; centreN = (south + north) / 2;
+            scale = Math.Max(0.002, Math.Min(2, 0.9 * Math.Min(canvas.Width / Math.Max(50, east - west), canvas.Height / Math.Max(50, north - south))));
+            canvas.Invalidate();
+        }
+
         sealed class Line { public PointF[] Points; public int Kind; }   // 0 track, 1 road, 2 pending
         sealed class Footprint { public EditorObject Object; public PointF[] Corners; public PointF Centre; public int Kind; }   // 0 other, 1 track, 2 signal
 
@@ -49,8 +70,11 @@ namespace ORE
         volatile List<Line> lines = new List<Line>();
         volatile List<PointF> junctions = new List<PointF>();
         volatile List<PointF> items = new List<PointF>();
-        int linesVersion = int.MinValue, linesPending = -1;
+        int linesVersion = int.MinValue;
         bool linesBusy;
+        /// <summary>Lines made in the background, taken over by the next tick.</summary>
+        sealed class LineSet { public List<Line> Lines = new List<Line>(); public List<PointF> Junctions = new List<PointF>(), Items = new List<PointF>(); public PathGraph Graph; public int Version; }
+        volatile LineSet linesMade;
         readonly HashSet<(int, int)> worldTiles = new HashSet<(int, int)>();
         readonly Dictionary<(int, int), List<Footprint>> footprints = new Dictionary<(int, int), List<Footprint>>();
         readonly HashSet<(int, int)> footprintsLoading = new HashSet<(int, int)>();
@@ -98,7 +122,7 @@ namespace ORE
             bar.Controls.AddRange(new Control[] { showObjects, showItems, follow, home });
             info = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 18, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8f) };
             canvas = new DoubleBufferedBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(236, 236, 228) };
-            canvas.Paint += (s, e) => Draw(e.Graphics);
+            canvas.Paint += (s, e) => PaintMap(e.Graphics);
             canvas.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right) { dragFrom = e.Location; dragging = true; dragMoved = false; canvas.Focus(); } };
             canvas.MouseMove += (s, e) =>
             {
@@ -116,9 +140,10 @@ namespace ORE
             };
             canvas.MouseUp += (s, e) =>
             {
-                var click = dragging && !dragMoved && e.Button == MouseButtons.Left;
+                var click = dragging && !dragMoved;
                 dragging = false;
-                if (click) SelectAt(e.Location);
+                if (click && e.Button == MouseButtons.Right) PathTool.Menu(e.Location);
+                else if (click && e.Button == MouseButtons.Left && !PathTool.Click(e.Location)) SelectAt(e.Location);
             };
             canvas.MouseDoubleClick += (s, e) =>
             {
@@ -139,6 +164,8 @@ namespace ORE
             canvas.Resize += (s, e) => canvas.Invalidate();
             Controls.Add(canvas);
             Controls.Add(info);
+            PathTool = new PlanPathTool(this, routePath);
+            Controls.Add(PathTool.Bar);
             Controls.Add(bar);
             timer.Tick += (s, e) => Tick();
             VisibleChanged += (s, e) => timer.Enabled = Visible;
@@ -152,7 +179,7 @@ namespace ORE
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) timer.Dispose();
+            if (disposing) { timer.Dispose(); picture?.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -189,7 +216,9 @@ namespace ORE
 
         void Tick()
         {
-            if (!Visible) return;
+            // A pane that is not in a window yet says Visible too: nothing to do until it is really shown.
+            if (!Visible || FindForm() == null) return;
+            TakeLines();
             if (!centred) CentreOnCamera();
             if (follow.Checked) CentreOnCamera();
             if (TdbSession.Ready && TdbSession.Version != linesVersion && !linesBusy)
@@ -200,8 +229,34 @@ namespace ORE
                 footprintWorldVersion = worldVersion;
                 lock (footprints) footprints.Clear();
             }
-            if (selection.Version != lastSelectionVersion) lastSelectionVersion = selection.Version;
+            // Drawn again only when something to be seen has changed: a whole large route takes a while.
+            var camera = cameraPlace();
+            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera)) return;
+            drawnWorldVersion = worldVersion;
+            lastSelectionVersion = selection.Version;
+            lastCamera = camera;
             canvas.Invalidate();
+        }
+
+        int drawnWorldVersion = -1;
+        (int, int, float, float, float)? lastCamera;
+        Bitmap picture;
+
+        /// <summary>Through a picture in memory: drawing thousands of lines straight to a window's buffer is several times slower.</summary>
+        void PaintMap(Graphics screen)
+        {
+            if (canvas.Width < 1 || canvas.Height < 1) return;
+            if (picture == null || picture.Width != canvas.Width || picture.Height != canvas.Height)
+            {
+                picture?.Dispose();
+                picture = new Bitmap(canvas.Width, canvas.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            }
+            using (var g = Graphics.FromImage(picture))
+            {
+                g.Clear(canvas.BackColor);
+                Draw(g);
+            }
+            screen.DrawImageUnscaled(picture, 0, 0);
         }
 
         // ------------------------------------------------------------------ track lines (background)
@@ -209,42 +264,48 @@ namespace ORE
         void RebuildLines()
         {
             linesBusy = true;
-            linesPending = TdbSession.Version;
+            var made = new LineSet { Version = TdbSession.Version };
             Task.Run(() =>
             {
-                var newLines = new List<Line>();
-                var newJunctions = new List<PointF>();
-                var newItems = new List<PointF>();
-                var version = linesPending;
                 try
                 {
                     lock (TdbSession.Lock)
                     {
-                        version = TdbSession.Version;
+                        made.Version = TdbSession.Version;
                         var hidden = TdbSession.PendingExcludeKeys();
                         var catalog = TdbSession.Catalog;
-                        AddModel(newLines, newJunctions, newItems, catalog, TdbSession.Tdb, hidden, 0);
-                        AddModel(newLines, newJunctions, null, catalog, TdbSession.Rdb, hidden, 1);
+                        made.Graph = new PathGraph(TdbSession.Tdb, catalog);
+                        AddModel(made.Lines, made.Junctions, made.Items, catalog, TdbSession.Tdb, hidden, 0);
+                        AddModel(made.Lines, made.Junctions, null, catalog, TdbSession.Rdb, hidden, 1);
                         List<PieceLayout> pending = null;
                         try { pending = TdbSession.PendingIncludeLayouts(); } catch (Exception) { }
                         if (pending != null)
                             foreach (var layout in pending)
                                 foreach (var segment in layout.Segments)
-                                    AddSection(newLines, segment.Start, segment.Geom, 2);
+                                    AddSection(made.Lines, segment.Start, segment.Geom, 2);
                     }
                 }
                 catch (Exception error)
                 {
                     OreLog.Write("Plan view: track lines not drawn: " + error.Message);
                 }
-                BeginInvoke((Action)(() =>
-                {
-                    lines = newLines; junctions = newJunctions; items = newItems;
-                    linesVersion = version;
-                    linesBusy = false;
-                    canvas.Invalidate();
-                }));
+                // Not BeginInvoke: that fails when the pane has no window at this moment (closed, docked elsewhere).
+                linesMade = made;
             });
+        }
+
+        /// <summary>Show the lines the background work has made (window thread).</summary>
+        void TakeLines()
+        {
+            var made = linesMade;
+            if (made == null) return;
+            linesMade = null;
+            lines = made.Lines; junctions = made.Junctions; items = made.Items;
+            linesVersion = made.Version;
+            linesBusy = false;
+            PathTool.SetGraph(made.Graph);
+            canvas.Invalidate();
+            DebugLog.Write("plan", lines.Count + " track lines, " + junctions.Count + " junctions, " + items.Count + " items");
         }
 
         static void AddModel(List<Line> lines, List<PointF> junctions, List<PointF> items, TsectionCatalog catalog, TdbModel model, HashSet<PieceKey> hidden, int kind)
@@ -428,6 +489,7 @@ namespace ORE
                     }
 
             // Track and roads.
+            if (scale < 0.02) g.SmoothingMode = SmoothingMode.None;
             var lineWidth = (float)Math.Max(1.2, Math.Min(4, 1.435 * scale));
             using (var trackPen = new Pen(Color.FromArgb(210, 160, 0), lineWidth))
             using (var roadPen = new Pen(Color.FromArgb(40, 110, 255), lineWidth))
@@ -456,6 +518,9 @@ namespace ORE
                         var p = ToScreen(i.X, i.Y);
                         g.FillRectangle(itemBrush, p.X - 2, p.Y - 2, 4, 4);
                     }
+
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            PathTool.Draw(g, west, south, east, north);
 
             // Camera arrow.
             var c = cameraPlace();

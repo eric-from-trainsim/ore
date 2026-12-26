@@ -29,6 +29,7 @@
 //   2026-12-25 22:53 UTC  User: SelectNextTrack (Alt+N).
 //   2026-12-26 01:05 UTC  Y applies at once (no preview).
 //   2026-12-26 01:53 UTC  User: SelectPreviousTrack (Ctrl+N), the opposite way of Alt+N.
+//   2026-12-26 20:04 UTC  User: CameraFast and CameraSlow texts.
 
 using System;
 using System.Collections.Generic;
@@ -224,8 +225,8 @@ namespace ORE
             new EditorCommand("CameraVertical", "Camera", "Global", CommandKind.Held, "Any+Space", "", "Held: forward / back keys move up / down"),
             new EditorCommand("CameraUp", "Camera", "Global", CommandKind.Held, "Any+PageUp", "zplus", "Camera up"),
             new EditorCommand("CameraDown", "Camera", "Global", CommandKind.Held, "Any+PageDown", "zminus", "Camera down"),
-            new EditorCommand("CameraFast", "Camera", "Global", CommandKind.Held, "Any+LeftShift, Any+RightShift", "", "Held: camera at top speed"),
-            new EditorCommand("CameraSlow", "Camera", "Global", CommandKind.Held, "Any+LeftControl, Any+RightControl", "", "Held: camera at low speed"),
+            new EditorCommand("CameraFast", "Camera", "Global", CommandKind.Held, "Any+LeftShift, Any+RightShift", "", "Held: camera 4 times faster"),
+            new EditorCommand("CameraSlow", "Camera", "Global", CommandKind.Held, "Any+LeftControl, Any+RightControl", "", "Held: camera 10 times slower"),
             new EditorCommand("CameraSnapToggle", "Camera", "Global", CommandKind.Pressed, "C", "", "Camera follows the track on / off"),
             new EditorCommand("CameraLockHeight", "Camera", "Global", CommandKind.Pressed, ".", "", "Lock the camera height on / off"),
             new EditorCommand("EditorCameraCollisionToggle", "Camera", "Global", CommandKind.Pressed, "/", "EditorCameraCollisionToggle", "Camera sticks to the terrain on / off"),

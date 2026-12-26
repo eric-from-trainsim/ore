@@ -7,6 +7,7 @@
 //                         every value with a meaning ORE shares into the ORE setting, with the units changed where they differ.
 //                         Also the map services (imageMapsUrl, imageMapsZoomOffset, MapAPIKey; was in Map imagery) and gameRoot.
 //   2026-12-26 17:01 UTC  Camera and mouse speeds down to 0.001.
+//   2026-12-26 20:04 UTC  User: cameraSpeedMin and cameraSpeedMax have no setting any more.
 
 using System;
 using System.Collections.Generic;
@@ -92,8 +93,6 @@ namespace ORE
             new Rule { From = "geoPath", To = "geoPath" },
             new Rule { From = "mapImageResolution", To = "imagerySize" },
             new Rule { From = "cameraSpeedStd", To = "cameraSpeedStd", Min = 0.001, Max = 1000 },
-            new Rule { From = "cameraSpeedMin", To = "cameraSpeedMin", Min = 0.001, Max = 1000 },
-            new Rule { From = "cameraSpeedMax", To = "cameraSpeedMax", Min = 0.001, Max = 1000 },
             new Rule { From = "mouseSpeed", To = "mouseSpeed", Min = 0.001, Max = 20 },
             new Rule { From = "wireLineHeight", To = "wireLineHeight", Min = 0, Max = 1000 },
             new Rule { From = "selectedColor", To = "selectedColor" },

@@ -199,6 +199,7 @@
 //   2026-12-26 15:45 UTC  User: View > Overlapping track (not in the TDB), shaded salmon. Check TDB logs overlaps apart from the findings.
 //   2026-12-26 17:11 UTC  User: no route-specific settings.
 //   2026-12-26 17:19 UTC  User: the grid origin is stored in the route folder, also when it came from the program's setting.
+//   2026-12-26 19:08 UTC  Leaving the route asks about a train path that is not saved (PlanPathTool).
 
 using System;
 using System.Collections.Generic;
@@ -532,7 +533,7 @@ namespace Orts.Viewer3D.Processes
 
             protected override void WndProc(ref System.Windows.Forms.Message m)
             {
-                if (m.Msg == WM_CLOSE && !Owner.ExitConfirmed && UnsavedCount > 0)
+                if (m.Msg == WM_CLOSE && !Owner.ExitConfirmed && (UnsavedCount > 0 || Owner.PlanView?.PathTool.Unsaved == true))
                 {
                     Owner.GameForm.BeginInvoke((Action)(() => Owner.RequestExit(ORE.ViewportExit.Quit)));
                     return;
@@ -2768,6 +2769,12 @@ namespace Orts.Viewer3D.Processes
         {
             if (ExitConfirmed)
                 return;
+            if (PlanView?.PathTool.Unsaved == true)
+            {
+                var leave = false;
+                AskModal(() => { leave = PlanView.PathTool.Leave(); return System.Windows.Forms.DialogResult.OK; });
+                if (!leave) return;
+            }
             var count = UnsavedCount;
             if (count > 0)
             {
