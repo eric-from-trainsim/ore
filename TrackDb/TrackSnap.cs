@@ -17,6 +17,9 @@
 //   2026-12-18 14:11 UTC  Components(): which pieces are connected (ends meeting within the join gap), so laying a piece that
 //                         joins two ends of one network can warn about a loop (user: loops allowed, warned).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 23:32 UTC  User: some track ends had no post. OpenEnds: an end is only met by one that faces it (30 degrees, the most Rebuild
+//                         TDB can join), not by any end lying there. BestPair: which end of a moved piece joins which open end (user: the far end
+//                         did not snap): ends that came closer in the move go before the joint the piece came from.
 
 using System;
 using System.Collections.Generic;
@@ -81,8 +84,52 @@ namespace ORE.TrackDb
         static (long, long) Cell(in TrackPose p, float size) =>
             ((long)Math.Floor((p.TileX * (double)TrackGeometry.TileSize + p.P.X) / size), (long)Math.Floor((p.TileZ * (double)TrackGeometry.TileSize + p.P.Z) / size));
 
-        /// <summary>Ends that no other end meets within gap metres (horizontal and vertical).</summary>
-        public static List<PieceEnd> OpenEnds(IEnumerable<PieceLayout> layouts, float gap = 0.19f)
+        /// <summary>Do two ends point at each other within maxTurn degrees?</summary>
+        public static bool Facing(in PieceEnd a, in PieceEnd b, float maxTurn) =>
+            Math.Abs(TrackGeometry.HeadingDifference(a.Outward.AY, b.Outward.AY + MathHelper.Pi)) <= MathHelper.ToRadians(maxTurn);
+
+        /// <summary>
+        /// The end of a moved piece (index into ends) and the open end it should join. before = the same ends before the move.
+        /// Within radius, a pair that came closer in the move goes first (else the joint the piece was just dragged from keeps
+        /// winning), then one that faces, then the nearest. distance = horizontal distance of the pair, or of the nearest pair
+        /// when none is within radius. False when there is no open end of the kind at all.
+        /// </summary>
+        public static bool BestPair(IList<PieceEnd> ends, IList<PieceEnd> before, IEnumerable<PieceEnd> open, float radius, bool road, out int end, out PieceEnd target, out float distance)
+        {
+            end = -1;
+            target = default;
+            distance = float.MaxValue;
+            var bestRank = int.MaxValue;
+            foreach (var o in open)
+            {
+                if (o.IsRoad != road) continue;
+                for (var k = 0; k < ends.Count; k++)
+                {
+                    var h = Flat(ends[k], o);
+                    var rank = 4;
+                    if (h <= radius)
+                    {
+                        var closer = before == null || k >= before.Count || h < Flat(before[k], o) - 0.01f;
+                        rank = (closer ? 0 : 2) + (Facing(ends[k], o, 90) ? 0 : 1);
+                    }
+                    if (rank > bestRank || rank == bestRank && h >= distance) continue;
+                    bestRank = rank;
+                    distance = h;
+                    end = k;
+                    target = o;
+                }
+            }
+            return end >= 0;
+        }
+
+        static float Flat(in PieceEnd a, in PieceEnd b)
+        {
+            var d = TrackGeometry.Delta(a.Outward, b.Outward);
+            return (float)Math.Sqrt(d.X * d.X + d.Z * d.Z);
+        }
+
+        /// <summary>Ends that no other end meets: within gap metres (horizontal and vertical) and facing it within maxTurn degrees.</summary>
+        public static List<PieceEnd> OpenEnds(IEnumerable<PieceLayout> layouts, float gap = 0.19f, float maxTurn = 30f)
         {
             var all = layouts.Where(l => l != null && l.Problem == null).SelectMany(Ends).ToList();
             var cells = new Dictionary<(long, long), List<int>>();
@@ -105,7 +152,7 @@ namespace ORE.TrackDb
                             {
                                 if (j == i || all[j].IsRoad != all[i].IsRoad) continue;
                                 if (all[j].Piece == all[i].Piece && all[j].End == all[i].End) continue;
-                                if (TrackGeometry.Distance(all[i].Outward, all[j].Outward) <= gap) { met = true; break; }
+                                if (TrackGeometry.Distance(all[i].Outward, all[j].Outward) <= gap && Facing(all[i], all[j], maxTurn)) { met = true; break; }
                             }
                 if (!met) result.Add(all[i]);
             }

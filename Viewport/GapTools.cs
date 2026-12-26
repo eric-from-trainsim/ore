@@ -9,6 +9,7 @@
 //   2026-12-23 11:16 UTC  File > Clean up backups.
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
 //   2026-12-23 11:32 UTC  T4 (user): Check route objects lists objects far below the ground (Settings > Route Files > Deep object depth).
+//   2026-12-25 22:17 UTC  User: menu items handed out one by one for the regrouped menus.
 
 using System;
 using System.Collections.Generic;
@@ -98,23 +99,20 @@ namespace Orts.Viewer3D.Processes
             file.DropDownItems.Insert(5, import);
         }
 
-        void AddGapToolItems(ToolStripMenuItem tools)
-        {
-            tools.DropDownItems.Add(new ToolStripSeparator());
-            tools.DropDownItems.Add(new ToolStripMenuItem("Fi&nd object...", null, (s, e) => ShowFind()) { ToolTipText = "Every object of the route by file name, kind or UiD; go to it or select it" });
-            tools.DropDownItems.Add(new ToolStripMenuItem("Check route &objects...", null, (s, e) => StartObjectCheck(ShowObjectCheck)) { ToolTipText = "Duplicate objects, objects far below the ground, tiles with more than 1500 objects, missing seasonal and night textures, platforms and sidings across switches or over 2 km, sound regions without a partner" });
-            tools.DropDownItems.Add(new ToolStripMenuItem("Set &grade of selected run...", null, (s, e) => GradeSelectedRun()) { ToolTipText = "One grade over the selected connected track pieces; the track after them can be carried along" });
-        }
+        ToolStripMenuItem FindObjectItem() => new ToolStripMenuItem("Fi&nd object...", null, (s, e) => ShowFind()) { ToolTipText = "Every object of the route by file name, kind or UiD; go to it or select it" };
 
-        void AddGapObjectItems()
+        ToolStripMenuItem CheckObjectsItem() => new ToolStripMenuItem("Check route &objects...", null, (s, e) => StartObjectCheck(ShowObjectCheck)) { ToolTipText = "Duplicate objects, objects far below the ground, tiles with more than 1500 objects, missing seasonal and night textures, platforms and sidings across switches or over 2 km, sound regions without a partner" };
+
+        ToolStripMenuItem GradeItem() => new ToolStripMenuItem("Set &grade of selected run...", null, (s, e) => GradeSelectedRun()) { ToolTipText = "One grade over the selected connected track pieces; the track after them can be carried along" };
+
+        /// <summary>Right-click menu: measuring, posts and Replace track piece (put in place by CreateObjectMenu).</summary>
+        (ToolStripMenuItem MeasureFrom, ToolStripMenuItem MeasureTo, ToolStripMenuItem MeasureClear, ToolStripMenuItem Posts, ToolStripMenuItem Replace) GapObjectItems()
         {
             var measureFrom = new ToolStripMenuItem("Measure &from here", null, (s, e) => { if (Viewer.EditorSelection.MeasureFrom()) Tell("Measuring: right-click the other place > Measure to here", false); });
             var measureTo = new ToolStripMenuItem("Measure &to here", null, (s, e) => { var text = Viewer.EditorSelection.MeasureTo(); if (text != null) ReportWindow.Show(GameForm, "ORE - measure", text); });
             var measureClear = new ToolStripMenuItem("Clear measuring line", null, (s, e) => Viewer.EditorSelection.MeasureClear());
             var posts = new ToolStripMenuItem("&Posts at intervals...", null, (s, e) => PlacePosts()) { ToolTipText = "Speed or mile posts (the entry chosen in the Objects tab) along the track from here, numbered" };
             var replace = new ToolStripMenuItem("Replace trac&k piece...", null, (s, e) => ReplacePiece()) { ToolTipText = "Another shape with the same track paths in this piece's place; its track database nodes and items stay" };
-            var separator = new ToolStripSeparator();
-            ObjectMenu.Items.AddRange(new ToolStripItem[] { separator, measureFrom, measureTo, measureClear, posts, replace });
             ObjectMenu.Opening += (s, e) =>
             {
                 var selection = Viewer.EditorSelection;
@@ -126,6 +124,7 @@ namespace Orts.Viewer3D.Processes
                 posts.Enabled = selection.ContextGround != null && TdbSession.Ready;
                 replace.Visible = selection.Focus?.Source is TrackObj;
             };
+            return (measureFrom, measureTo, measureClear, posts, replace);
         }
 
         // ------------------------------------------------------------------ G4

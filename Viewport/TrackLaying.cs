@@ -59,6 +59,8 @@
 //                         other tile; the piece now goes to that tile (TileMove.cs) and the next X goes on from there.
 //   2026-12-24 22:21 UTC  User: the open leg of a dynamic switch had no end post and spike paths did not stick to it (overlay track left out of OpenEnds).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 23:32 UTC  User: the far end of a dragged piece did not snap. The end that came near other track joins it, before the joint the
+//                         piece was dragged from (TrackSnap.BestPair). Open ends near the camera have their cyan posts while a piece is dragged.
 
 using System;
 using System.Collections.Generic;
@@ -422,25 +424,15 @@ namespace Orts.Viewer3D
             if (layout.Problem != null) { why = layout.Problem; return false; }
             var ends = TrackSnap.Ends(layout);
             var radius = PlaceTool.TrackSnapRadius;
-            PieceEnd? best = null;
-            foreach (var open in OpenEndsWithout(piece.Key))
-            {
-                if (open.IsRoad != piece.IsRoad || open.Piece.Equals(piece.Key)) continue;
-                for (var k = 0; k < ends.Count; k++)
-                {
-                    var d = TrackGeometry.Delta(ends[k].Outward, open.Outward);
-                    var h = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z);
-                    if (h < nearest) { nearest = h; best = open; pieceEnd = k; }
-                }
-            }
-            if (best == null) { why = "no open " + (piece.IsRoad ? "road" : "track") + " end in the loaded tiles"; return false; }
+            // Where the ends were before the drag (the object itself keeps its old place until the move is done).
+            var before = TrackSnap.Ends(TrackPieces.Layout(TdbSession.PieceOf(obj), catalog));
+            if (!TrackSnap.BestPair(ends, before, OpenEndsWithout(piece.Key).Where(e => !e.Piece.Equals(piece.Key)), radius, piece.IsRoad, out pieceEnd, out target, out nearest)) { why = "no open " + (piece.IsRoad ? "road" : "track") + " end in the loaded tiles"; return false; }
             if (nearest > radius)
             {
                 why = string.Format(System.Globalization.CultureInfo.InvariantCulture, "the nearest open {0} end is {1:0.0} m from the piece's ends (snap radius {2:0.#} m)",
                     piece.IsRoad ? "road" : "track", nearest, radius);
                 return false;
             }
-            target = best.Value;
             var proto = new TrackPiece { FileName = piece.FileName, ShapeIndex = piece.ShapeIndex, IsDynamic = piece.IsDynamic, IsRoad = piece.IsRoad };
             proto.DynamicSections.AddRange(piece.DynamicSections);
             if (!TrackSnap.Solve(proto, catalog, pieceEnd, target.Outward, PlaceTool.MatchGrade, out snap)) { why = "end " + (pieceEnd + 1) + " can't join that open end"; return false; }
@@ -458,7 +450,16 @@ namespace Orts.Viewer3D
             var band = new List<VertexPositionColor>();
             try
             {
-                if (FindMoveSnap(obj, position, out var snap, out var end, out var target, out _, out _))
+                var snaps = FindMoveSnap(obj, position, out var snap, out var end, out var target, out _, out _);
+                if (PlaceTool.TrackSnapOn && TdbSession.PieceOf(obj) is TrackPiece dragged)
+                {
+                    var camera = Viewer.Camera;
+                    var cameraPose = new TrackPose(camera.TileX, camera.TileZ, new Vector3(camera.Location.X, camera.Location.Y, camera.Location.Z), 0, 0, 0);
+                    foreach (var e in OpenEndsWithout(dragged.Key))
+                        if (e.IsRoad == dragged.IsRoad && !(snaps && e.Piece.Equals(target.Piece) && e.End == target.End) && TrackGeometry.Distance(e.Outward, cameraPose) <= PlaceTool.OpenEndMarkerRange)
+                            AddPost(lines, e.Outward, 3f, OpenEndColor);
+                }
+                if (snaps)
                 {
                     var piece = TdbSession.PieceOf(obj);
                     var proto = new TrackPiece { FileName = piece.FileName, ShapeIndex = piece.ShapeIndex, IsDynamic = piece.IsDynamic, IsRoad = piece.IsRoad };

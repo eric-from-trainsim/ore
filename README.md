@@ -87,6 +87,10 @@ Change history:
 - 2026-12-17 06:32 UTC  Esc in the 3D window caught by a WinForms message filter; Check turntables ignores switch animations (needs 30 deg turn / 1 m travel) and compares in the background (it hung the viewer).
 - 2026-12-17 06:42 UTC  Check turntables: candidates only from tsection shapes with 5+ paths or .tdb nodes with more than 10 pins (no switches); at most 500 rows; window built under watchdog dispensation (it closed ORE).
 - 2026-12-25 03:07 UTC  Credits section; wording tidied.
+- 2026-12-25 22:03 UTC  Import TSRE settings (settings.txt) on Settings > General; map services came over from the Map page.
+- 2026-12-25 22:18 UTC  Lift and shift tile; Tools and right-click menus regrouped.
+- 2026-12-25 22:54 UTC  Select next track piece; Smooth closes open joints.
+- 2026-12-26 01:54 UTC  Ctrl+N selects track pieces the other way.
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build
@@ -136,6 +140,7 @@ re-apply the ORE changes listed in the file headers, and build with `ORTSLibDir`
 | OreSettings.cs | UserData\ORE.ini, read/written with Open Rails' own INI store |
 | EditorSettings.cs | Editor settings: definitions and defaults from ORE.defaults.ini, user values in ORE.ini (Open Rails SettingsBase) |
 | SettingsForm.cs | Settings page opened from the launcher (one tab per section of ORE.defaults.ini) |
+| SettingsTxtImport.cs, SettingsTxtImportForm.cs | Settings > General > Import TSRE settings: reads settings.txt, and the list to choose from |
 | ORE.defaults.ini | Reference file of editor settings: type, default, label and help for each; copied to Libraries |
 | OreStartLocation.cs | Start position from a path's first node (or the .trk default) for the viewport |
 | OreLog.cs | Log file UserData\Logs\OreLog-YYYYMMDD-HHMM.txt (one per run) and unhandled-error reporting |

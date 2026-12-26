@@ -21,6 +21,7 @@
 //                         pane is 0 wide; the 3D view takes the rest.
 //   2026-12-18 01:05 UTC  DockHost.DefaultFloatSize / DefaultFloatPlace (first floating size and place), for the Position pane.
 //   2026-12-18 19:14 UTC  A grid (DataGridView) in a pane takes typing too (Properties sections grid).
+//   2026-12-25 23:32 UTC  ActivateView: the 3D window becomes the active one, with the keys (start of a spike path).
 
 using System;
 using System.Collections.Generic;
@@ -176,6 +177,15 @@ namespace ORE
 
         /// <summary>Is a point in 3D view coordinates inside the view?</summary>
         public static bool InView(int x, int y) => x >= 0 && y >= 0 && x < viewWidth && y < viewHeight;
+
+        /// <summary>UI thread: make the 3D window the active one again, e.g. after a floating pane opened or its button was used.</summary>
+        public static void ActivateView()
+        {
+            if (GameForm == null) return;
+            try { GameForm.Activate(); }
+            catch { }
+            TakeFocusBack();
+        }
 
         public static void TakeFocusBack()
         {

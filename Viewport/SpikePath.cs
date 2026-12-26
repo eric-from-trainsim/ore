@@ -63,6 +63,7 @@
 //   2026-12-23 22:56 UTC  Settings changed while a route is open: only the changed starting values are taken over.
 //   2026-12-24 21:31 UTC  User (flicker): a path with a warning no longer redraws the Spike path pane on every frame.
 //   2026-12-24 22:47 UTC  User: the library entries Spike track and Spike road start a spike path (StartSpikeEntry).
+//   2026-12-25 22:53 UTC  User: Smooth curve / angle take selected pieces with open or crooked joints between them (TrackRun.Join) instead of refusing.
 
 using System;
 using System.Collections.Generic;
@@ -1306,7 +1307,10 @@ namespace Orts.Viewer3D
 
         // ------------------------------------------------------------------ Smooth and Edit spike path (UI thread)
 
-        /// <summary>Tools > Smooth curve / Smooth angle: the selected connected run becomes spikes with fixed ends.</summary>
+        /// <summary>What the last Smooth did about open joints, or null.</summary>
+        public string SmoothNote { get; private set; }
+
+        /// <summary>Smooth curve / Smooth angle: the selected pieces become spikes along one line, with fixed ends.</summary>
         public string BeginSmooth(SpikeMode mode)
         {
             var catalog = TdbSession.Catalog;
@@ -1336,41 +1340,12 @@ namespace Orts.Viewer3D
                 }
                 if (points.Count >= 2) chains.Add((obj, points));
             }
-            // Order the pieces into one run.
-            const float joinGap = 0.5f;
-            bool Near(TrackPose a, TrackPose b) => TrackGeometry.Distance(a, b) <= joinGap;
-            bool Joined(TrackPose end, int self) => chains.Where((c, i) => i != self).Any(c => Near(end, c.Points[0]) || Near(end, c.Points[c.Points.Count - 1]));
-            var first = -1;
-            var reverseFirst = false;
-            for (var i = 0; i < chains.Count && first < 0; i++)
-            {
-                if (!Joined(chains[i].Points[0], i)) { first = i; reverseFirst = false; }
-                else if (!Joined(chains[i].Points[chains[i].Points.Count - 1], i)) { first = i; reverseFirst = true; }
-            }
-            if (first < 0) return "The selected pieces make a closed loop; leave one out.";
-            var used = new HashSet<int> { first };
-            var run = new List<TrackPose>();
-            void Append(List<TrackPose> pts, bool reversed)
-            {
-                var list = reversed ? Enumerable.Reverse(pts).Select(TrackGeometry.Reverse).ToList() : pts;
-                run.AddRange(run.Count == 0 ? list : list.Skip(1));
-            }
-            Append(chains[first].Points, reverseFirst);
-            while (used.Count < chains.Count)
-            {
-                var tail = run[run.Count - 1];
-                var next = -1;
-                var reversed = false;
-                for (var i = 0; i < chains.Count && next < 0; i++)
-                {
-                    if (used.Contains(i)) continue;
-                    if (Near(tail, chains[i].Points[0])) { next = i; reversed = false; }
-                    else if (Near(tail, chains[i].Points[chains[i].Points.Count - 1])) { next = i; reversed = true; }
-                }
-                if (next < 0) return "The selected pieces are not one connected run.";
-                used.Add(next);
-                Append(chains[next].Points, reversed);
-            }
+            // One line through all of them; an open or crooked joint between two pieces is bridged (user).
+            var joined = TrackRun.Join(chains.Select(c => c.Points).ToList());
+            if (joined.Problem != null) return Units.Say(joined.Problem);
+            var run = joined.Points;
+            SmoothNote = joined.Bridged.Count == 0 ? null
+                : joined.Bridged.Count + (joined.Bridged.Count == 1 ? " open joint" : " open joints") + " closed, the largest " + Units.Length(joined.LargestGap, 2);
             // Spikes along the run (about every 4 steps, at least 20 m apart), the ends exactly on the run's ends.
             var spacing = Math.Max(20f, SpikeTool.StepLength * 4);
             var spikes = new List<Spike> { SpikeOf(run[0]) };
@@ -1378,9 +1353,14 @@ namespace Orts.Viewer3D
             var nextAt = spacing;
             var total = 0f;
             for (var i = 1; i < run.Count; i++) total += Flat(run[i - 1], run[i]);
+            // No spike close to a bridged joint: the line then goes over it in one sweep.
+            var along = new float[run.Count];
+            for (var i = 1; i < run.Count; i++) along[i] = along[i - 1] + Flat(run[i - 1], run[i]);
+            bool AtBridge(float place) => joined.Bridged.Any(b => place > along[b - 1] - spacing / 2 && place < along[b] + spacing / 2);
             for (var i = 1; i + 1 < run.Count; i++)
             {
                 travelled += Flat(run[i - 1], run[i]);
+                if (AtBridge(travelled)) continue;
                 if (travelled >= nextAt && total - travelled >= spacing / 2)
                 {
                     spikes.Add(SpikeOf(run[i]));

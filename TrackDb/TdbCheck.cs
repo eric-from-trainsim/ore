@@ -23,6 +23,9 @@
 //                         no .tit / .rit finding while the database has unsaved changes; a height step after a curve on a
 //                         grade whose pieces do meet is listed under "Steps on grades", not as a gap.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-26 00:44 UTC  User: roads can be deleted without their RDB lines. A road line with no object is listed under "Road lines" and is only taken
+//                         out when it is ticked by hand (OnlyByHand).
+//   2026-12-26 02:17 UTC  User: deleting a road takes its lines out. A road line with no object is Stale again, like track (OnlyByHand removed).
 
 using System;
 using System.Collections.Generic;

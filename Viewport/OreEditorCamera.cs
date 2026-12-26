@@ -53,6 +53,9 @@
 //   2026-12-24 22:34 UTC  User: Ctrl + wheel = 10 % of the wheel step, Shift + wheel = 5 times (camera and raise / lower).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 03:20 UTC  User: UnitsPerSecond renamed.
+//   2026-12-26 00:23 UTC  User: camera snap did not work on newly saved track. The camera takes the saved track database as soon as it is read, not
+//                         only when the signals of the whole route are done (half a minute on a large route).
+//   2026-12-26 01:53 UTC  User: Shift makes straight up / down 5 times faster (Space + W / S or the arrows, PgUp / PgDn), like Shift + wheel.
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
@@ -85,7 +88,9 @@ namespace Orts.Viewer3D
     {
         // Defaults of TSRE's settings.txt. To be moved to ORE.ini with the settings page.
         /// <summary>User: Ctrl + wheel moves a tenth of the usual step, Shift + wheel five times.</summary>
-        static float WheelFactor => ORE.EditorKeys.Down("CameraSlow") ? 0.1f : ORE.EditorKeys.Down("CameraFast") ? 5f : 1f;
+        static float WheelFactor => ORE.EditorKeys.Down("CameraSlow") ? 0.1f : ORE.EditorKeys.Down("CameraFast") ? FastFactor : 1f;
+        /// <summary>Shift: the wheel and straight up / down go this much faster.</summary>
+        const float FastFactor = 5f;
 
         public static float CameraSpeedMin = 1.0f;
         public static float CameraSpeedStd = 3.0f;
@@ -111,7 +116,7 @@ namespace Orts.Viewer3D
         bool Underground;                        // the lock was left inside a tunnel: do not jump up to the surface
         const float FollowLowestM = 1.0f;        // PgDn while following stops this far above the track
         bool JunctionsSetToMainRoute;
-        int SeenReload;
+        Orts.Formats.Msts.TrackNode[] SeenNodes;
 
         /// <summary>True while the camera is locked to a TDB line.</summary>
         public bool IsFollowingTrack { get { return Follow != null; } }
@@ -308,10 +313,11 @@ namespace Orts.Viewer3D
                 TogglePlanViewRequested = true;
             // Junctions to their straighter route once, before the user throws any.
             // A saved track database was reloaded: stop following the old track, set the new junctions again.
-            if (SeenReload != TrackDbReload.Version)
+            var trackNodes = Viewer.Simulator.TDB?.TrackDB?.TrackNodes;
+            if (!ReferenceEquals(SeenNodes, trackNodes))
             {
-                SeenReload = TrackDbReload.Version;
-                Follow = null;
+                SeenNodes = trackNodes;
+                EndFollow();
                 JunctionsSetToMainRoute = false;
             }
             if (!JunctionsSetToMainRoute && Viewer.Simulator.TDB?.TrackDB?.TrackNodes != null)
@@ -435,11 +441,12 @@ namespace Orts.Viewer3D
                     StartFollowing(track);
             }
 
-            // Space + W/S, or PgUp/PgDn: straight up/down.
+            // Space + W/S, or PgUp/PgDn: straight up/down; Shift = 5 times faster, as with the wheel.
+            var climb = step * CameraSpeedVertical * (ORE.EditorKeys.Down("CameraFast") ? FastFactor : 1f);
             if ((verticalMode && forwardKey) || pageUp)
-                move.Y += step * CameraSpeedVertical;
+                move.Y += climb;
             if ((verticalMode && backKey) || pageDown)
-                move.Y -= step * CameraSpeedVertical;
+                move.Y -= climb;
 
             if (Follow != null)
             {

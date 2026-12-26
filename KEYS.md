@@ -189,6 +189,18 @@ Change history:
 - 2026-12-24 22:43 UTC  A dynamic switch is one object with its own shape (no overlay tracks). Right-click Make switch one object changes older ones over.
 - 2026-12-24 22:48 UTC  Objects tab: the library list always shows at least three entries; in a low window the list tabs at the bottom give way first. Spike track and Spike road are in the library beside Dynamic track.
 - 2026-12-25 03:20 UTC  Third key preset is called Classic, the second Latitude / longitude origin alternate. Older saved names still work.
+- 2026-12-25 22:03 UTC  Settings > General > Import TSRE settings... takes over every value of a TSRE settings.txt that ORE has too; the button on the Map tab is gone.
+- 2026-12-25 22:18 UTC  Tools > Lift and shift tile: every object, track and road of a tile, with its TDB places.
+- 2026-12-25 22:18 UTC  Tools and right-click menus regrouped; right-click has Track, Position and rotation, and Here submenus.
+- 2026-12-25 22:54 UTC  Select next track piece (right-click > Track, Alt+N). Smooth curve / angle close open joints between the selected pieces.
+- 2026-12-25 23:32 UTC  The spike marker is at the pointer as soon as a spike path starts. A dragged track piece snaps the end that comes near other track, the far one too. New track has a blue pole at every open end.
+- 2026-12-26 00:23 UTC  Camera snap works on track saved since the route was opened.
+- 2026-12-26 00:45 UTC  Del deletes roads directly, without Z; their lines stay in the RDB.
+- 2026-12-26 01:05 UTC  Y and Alt+Y (and their menu entries) shape the ground at once, without a preview.
+- 2026-12-26 01:54 UTC  Ctrl+N selects track pieces the opposite way of Alt+N. Shift makes straight up / down 5 times faster. The wheel moves the selected track piece only, not the camera too.
+- 2026-12-26 02:17 UTC  Del on a road removes its lines from the RDB too.
+- 2026-12-26 03:27 UTC  Water turned on in a tile without a water level gets one that shows. A message says when water lies under the ground.
+- 2026-12-26 03:32 UTC  Terrain, Water: buttons that turn water on or off for the whole tile.
 
 ## Starting ORE
 
@@ -220,8 +232,8 @@ Change history:
 | S / Down arrow | Move back |
 | A / Left arrow | Move left |
 | D / Right arrow | Move right |
-| Space + W / S | Move straight up / down |
-| PgUp / PgDn | Move straight up / down |
+| Space + W / S (or Up / Down arrow) | Move straight up / down; with Shift 5 times faster |
+| PgUp / PgDn | Move straight up / down; with Shift 5 times faster |
 | Shift (held) | Fast (speed 40, Settings > Viewport) |
 | Ctrl (held) | Slow (speed 1, Settings > Viewport) |
 | Mouse wheel | Move forward / back (2.5 x speed m per notch; Ctrl = a tenth, Shift = 5 times, also for raising / lowering). With objects selected: raise / lower them 0.1 m per notch (not track pieces; sound sources and regions included; one Undo step per run of turns) |
@@ -254,7 +266,7 @@ Change history:
 | = / - | Time of day later / earlier while held (one hour per second; not saved). Shift = more / less fog, Ctrl = more / fewer clouds, Alt+P = next weather. Open Rails' own keys, changed in Open Rails' options. With a consist on the track = and - slide it instead |
 | Z | Toggle the selected track pieces (track and dynamic track, also road pieces) in or out of the track (road) database. The shape stays in the .w file. A piece in the TDB: 1st Z = waiting to be removed (its yellow line and markers disappear), 2nd Z = waiting to be re-added where it is now (orange line; its nodes are recalculated, so a moved piece can join other track or get a node of its own), 3rd Z = back as saved (a piece moved meanwhile goes back to 'removed' instead). A piece not in the TDB: Z = waiting to be added (orange), Z again = back as saved. Nothing is recalculated until Tools > Rebuild TDB or Ctrl+S. Undoable (Ctrl+Z). **Several pieces of mixed state:** if any is in the database (as saved), Z takes all out; if some are pending and some out, Z makes all pending (removed ones re-added and recalculated). A junction / crossing with any path in the database counts as in. Overlay track (the two dynamic tracks drawn over a dynamic switch, and pieces listed in ORE-overlays.txt by Check TDB) is skipped: it never goes in the database |
 | Alt+Z | Whole track node: every piece of the selected pieces' track (vector) node(s) out of the database (when any is in); Alt+Z again = back as saved. Junction / crossing pieces whose other paths belong to other nodes are left alone (Z them by hand). Undoable |
-| Del | Edit > Delete: delete the selected objects (track pieces only when out of the TDB or waiting for Z) |
+| Del | Edit > Delete: delete the selected objects (track pieces only when out of the TDB or waiting for Z; roads at any time, their RDB lines go with them) |
 | X | Place mode with a track shape: next attach end of the piece (the end that joins the open end) |
 | X (one unlocked track piece selected) | 1st press = its nearest end joins the nearest open end (within 50 m), taking that section's angle (and grade with Match grade); each further press flips it so the next end (pin) joins that open end, round and round |
 | Shift+X (one unlocked track piece selected) | Join both ends, keeping the end attached now (e.g. a switch turned to its 2nd or 3rd pin): dynamic track is refitted to meet both seamlessly; a fixed shape keeps its heading and is tilted to land within the join gap |
@@ -343,7 +355,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   grade change limit (allowed).
 - **Junction onto junction**: a 0.2 m dynamic track goes between them automatically (Settings > Track > junction link).
 - **Loops** are allowed with a warning (Open Rails can crash on a loop without signals).
-- **Moving**: a single track piece out of the TDB, dragged with the mouse, snaps its nearest end onto an open end on release
+- **Moving**: a single track piece out of the TDB, dragged with the mouse, snaps the end that
+  comes near an open end onto it on release, before the joint it was dragged from; open ends near the camera have cyan posts meanwhile
   (also when its origin comes to lie in the next tile, see **Across a tile border**). Pieces in the TDB stay locked until Z takes them out.
 - **Across a tile border**: an object belongs to the .w file of the tile its origin is in. When X, a drag, the NumPad keys, F2 or
   a pasted position takes the origin over the border, ORE moves the object to that tile's .w file
@@ -358,10 +371,14 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   allowed with a warning. Locked while the dynamic track is in the TDB (Z takes it out).
 - **Crossings**: track that crosses other track at the same height (within 0.5 m, Settings > Track) gets a crossover item
   pair at the crossing when the TDB is rebuilt (for signal protection); the rebuild report lists them as "Crossing".
-- **Select all track on this node** (right-click with track selected): selects every piece on the selected track's node of
+- **Select all track on this node** (right-click > Track, with track selected): selects every piece on the selected track's node of
   the track (or road) database, from switch to switch. Switches and crossings shared with other nodes are left out. Track
   that is not in the database yet: the plain track joined to it, up to the next switch.
-- **Show elevation profile...** (right-click with track selected): a window with the height and grade along the selected
+- **Select next track piece** (Alt+N) and **Select track piece the other way** (Ctrl+N), both on right-click > Track: add the
+  nearest piece, up to 25 m away, at one end of the selected run. Alt+N goes the way the camera looks at the first press,
+  Ctrl+N the opposite way. Each goes on at its own end, also when the line turns, so they can be mixed. Behind a switch
+  Alt+N takes the leg the camera looks along.
+- **Show elevation profile...** (right-click > Track, with track selected): a window with the height and grade along the selected
   track, end to end. Point at the line for distance, height, grade and piece; double-click looks at the place; Read
   selection again draws what is selected now. Dotted lines = joints, red rings = height steps at a joint. Track that
   branches or has gaps is drawn as several runs. Feet or metres as in the Settings.
@@ -398,7 +415,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   from other track (road for a road path) centre lines; drop one right on a centre line (within 0.75 m) to cross that track.
   Right-click: Spike path Start (when none is running; Track / Road / Objects as last chosen in the pane), and while
   spiking Pause / Resume, Apply, Cancel. The spike at the pointer snaps onto any open track /
-  road end within the snap radius (4 m; pending pieces too), shown by a yellow post; other open ends have cyan posts. Spikes are solid cylinders 0.5 m in radius and 1 m high standing at the spike's height (a thin line to the ground when lifted). Click a spike to select it (white, with a ring and the
+  road end within the snap radius (4 m; pending pieces too), shown by a yellow post; other open ends have cyan posts. The marker is at the pointer from the start, before the first click. Spikes are solid cylinders 0.5 m in radius and 1 m high standing at the spike's height (a thin line to the ground when lifted). Click a spike to select it (white, with a ring and the
   3-axis gizmo): drag an arrow to move it along that axis only (X / Z keep its height above the ground, the green Y arrow
   changes its height), drag the white square or the spike itself to move it along the ground. Del or the pane's Delete
   spike removes the selected spike, Esc unselects it, Shift+click deletes any spike, Backspace removes the last added, NumPad 9 / 3 (or the pane's box) set the next spike's height above the ground, so track
@@ -414,8 +431,9 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   the right (negative = left), facing along the path, at the spikes' height above the ground (poles, fences ...). Wires
   between poles are not made (Open Rails telepoles are a separate object kind).
   "Top-down view while spiking" turns the camera to look straight down while the tool runs (remembered).
-- **Smooth curve / Smooth angle** (Tools menu): select a connected run of plain track and / or dynamic track (no junctions)
-  first. Its pieces become spikes in the Spike path pane with both ends fixed; adjust them if you like and press Stop.
+- **Smooth curve / Smooth angle** (Tools menu, right-click > Track): select a connected run of plain track and / or dynamic track (no junctions)
+  first. The selected pieces are taken as one line: joints between them that are open, out of line or overlap (up to 100 m and
+  60 degrees) are closed, and the message tells how many. Track lying side by side is refused. Its pieces become spikes in the Spike path pane with both ends fixed; adjust them if you like and press Stop.
   Smooth curve eases the curvature (and the grade within its limit), Smooth angle eases only the grade. The run is replaced
   by small dynamic track sections; pieces in the TDB are taken out (Z) automatically. One undo step.
 - **Right-click Edit spike path** (an object built by a spike path): its spikes go back in the pane; Stop rebuilds the path
@@ -523,7 +541,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   original. `<route>\ORE-paintmerge.txt` keeps the originals; do not delete it. Unchanged patches are not written again.
   Settings > Terrain: **Merge paint on save** (off = the originals come back when a tile is saved) and **Merged texture size**.
   Paint saved before this version is merged when its tile is saved after any terrain edit.
-- **Paint along**: right-click > **Paint** (in every mode) > **Selected object** (any type; several at once too),
+- **Paint along**: right-click > **Here > Paint** (in every mode) > **Selected object** (any type; several at once too),
   **Nearest track** or **Nearest road**: the whole TDB or RDB vector closest to the right-clicked point, however far; the
   menu shows its number, length and distance. The first line shows the brush: material, size and type are the ones set
   in the Terrain tab under Materials, with its intensity. With no material chosen it removes paint. Track and roads are painted along their centre line, platforms and sidings
@@ -540,17 +558,20 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   back (green). **Enter** (or Apply) cuts / restores the marked corners in one undo step; **Esc** drops the marks.
   Open Rails hides every triangle touching a flagged corner, so a hole is up to six triangles; a finer grid gives
   tighter holes. Tools > Restore all triangles on tile brings back every hole of the tile under the pointer.
-- **Water**: drag turns water on for the patches under the brush (blue squares), **Shift** turns it off. **Alt+click**
+- **Water**: drag turns water on for the patches under the brush (blue squares), **Shift** turns it off. **Water on, whole
+  tile** and **Water off, whole tile** in the pane do every patch of the tile the pointer was last over. **Alt+click**
   sets the tile's water level (all four corners) to the ground height there; the pane sets a typed level, or a level
-  for each corner. A sloping river: **Slope from here** and **Slope to here** set the level at two places, and every
+  for each corner. The boxes are in feet or metres as in the Settings. A tile that never had a level gets one when water is
+  turned on: that of the neighbour's water, else 0.5 m over the low ground there. A warning says when water lies under
+  the ground, where it can't be seen. A sloping river: **Slope from here** and **Slope to here** set the level at two places, and every
   tile with water between them slopes evenly.
 - **Y** (any mode, with track pieces, buildings or platforms selected; for an object the ground is fitted to its
-  footprint, without the ballast): previews **cut and fill** for the selected track: flat formation
+  footprint, without the ballast): **cut and fill** to the selected track, at once: flat formation
   (3 m each side) at rail level minus ballast (0.5 m), cut slope 1:1 where the ground is above, fill slope 1.5:1 where
-  it is below, out to the reach (40 m). Posts show the change: red = cut, green = fill, orange = slope steepened to
-  meet the ground at the reach (a hint for a bridge or wall). **Y again** or **Enter** applies (one undo step, every
-  tile the slopes touch, also off the view); **Esc** drops the preview. **Alt+Y** = terrain to track (only the
-  formation). The values are in the pane and Settings > Terrain. Also Tools > Cut and fill to track / Terrain to track.
+  it is below, out to the reach (40 m), in one undo step (Ctrl+Z), on every tile the slopes touch, also off the view.
+  **Alt+Y** = terrain to track (only the formation). To look first: **Preview cut and fill** or **Preview terrain to track** on
+  the Terrain pane, Height tab. Posts show the change: red = cut, green = fill, orange = slope steepened to meet the ground
+  at the reach (a hint for a bridge or wall); **Enter** applies, **Esc** drops the preview. The values are in the pane and Settings > Terrain. Also Tools > Cut and fill to track / Terrain to track.
 - **Tools > Terrain grid > 8 / 4 / 2 / 1 m** resamples the tile under the pointer; the ground keeps its shape (finer
   grids: Open Rails only; MSTS reads 8 m tiles only).
 - **Tools > Create terrain tile** makes a tile where the tile under the pointer has none (heights blended from the
@@ -602,8 +623,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   With corners the zoom settings are not used: the picture is as fine as the texture size chosen. A WMS GetMap address with
   numbers in it can be pasted as it is; ORE puts the placeholders in. Each service keeps its
   zoom offset, size limit and logo trim. **Save service** stores them (keys go to ImageryKeys.ini, apart from the list in
-  ImageryServices.ini, both in UserData; a typed key is kept right away). **Import TSRE settings** reads imageMapsUrl and
-  imageMapsZoomOffset from a TSRE settings.txt (the key in the URL becomes {key}).
+  ImageryServices.ini, both in UserData; a typed key is kept right away). Services and keys from a TSRE settings.txt:
+  Settings > General > Import TSRE settings.
 - **Texture**: 2048 (default, about 1 m per pixel), 4096 or 8192 px; dds (DXT1 + mipmaps, default), ace (the same
   compression, and the file is packed as well: the smallest) or png (Open Rails only, large). An .ace made before 2026-12-24
   is not compressed; tick "Make textures again" to replace it, from the cached images. **Reference zoom** 17 on Google's definition; the service's zoom offset is added.
@@ -747,6 +768,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 
 | Key (ORE) | Command | Mode | What it does | MSRE name |
 |---|---|---|---|---|
+| Alt+N | SelectNextTrack | Global | Add the next track piece to the selection, the way the camera looks |  |
+| Ctrl+N | SelectPreviousTrack | Global | Add the next track piece at the other end of the selection, against the way the camera looks |  |
 | X | SnapNextEnd | Global | Track piece: snap to the next open end / next attach end | EditorObjectSnappingToggle |
 | Shift+X | SnapBothEnds | Global | Selected track piece: join both ends with the current end |  |
 
@@ -780,8 +803,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 
 | Key (ORE) | Command | Mode | What it does | MSRE name |
 |---|---|---|---|---|
-| Y | CutFillToTrack | Global | Cut and fill to the selected track (the same key again applies) | TModify |
-| Alt+Y | TerrainToTrack | Global | Terrain to track (no side slopes) |  |
+| Y | CutFillToTrack | Global | Cut and fill to the selected track, at once | TModify |
+| Alt+Y | TerrainToTrack | Global | Terrain to track (no side slopes), at once |  |
 | B | BrushToggle | Global | Terrain brush on / off (painting, height, water) |  |
 | Enter | TerrainApply | Terrain | Apply the cut and fill / holes preview |  |
 | Escape | TerrainCancel | Terrain | Drop the cut and fill / holes preview |  |
@@ -831,6 +854,9 @@ Before anything is written:
 - **File > Open...**: close the route and go back to the launcher (asks to save first).
 - **File > Reopen**: open the same route again where the camera is, abandoning unsaved changes (asks first).
 - **File > Exit**: close ORE (asks to save first). Closing the window does the same.
+- **Deleting roads**: Del deletes a road at once, without Z first, and its blue line goes with it. The road database is changed at the next
+  Rebuild TDB or save; one Undo brings back the road and its line. Lines of roads that were deleted earlier and kept their line
+  are listed by Check TDB under Stale; tick them and press Fix.
 - **Edit > Delete** (Del): deletes the selected objects; File > Save removes them from the .w file. TrackObj and
   dynamic track are locked while they are in the track database (TDB status is the lock). Out of it, or waiting
   for a Z toggle, they can be moved (drag, NumPad), rotated and edited in F2 (moving table rows only apply while in
@@ -873,7 +899,7 @@ Before anything is written:
   Pasting into a tile that has no .w file is refused.
 - **Edit > Undo / Redo** (Ctrl+Z / Ctrl+Y): step back / forward through object edits. Undoing back to the saved
   state clears the object's unsaved mark.
-- **Locations > Save current location** (Ctrl+L, also on the right-click menu): keeps the camera's exact place,
+- **Locations > Save current location** (Ctrl+L, also right-click > Here): keeps the camera's exact place,
   heading and pitch, named "Location YYYY-MM-DD HH:MM". The saved locations are listed below it: click one to go back
   there. **Edit saved locations...** opens Settings > Saved Locations to rename (double-click, F2) or delete (Del)
   them; the launcher's Settings has the same tab for the chosen route. **Position window** = F5. They are stored in the route's `ORE-route.ini` and also written to `ORE-saved.mkr`, so the launcher's Marker list shows
@@ -915,18 +941,49 @@ Before anything is written:
 Selected objects get a cyan box. A click picks the object whose shape is actually under the pointer (not just its box);
 the Properties header says how many objects are under it. Dynamic track is selected by a box around its sections.
 
+### Order of the Tools and right-click menus
+
+- **Tools**: Find object | checks (TDB, route objects, turntables, round-trip) | track (Rebuild TDB, Set grade) | Spike path,
+  Smooth curve, Smooth angle | placing (signals, gantries, consist) | the tile (Lift and shift, Create, Terrain grid, Repair
+  drop-outs, Restore all triangles) | Cut and fill, Terrain to track, Import heights, Map imagery | Settings.
+- **Right-click**: Properties and Track items | switch, signal aspect, level crossing | **Track** (select the node, next piece, elevation
+  profile, Replace track piece, Smooth curve / angle, Set grade, Cut and fill, Terrain to track) | Spike path, Create dynamic
+  switch, Make switch one object, Track profile | Align, Rotate 90, **Position and rotation** (copy and paste), Animate |
+  Pick for placement, favorites | **Here**, the ground under the pointer (Paint, Add sound source, Posts at intervals,
+  Measure, Save current location) | Delete. What does not fit the clicked object is not shown.
+
+### Tools > Lift and shift tile...
+
+For a tile whose objects were placed off: moves everything in the tile's .w and .ws files, with track, dynamic track, roads,
+signals, forests and sounds, and its places in the track and road databases.
+
+- **Tile**: follows the camera; untick **Follow the camera** to type one. The line below tells what the tile holds.
+- **East + / west -**, **North + / south -** (up to 500 m) and **Vertical** (up to 200 m). The values stay for the next tile and
+  the next session (ORE-route.ini [TileShift]).
+- **Move tile**: one Undo step; Ctrl+S saves. The tiles moved so far are listed, and a tile in the list is only moved again after
+  a question.
+- **TDB nodes**: every section, junction, end node and track item on the moved pieces goes along. Node numbers, links and signal
+  links stay, so nothing needs a rebuild. Track into the next tile has a gap until that tile is moved by the same offsets; the
+  window names the tiles that wait.
+- **Repair joints between tiles...**: after the last tile. Where moved track meets a tile that was not moved, both sides get an
+  open end; open ends of two tiles that meet are linked. It counts first and asks. One Undo step.
+- Objects stay in their own .w file, also when they end up past its border, so the next tile does not take them along twice.
+  Dragging such an object later puts it in the tile it stands in.
+- **Not moved**: terrain and its textures, paths (.pat), activities, the start position in the .trk, markers, consists placed in
+  ORE, and the start and end points of telegraph pole lines. Not while a spike path is being edited.
+
 ## Tools from the MSTS guide comparison
 
 None of these has a key; they are menu items.
 
-- **Right-click > Measure from here**, then **Measure to here** at the other place: straight, on the map and along the
+- **Right-click > Here > Measure from here**, then **Measure to here** at the other place: straight, on the map and along the
   track (as a train can run), height, grade, bearing, and the distance square to the first track (track spacing). A
   click within 3 m of a track or road line counts as on it. **Clear measuring line** removes the pink line.
-- **Right-click > Posts at intervals...** (with a speed or mile post chosen in the Objects tab): first number, step,
+- **Right-click > Here > Posts at intervals...** (with a speed or mile post chosen in the Objects tab): first number, step,
   distance in the route's miles or kilometres, direction. At switches it goes on along the straightest way. One Undo step.
-- **Right-click > Replace track piece...**: the library shapes with the same track paths. Place, UiD, database nodes and
+- **Right-click > Track > Replace track piece...**: the library shapes with the same track paths. Place, UiD, database nodes and
   items stay. Not for a piece still waiting to go into the database, and not for dynamic track.
-- **Tools > Set grade of selected run...**: one grade over the selected, connected pieces. Choose the end that stays; the
+- **Tools > Set grade of selected run...** (also right-click > Track): one grade over the selected, connected pieces. Choose the end that stays; the
   window tells how far the other end moves and how many pieces go along. Signals, posts and other items follow; roads,
   scenery and the ground do not. Loops are refused.
 - **Tools > Find object...**: every object of the route by words of its file name, UiD or kind. Double-click or **Go to**
@@ -968,6 +1025,9 @@ None of these has a key; they are menu items.
 With snap on, moving forward/back (W/S, arrows, wheel) within 1 m (sideways) of a yellow line locks the camera
 to the track. It then follows the track round curves, facing along it, at the height it had (PgUp/PgDn still
 change the height). At a facing junction it takes the straighter (non-diverging) branch.
+Only the yellow lines of the saved track database count: not orange lines (track not saved yet) and not the blue road
+lines. The height above the track does not matter. New track counts a moment after Ctrl+S. With movable objects selected the wheel raises and
+lowers them instead of moving the camera; use W / S or the arrows then.
 A/D or right-drag looking breaks away; it will not lock on again until the camera has been more than 1 m from the track.
 
 With the key held the camera **stops at the end of the track line** (the blue pole) instead of flying on. While it is
@@ -1011,6 +1071,32 @@ items / active minutes (0 = off).
   picture it downloads the online-only `.w` files in the background, eight at a time, nearest to the camera first. A file
   that takes over 15 seconds is skipped. Signals are read after 30 seconds with the files that are here, and again when
   the downloads are done. Until then a signal on a far tile may show no lights. Skipped files are tried again at the next opening.
+
+## Import of a TSRE settings.txt
+
+- **Settings > General > Import TSRE settings...**: choose the settings.txt. A list shows each value ORE has too and that
+  differs: the ORE setting, its value now, the new value and the line in the file. Untick what you don't want, **Use ticked
+  values**, look at the tabs, then **Save** (Cancel drops everything). With **Settings for: This route only** chosen first,
+  the values go to that route; map services and the folder list are always for all routes.
+- Below the list: values ORE can't use, with the reason, and names that have nothing like them in ORE. Lines that start with
+  `#` or `//` are not read.
+
+| In settings.txt | ORE setting |
+|---|---|
+| numRecentItems, useImperial, writeEnabled, deleteTrWatermarks, deleteViewDbSpheres, legacySupport, sortTileObjects, useQuadTree, defaultMoveStep, maxAutoPlacement, snapableRadius, snapableOnlyRot, geoPath, cameraSpeedStd / Min / Max, mouseSpeed, wireLineHeight, selectedColor, selectedWidth | the setting of the same name |
+| logFileMax, logFileDays | Logs to keep, Delete logs older than |
+| debugOutput, extendedDebug | Log level: debug when one is on, else normal |
+| deepUnderground (-100) | Deep object depth (100) |
+| trackGap | TDB join gap |
+| sigOffset | Lineside offset |
+| markerLines | Location flags |
+| terrainBrushSize, terrainRadius (samples of 8 m) | Brush size, Reach (metres) |
+| terrainBrushIntensity (percent) | Brush intensity (metres per step, 70 = 7) |
+| terrainSize (samples of 8 m) | Formation width (metres each side) |
+| terrainCut, terrainEmbankment (metres per sample) | Cut slope, Fill slope (nearest H:V choice; 1 to 3 are flatter than ORE offers and are left out) |
+| mapImageResolution (2048, 4096 or 8192) | Texture size |
+| imageMapsUrl, imageMapsZoomOffset, MapAPIKey (also with Mapbox or Google in front), mapEngine | The map service with its key, and Imagery service |
+| gameRoot | Folder list of the launcher |
 
 ## Cleanup and log level
 
@@ -1065,7 +1151,7 @@ items / active minutes (0 = off).
 - **Sound sources** (View > Sound sources): click a yellow post to select it; F2 opens it in the Edit window,
   position and .sms files (with where each was found, or "missing").
   **Edit (F2)**: File name = the .sms file(s), comma separated; Position X Y Z = metres in the tile. Apply (Enter),
-  Revert to saved. **Del** deletes the selected sound sources. **Right-click > Add sound source here...** asks for a
+  Revert to saved. **Del** deletes the selected sound sources. **Right-click > Here > Add sound source here...** asks for a
   .sms file and puts a new sound source on the ground under the pointer (it is selected, F2 to adjust).
   All undoable (Ctrl+Z / Ctrl+Y); File > Save (Ctrl+S) writes the tile's `.ws` file after a backup
   `<file>.YYYYMMDD-HHMM.bak`, and the tile is reloaded so the new sounds play (before saving you hear the old ones).

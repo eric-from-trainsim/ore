@@ -11,6 +11,7 @@
 //                         moved along the track or were left out.
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
 
 using System;
 using System.Collections.Generic;
@@ -231,7 +232,7 @@ namespace Orts.Viewer3D
                 lock (Lock)
                 {
                     var list = new List<EditorObject>(GetTile(x, z));
-                    var uid = Math.Max(highest.TryGetValue((x, z), out var h) ? h : 0, Math.Max(
+                    var uid = Math.Max(Math.Max(highest.TryGetValue((x, z), out var h) ? h : 0, TdbSession.HighestUidIn(x, z)), Math.Max(
                         list.Where(o => !o.IsSound).Select(o => o.Source.UID).DefaultIfEmpty(0u).Max(), WorldEdits.AddedIn(x, z).Keys.DefaultIfEmpty(0u).Max()));
                     foreach (var g in tile)
                     {

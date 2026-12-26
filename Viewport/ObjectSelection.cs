@@ -88,6 +88,9 @@
 //   2026-12-23 18:49 UTC  User: color and width of the box round selected objects come from Settings > Viewport.
 //   2026-12-24 21:49 UTC  A typed or pasted position past the tile's border takes the object to that tile (TileMove.cs).
 //   2026-12-24 22:42 UTC  A dynamic switch's shape that is not saved yet is read from the temp folder.
+//   2026-12-26 00:44 UTC  User: roads can be deleted directly, their RDB lines stay (LinesKept).
+//   2026-12-26 01:53 UTC  User: a wheel turn goes to the selected movable objects or to the camera, never some notches to each.
+//   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too, in the same undo step.
 
 using System;
 using System.Collections.Generic;
@@ -1283,7 +1286,7 @@ namespace Orts.Viewer3D
         {
             lock (Lock)
             {
-                if (!Selected.Any(Movable))
+                if (!Selected.Any(o => Movable(o) || TdbSession.WasMovable(o)))
                     return false;
                 PendingWheel += wheelChange;
                 return true;
@@ -1306,8 +1309,12 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>Delete the selected objects (not track pieces). Returns how many were deleted and how many refused.</summary>
-        public (int Deleted, int Refused) DeleteSelected()
+        public (int Deleted, int Refused) DeleteSelected() => DeleteSelected(out _);
+
+        /// <summary>roads = how many were roads whose lines go out of the road database.</summary>
+        public (int Deleted, int Refused) DeleteSelected(out int roads)
         {
+            roads = 0;
             var deleted = new List<EditorObject>();
             var refused = 0;
             lock (Lock)
@@ -1317,22 +1324,26 @@ namespace Orts.Viewer3D
                     if (obj.Source is SoundSourceObj || obj.Source is SoundRegionObj)
                         continue; // deleted through WorldSoundEdits by the caller
                     if (obj.IsTrackLocked)
-                        refused++;
-                    else if (!obj.Deleted)
+                    {
+                        if (!TdbSession.CanDeleteRoad(obj)) { refused++; continue; }
+                        if (!obj.Deleted) roads++;
+                    }
+                    if (!obj.Deleted)
                         deleted.Add(obj);
                 }
             }
             if (deleted.Count > 0)
             {
+                var steps = 1;
+                // First, while the roads can still be read.
+                var linesUndo = TdbSession.TakeRoadsOut(deleted);
+                if (linesUndo != null) { EditHistory.Done(linesUndo); steps++; }
                 SetDeleted(deleted, true);
                 EditHistory.Done(new DeleteAction(this, deleted));
                 // P4: the track database items of deleted item objects become placeholders (ids kept), same Undo step.
                 var itemUndo = DeleteItemsOf(deleted);
-                if (itemUndo != null)
-                {
-                    EditHistory.Done(itemUndo);
-                    EditHistory.CombineLast(2, "delete " + deleted.Count + " object(s) with track items");
-                }
+                if (itemUndo != null) { EditHistory.Done(itemUndo); steps++; }
+                if (steps > 1) EditHistory.CombineLast(steps, "delete " + deleted.Count + " object(s)" + (itemUndo != null ? " with track items" : ""));
             }
             return (deleted.Count, refused);
         }

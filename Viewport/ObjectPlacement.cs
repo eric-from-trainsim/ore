@@ -61,6 +61,9 @@
 //   2026-12-23 22:56 UTC  Settings changed while a route is open: only the changed starting values are taken over.
 //   2026-12-24 21:49 UTC  ApplyTransform: a pose in another tile takes the object there (TileMove.cs).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 22:53 UTC  Alt+N selects the next track piece.
+//   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
+//   2026-12-26 01:53 UTC  Ctrl+N selects the next track piece the other way.
 
 using System;
 using System.Collections.Generic;
@@ -829,6 +832,12 @@ namespace Orts.Viewer3D
         /// <summary>To ground (H), square to the slope (N), reset pitch and roll (O).</summary>
         void HandleAlignKeys()
         {
+            foreach (var back in new[] { false, true })
+            {
+                if (!ORE.EditorKeys.Pressed(back ? "SelectPreviousTrack" : "SelectNextTrack")) continue;
+                var text = SelectNextTrack(back, out var found);
+                Viewer.Simulator.Confirmer?.Message(found ? ConfirmLevel.Information : ConfirmLevel.Warning, text);
+            }
             foreach (var (key, kind) in new[] { ("AlignGround", AlignKind.Height), ("AlignSlope", AlignKind.Normal), ("AlignReset", AlignKind.ResetRotation) })
             {
                 if (!ORE.EditorKeys.Pressed(key)) continue;
@@ -1211,7 +1220,7 @@ namespace Orts.Viewer3D
                     var used = Math.Max(inFile, list.Where(o => !o.IsSound).Select(o => o.Source.UID).DefaultIfEmpty(0u).Max());
                     // Objects added earlier in this session but not saved (pasted / placed) count as well.
                     var added = WorldEdits.AddedIn(pose.TileX, pose.TileZ).Keys.DefaultIfEmpty(0u).Max();
-                    copy.UID = Math.Max(used, added) + 1;
+                    copy.UID = Math.Max(Math.Max(used, added), TdbSession.HighestUidIn(pose.TileX, pose.TileZ)) + 1;
                     obj = new EditorObject { Source = copy, WorldFilePath = path, TileX = pose.TileX, TileZ = pose.TileZ };
                     obj.XnaMatrix = PlacementMatrix(copy);
                     SetShapePath(obj);

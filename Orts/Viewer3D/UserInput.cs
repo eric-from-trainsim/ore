@@ -11,6 +11,9 @@
 //   2026-12-22 18:23 UTC  IsDown: Open Rails' = / - keys for the clock, fog and clouds rest while a consist stands on
 //                         the track (the same keys slide it).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 23:32 UTC  User: no spike marker until the first click. While a spike path runs, the pointer's place is read even when a
+//                         floating pane has the focus (buttons and wheel still rest).
+//   2026-12-26 01:53 UTC  The wheel no longer jumps when the window becomes active again after a docked pane was scrolled.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 //
@@ -90,13 +93,15 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>ORE: make the mouse relative to the 3D view panel and drop input meant for docked tool panels.</summary>
-        static void ApplyEditorLayout()
+        static void ApplyEditorLayout(bool idle)
         {
             if (ORE.EditorLayout.KeyboardCaptured)
                 KeyboardState = new KeyboardState();
             if (!ORE.EditorLayout.Hosting)
                 return;
             var raw = MouseState;
+            // An idle state carries the wheel as it was passed on (without the bias): go on from the raw one.
+            if (idle) raw = new MouseState(raw.X, raw.Y, LastRawMouseState.ScrollWheelValue, raw.LeftButton, raw.MiddleButton, raw.RightButton, raw.XButton1, raw.XButton2);
             var offset = ORE.EditorLayout.ViewOffset;
             var x = raw.X - offset.X;
             var y = raw.Y - offset.Y;
@@ -123,8 +128,13 @@ namespace Orts.Viewer3D
             // Make sure we have an "idle" (everything released) keyboard and mouse state if the window isn't active.
             KeyboardState = game.IsActive ? new KeyboardState(GetKeysWithPrintScreenFix(Keyboard.GetState())) : new KeyboardState();
             MouseState = game.IsActive ? Mouse.GetState() : new MouseState(0, 0, LastMouseState.ScrollWheelValue, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released);
+            if (Orts.Program.EditorMode && !game.IsActive && ORE.SpikeTool.Running && !ORE.SpikeTool.Paused)
+            {
+                var pointer = Mouse.GetState();
+                MouseState = new MouseState(pointer.X, pointer.Y, LastMouseState.ScrollWheelValue, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released, ButtonState.Released);
+            }
             if (Orts.Program.EditorMode)
-                ApplyEditorLayout();
+                ApplyEditorLayout(!game.IsActive);
             MouseButtonsSwapped = System.Windows.Forms.SystemInformation.MouseButtonsSwapped;
 
             MouseSpeedX = Math.Abs(MouseState.X - LastMouseState.X);

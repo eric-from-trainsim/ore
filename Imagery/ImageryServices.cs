@@ -24,6 +24,7 @@
 //   2026-12-23 22:44 UTC  User: resolution. Density: @2x / scale=2 pictures; Fingerprint moved here from the planner.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 03:20 UTC  User: ReadSettingsTxt renamed.
+//   2026-12-25 22:01 UTC  User: ReadSettingsTxt moved to SettingsTxtImport.cs.
 
 using System;
 using System.Collections.Generic;
@@ -239,23 +240,6 @@ namespace ORE.Imagery
             var keys = new StringBuilder();
             foreach (var s in Services.Where(s => !string.IsNullOrEmpty(s.Key))) keys.AppendLine(s.Name + " = " + s.Key);
             File.WriteAllText(KeysPath, keys.ToString());
-        }
-
-        /// <summary>Reads imageMapsZoomOffset and imageMapsUrl from a TSRE settings.txt. Returns what was found.</summary>
-        public static (int? Offset, string Url) ReadSettingsTxt(string path)
-        {
-            int? offset = null; string url = null;
-            foreach (var raw in File.ReadAllLines(path))
-            {
-                var line = raw.Trim();
-                if (line.StartsWith("#") || line.StartsWith("//")) continue;
-                int eq = line.IndexOf('=');
-                if (eq < 0) continue;
-                string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
-                if (k.Equals("imageMapsZoomOffset", StringComparison.OrdinalIgnoreCase) && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out int o)) offset = o;
-                if (k.Equals("imageMapsUrl", StringComparison.OrdinalIgnoreCase)) url = v;
-            }
-            return (offset, url);
         }
     }
 }

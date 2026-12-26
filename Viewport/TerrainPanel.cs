@@ -20,6 +20,8 @@
 //   2026-12-23 17:05 UTC  User: a tab per tool instead of buttons, Paint is called Patch, Materials has Browse... with the picture above the list, and
 //                         a large button shows whether the brush is on (key B). Cut and fill is on the Height tab.
 //   2026-12-23 19:00 UTC  Buttons and the brush bar follow a change of the key map.
+//   2026-12-26 01:05 UTC  User: Y does no preview; the two buttons here still do and are called Preview (no key).
+//   2026-12-26 03:32 UTC  User: Water tab, buttons that turn water on or off for the whole tile.
 
 using System;
 using System.Collections.Generic;
@@ -220,6 +222,9 @@ namespace ORE
 
             var water = Table("Water", TerrainToolKind.Water, out _);
             Row(water, null, new Label { Text = "Brush turns water on for patches, Shift turns it off. Alt+click sets the tile's level from the ground.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
+            Row(water, null, Buttons(
+                Btn("Water on, whole tile", "Every patch of the tile under the pointer (the last place the pointer was in the 3D view)", () => Selection.TerrainTileWater(true)),
+                Btn("Water off, whole tile", "Every patch of the tile under the pointer (the last place the pointer was in the 3D view)", () => Selection.TerrainTileWater(false))));
             WaterBox = Len(-1000, 9000, 0.1m, 2, 0);
             Row(water, "Level (m)", WaterBox);
             Row(water, null, Buttons(Btn("Set level on tile", "All four corners of the tile under the pointer", () => Selection.TerrainWaterLevel((float)WaterBox.Value)),
@@ -246,10 +251,9 @@ namespace ORE
             Row(cut, "Reach (m)", ReachBox);
             BallastBox = Len(0, 3, 0.05m, 2, 0.5m); BallastBox.ValueChanged += (s, e) => { if (!filling) TerrainSession.CutFill.Ballast = (float)BallastBox.Value; };
             Row(cut, "Ballast below rail (m)", BallastBox);
-            Button planButton, groundButton;
             Row(cut, null, Buttons(
-                planButton = Btn("Plan", "Preview cut and fill for the selected track, buildings or platforms", () => Selection.PlanCutFillForSelection(false)),
-                groundButton = Btn("Terrain to track", "Preview: only the ground right under the selected track or object", () => Selection.PlanCutFillForSelection(true)),
+                Btn("Preview cut and fill", "Preview cut and fill for the selected track, buildings or platforms", () => Selection.PlanCutFillForSelection(false)),
+                Btn("Preview terrain to track", "Preview: only the ground right under the selected track or object", () => Selection.PlanCutFillForSelection(true)),
                 Btn("Apply", "Apply the preview (one undo step)", () => Selection.TerrainApply())));
 
             StatusLabel = new Label { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4, 2, 4, 0), AutoEllipsis = true, ForeColor = SystemColors.GrayText };
@@ -261,8 +265,6 @@ namespace ORE
             TerrainSession.Changed += () => { if (IsHandleCreated) BeginInvoke((Action)Reload); };
             EditorKeys.Follow(this, () =>
             {
-                planButton.Text = "Plan" + EditorKeys.Hint("CutFillToTrack");
-                groundButton.Text = "Terrain to track" + EditorKeys.Hint("TerrainToTrack");
                 Reload();
             });
         }
@@ -502,7 +504,7 @@ namespace ORE
                     MaterialList.Items.Add(new MaterialItem { Uid = m.Uid, Text = m.Name + "  (" + m.Texture + ")" });
                 for (var i = 0; i < MaterialList.Items.Count; i++)
                     if (((MaterialItem)MaterialList.Items[i]).Uid == TerrainSession.Material) MaterialList.SelectedIndex = i;
-                Status(TerrainSession.Active ? "Brush on: " + TerrainSession.Tool + ". Ctrl+S saves, Ctrl+Z undoes a stroke." : "Clicks select objects. " + EditorKeys.BindingText("CutFillToTrack") + " still plans cut and fill for selected track.");
+                Status(TerrainSession.Active ? "Brush on: " + TerrainSession.Tool + ". Ctrl+S saves, Ctrl+Z undoes a stroke." : "Clicks select objects. " + EditorKeys.BindingText("CutFillToTrack") + " cuts and fills to the selected track at once.");
             }
             finally { filling = false; }
         }

@@ -13,6 +13,7 @@
 //                         sources. Not: track pieces and objects with track database items (signals, speed posts,
 //                         level crossings, platforms, sidings, car spawners, pickups, hazards), which need TDB changes.
 //   2026-12-22 18:17 UTC  A copied gantry loses its auto-placement reference (GantryTag).
+//   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
 
 using System;
 using System.Collections.Generic;
@@ -164,7 +165,7 @@ namespace Orts.Viewer3D
                 {
                     var list = GetTile(tileX, tileZ);
                     var used = Math.Max(inFile, list.Where(o => !o.IsSound).Select(o => o.Source.UID).DefaultIfEmpty(0u).Max());
-                    copy.UID = used + 1;
+                    copy.UID = Math.Max(used, TdbSession.HighestUidIn(tileX, tileZ)) + 1;
                     obj = new EditorObject { Source = copy, WorldFilePath = path, TileX = tileX, TileZ = tileZ };
                     obj.XnaMatrix = PlacementMatrix(copy);
                     SetShapePath(obj);

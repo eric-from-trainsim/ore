@@ -6,6 +6,7 @@
 //   2026-12-22 20:02 UTC  Created (MSTS guide gap G15). One grade over a run of connected pieces from an end that stays in place;
 //                         track joined after the run is moved along unturned (carried). ApplyTo gives the TDB sections,
 //                         junctions, ends and items of the moved pieces their new places without rebuilding any node.
+//   2026-12-25 23:32 UTC  Joints of a run may be crooked (OpenEnds now looks at the headings too).
 
 using System;
 using System.Collections.Generic;
@@ -46,7 +47,7 @@ namespace ORE.TrackDb
 
         /// <summary>Ends of a run: ends of its pieces that no other piece of the run meets.</summary>
         public static List<PieceEnd> EndsOf(IEnumerable<TrackPiece> run, TsectionCatalog catalog) =>
-            TrackSnap.OpenEnds(run.Select(p => TrackPieces.Layout(p, catalog)), Joint);
+            TrackSnap.OpenEnds(run.Select(p => TrackPieces.Layout(p, catalog)), Joint, 180f);
 
         /// <summary>Plans the new places. rise = metres per metre along, up when leaving the fixed end. tile gives a tile's pieces (as they are now).</summary>
         public static GradeRun Plan(IList<TrackPiece> run, PieceEnd fixedEnd, float rise, bool carry, Func<int, int, IEnumerable<TrackPiece>> tile, TsectionCatalog catalog, int maxCarried = 20000)

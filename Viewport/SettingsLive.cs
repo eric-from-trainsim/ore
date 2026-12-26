@@ -7,6 +7,7 @@
 //                         that were changed are applied, so a brush size or spacing chosen in a pane is not lost.
 //                         Settings used only while a route or ORE starts are listed in WaitsFor, shown on the Settings page.
 //   2026-12-25 03:20 UTC  User: the second grid is called Alternate.
+//   2026-12-25 22:01 UTC  Map services imported on the Settings page show on the Map page at once.
 
 using System;
 using System.Collections.Generic;
@@ -72,17 +73,20 @@ namespace Orts.Viewer3D.Processes
         void ShowSettings(bool savedLocations = false)
         {
             HashSet<string> changed = null;
+            var services = false;
             AskModal(() =>
             {
                 var before = ORE.SettingsLive.Snapshot(ORE.EditorSettings.Current);
                 using (var form = new ORE.SettingsForm(ORE.EditorSettings.Current, Viewer.Simulator.RoutePath, savedLocations))
                 {
                     var answer = form.ShowDialog(GameForm);
+                    services = form.ServicesChanged;
                     if (answer == System.Windows.Forms.DialogResult.OK)
                         changed = ORE.SettingsLive.Changed(before, ORE.SettingsLive.Snapshot(ORE.EditorSettings.Current));
                     return answer;
                 }
             });
+            if (services) ToolPane?.ReloadMapServices();   // first: the service in use may be a new one
             if (changed == null) return;
             FollowingSettings = true;
             try { ApplySettings(changed); }

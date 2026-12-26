@@ -10,6 +10,7 @@
 //                         pane is closed.
 //   2026-12-23 17:05 UTC  User: showing the Terrain page no longer turns terrain mode on; B or its button does.
 //   2026-12-23 22:56 UTC  SettingsChanged: changed settings reach the Height and Map pages.
+//   2026-12-25 22:01 UTC  ReloadMapServices: map services imported on the Settings page.
 
 using System;
 using System.Collections.Generic;
@@ -97,6 +98,9 @@ namespace ORE
             pages[(int)ToolPage.Height].Controls.OfType<ImportHeightsPanel>().FirstOrDefault()?.SettingsChanged(changed);
             pages[(int)ToolPage.Map].Controls.OfType<MapImageryPanel>().FirstOrDefault()?.SettingsChanged(changed);
         }
+
+        /// <summary>The list of map services was changed on the Settings page.</summary>
+        public void ReloadMapServices() => pages[(int)ToolPage.Map].Controls.OfType<MapImageryPanel>().FirstOrDefault()?.ReloadServices();
 
         static void SetTerrainMode(bool on)
         {

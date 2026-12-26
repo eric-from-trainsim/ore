@@ -18,6 +18,7 @@
 //                         ApplyCutFill (F again or Apply).
 //   2026-12-25 01:59 UTC  Painting over imagery without microtex uses the tile's detail texture again.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-26 03:32 UTC  User: water on or off for every patch of a tile (SetTileWater).
 
 using System;
 using System.Collections.Generic;
@@ -424,6 +425,19 @@ namespace ORE.Terrain
             undo.Keep(tile);
             p.Water = water;
             tile.SetPatch(px, pz, p);
+        }
+
+        /// <summary>Water on or off for every patch of the tile. Returns how many patches changed.</summary>
+        public static int SetTileWater(MstsTerrainStore.Snapshot undo, TerrainTile tile, bool water)
+        {
+            var changed = 0;
+            for (var px = 0; px < tile.PatchCount; px++)
+                for (var pz = 0; pz < tile.PatchCount; pz++)
+                {
+                    if (tile.GetPatch(px, pz).Water != water) changed++;
+                    SetPatchWater(undo, tile, px, pz, water);
+                }
+            return changed;
         }
 
         public static void SetWaterLevels(MstsTerrainStore.Snapshot undo, TerrainTile tile, float sw, float se, float ne, float nw)

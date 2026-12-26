@@ -24,6 +24,11 @@
 //                         blanking every TDB / RDB line until the next database change.
 //   2026-12-23 22:56 UTC  Line height and pending color can be changed while the route is open (Settings).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 23:32 UTC  User: some spike paths showed no blue pole at the end. Pieces waiting to be added had a marker at their start only;
+//                         their open ends now have the blue pole too, and an end node they join loses it.
+//   2026-12-26 00:23 UTC  User: camera snap did not work on newly saved track. FindTrack searched the lines of the track database as it was when
+//                         the route was opened, with its old node numbers. The search lines are now made again whenever the database is
+//                         read again after a save.
 
 using System;
 using System.Collections.Generic;
@@ -68,7 +73,9 @@ namespace Orts.Viewer3D
         volatile bool Rebuilding;
         readonly int TileRange;
         /// <summary>TDB centre-line pieces by tile (x/z within that tile, MSTS coordinates) for FindTrack.</summary>
-        readonly Dictionary<(int, int), List<TrackSegment>> Segments = new Dictionary<(int, int), List<TrackSegment>>();
+        volatile Dictionary<(int, int), List<TrackSegment>> Segments = new Dictionary<(int, int), List<TrackSegment>>();
+        /// <summary>The Open Rails track nodes Segments was made from (their numbers are in it).</summary>
+        TrackNode[] SegmentNodes;
 
         struct TrackSegment
         {
@@ -87,6 +94,7 @@ namespace Orts.Viewer3D
 
             var builders = new Dictionary<(int, int), List<VertexPositionColor>>();
             var tsection = viewer.Simulator.TSectionDat;
+            SegmentNodes = viewer.Simulator.TDB?.TrackDB?.TrackNodes;
             var tdbCount = AddNodes(builders, Segments, tsection, viewer.Simulator.TDB?.TrackDB?.TrackNodes, TdbColor, lineHeight, true);
             var rdbCount = AddNodes(builders, null, tsection, viewer.Simulator.RDB?.RoadTrackDB?.TrackNodes, RdbColor, lineHeight, false);
             var tiles = new Dictionary<(int, int), TileLines>();
@@ -213,8 +221,6 @@ namespace Orts.Viewer3D
                         version = TdbSession.Version;
                         var hidden = TdbSession.PendingExcludeKeys();
                         var catalog = TdbSession.Catalog;
-                        nodes = AddModel(builders, catalog, TdbSession.Tdb, hidden, TdbColor, LineHeight, true)
-                              + AddModel(builders, catalog, TdbSession.Rdb, hidden, RdbColor, LineHeight, false);
                         List<PieceLayout> layouts;
                         try { layouts = TdbSession.PendingIncludeLayouts(); }
                         catch (Exception error)
@@ -222,6 +228,19 @@ namespace Orts.Viewer3D
                             layouts = new List<PieceLayout>();
                             ORE.OreLog.Step("Track lines: pending (orange) pieces skipped: " + error.Message);
                         }
+                        var gap = TdbSession.Settings.JoinGap;
+                        var pendingEnds = TrackSnap.OpenEnds(layouts, gap).Where(e => !e.IsRoad).ToList();
+                        var joined = new HashSet<int>();
+                        nodes = AddModel(builders, catalog, TdbSession.Tdb, hidden, TdbColor, LineHeight, true, pose =>
+                              {
+                                  // A saved end node that a new piece joins: neither is open any more. (A piece that is only
+                                  // recalculated stands on its own end node.)
+                                  var met = false;
+                                  for (var i = 0; i < pendingEnds.Count; i++)
+                                      if (TrackGeometry.Distance(pendingEnds[i].Outward, pose) <= gap && !TdbSession.InDatabase(pendingEnds[i].Piece)) { joined.Add(i); met = true; }
+                                  return met;
+                              })
+                              + AddModel(builders, catalog, TdbSession.Rdb, hidden, RdbColor, LineHeight, false);
                         foreach (var layout in layouts)
                         {
                             try
@@ -229,7 +248,8 @@ namespace Orts.Viewer3D
                                 foreach (var segment in layout.Segments)
                                     AddPose(builders, segment.Start, segment.Geom, orange, LineHeight);
                                 foreach (var segment in layout.Paths.Where(path => path.Count > 0).Select(path => path[0]))
-                                    AddMarker(builders, segment.Start.TileX, segment.Start.TileZ, segment.Start.P, orange, LineHeight);
+                                    if (!pendingEnds.Any(e => e.Piece.Equals(layout.Piece.Key) && e.End == segment.EndFrom))
+                                        AddMarker(builders, segment.Start.TileX, segment.Start.TileZ, segment.Start.P, orange, LineHeight);
                             }
                             catch (Exception error)
                             {
@@ -237,6 +257,13 @@ namespace Orts.Viewer3D
                                     ORE.OreLog.Step("Track lines: pending piece skipped: " + error.Message);
                             }
                         }
+                        // Last, so the blue pole is the one seen where a piece's own orange marker stands.
+                        for (var i = 0; i < pendingEnds.Count; i++)
+                            if (!joined.Contains(i))
+                            {
+                                var at = pendingEnds[i].Outward;
+                                AddMarker(builders, at.TileX, at.TileZ, at.P, EndMarkerColor, LineHeight);
+                            }
                     }
                     var tiles = new Dictionary<(int, int), TileLines>();
                     foreach (var pair in builders)
@@ -260,7 +287,7 @@ namespace Orts.Viewer3D
         [ThreadStatic] static int failures;
 
         static int AddModel(Dictionary<(int, int), List<VertexPositionColor>> builders, TsectionCatalog catalog, TdbModel model,
-            HashSet<PieceKey> hidden, Color color, float lineHeight, bool markers)
+            HashSet<PieceKey> hidden, Color color, float lineHeight, bool markers, Func<TrackPose, bool> endJoined = null)
         {
             if (model == null || catalog == null)
                 return 0;
@@ -269,7 +296,7 @@ namespace Orts.Viewer3D
             {
                 if (node.Kind != TdbNodeKind.Vector)
                 {
-                    if (markers && !hidden.Contains(node.Piece))
+                    if (markers && !hidden.Contains(node.Piece) && !(node.Kind == TdbNodeKind.End && endJoined?.Invoke(node.Pose) == true))
                         AddMarker(builders, node.Pose.TileX, node.Pose.TileZ, node.Pose.P,
                             node.Kind == TdbNodeKind.Junction ? JunctionMarkerColor : EndMarkerColor, lineHeight);
                     continue;
@@ -325,6 +352,18 @@ namespace Orts.Viewer3D
             vertices.Add(new VertexPositionColor(new Vector3(b.X, b.Y, -b.Z), color));
         }
 
+        /// <summary>Updater thread: after a save Open Rails has new track nodes, so the lines FindTrack searches are made again from them.</summary>
+        void FollowDatabase()
+        {
+            var nodes = Viewer.Simulator.TDB?.TrackDB?.TrackNodes;
+            if (nodes == null || ReferenceEquals(nodes, SegmentNodes)) return;
+            SegmentNodes = nodes;
+            var segments = new Dictionary<(int, int), List<TrackSegment>>();
+            var count = AddNodes(new Dictionary<(int, int), List<VertexPositionColor>>(), segments, Viewer.Simulator.TSectionDat, nodes, TdbColor, 0, false);
+            Segments = segments;
+            ORE.OreLog.Step("Camera snap: lines of the saved track database (" + count + " nodes)");
+        }
+
         /// <summary>
         /// The TDB node whose centre line passes closest to a place (horizontally), if within maxDistance metres.
         /// Searches the place's tile and its neighbours only, so it is cheap enough to run every frame.
@@ -332,6 +371,7 @@ namespace Orts.Viewer3D
         public bool FindTrack(in WorldLocation place, float maxDistance, out int nodeIndex)
         {
             nodeIndex = -1;
+            FollowDatabase();
             var best = maxDistance * maxDistance;
             for (var tileX = place.TileX - 1; tileX <= place.TileX + 1; tileX++)
             {

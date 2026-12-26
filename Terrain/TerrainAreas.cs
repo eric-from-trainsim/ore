@@ -6,6 +6,9 @@
 //   2026-12-22 20:04 UTC  Created (MSTS guide gaps). Footprint lines so cut and fill fits the ground to a building or platform (G16),
 //                         sloping water over tiles (G17), smoothing chosen samples (G20), patch blocks: copy, paste, random
 //                         turns, one texture instead of another on the whole route (G21).
+//   2026-12-26 03:27 UTC  User: water did not show, its level lay under the ground. WaterBelowGround finds that; FirstWaterLevel gives new water a level
+//                         that shows.
+//   2026-12-26 03:33 UTC  The first water level goes by the lowest tenth of the ground, so one deep spot does not leave the rest dry.
 
 using System;
 using System.Collections.Generic;
@@ -76,7 +79,54 @@ namespace ORE.Terrain
             return changed;
         }
 
-        static bool HasWater(TerrainTile t)
+        /// <summary>How far the water of a tile lies under the ground of all its water patches, so that none of it shows; null when some shows
+        /// or the tile has no water.</summary>
+        public static float? WaterBelowGround(TerrainTile t)
+        {
+            var heights = WetGround(t);
+            if (heights.Count == 0) return null;
+            var ground = heights[0];
+            var w = t.WaterLevels() ?? new float[4];
+            // As Open Rails reads it: a corner at 0 takes the south-west one.
+            var top = w.Max(v => v != 0 ? v : w[0]);
+            return top <= ground ? ground - top : (float?)null;
+        }
+
+        /// <summary>The ground heights of the water patches of a tile, lowest first.</summary>
+        static List<float> WetGround(TerrainTile t)
+        {
+            var heights = new List<float>();
+            var k = t.SampleCount / t.PatchCount;
+            for (var px = 0; px < t.PatchCount; px++)
+                for (var pz = 0; pz < t.PatchCount; pz++)
+                {
+                    if (!t.GetPatch(px, pz).Water) continue;
+                    for (var x = px * k; x < (px + 1) * k; x++)
+                        for (var z = pz * k; z < (pz + 1) * k; z++)
+                            heights.Add(t.Height(x, z));
+                }
+            heights.Sort();
+            return heights;
+        }
+
+        /// <summary>Water was turned on in a tile that never had a level: the level of a neighbour whose water would show here too, else
+        /// half a metre over the lowest tenth of the ground of the water patches (one deep spot does not count). Null when the tile has a level or its water shows.</summary>
+        public static float? FirstWaterLevel(MstsTerrainStore store, TerrainTile t)
+        {
+            if (t.WaterLevels()?.Any(v => v != 0) == true || WaterBelowGround(t) == null) return null;
+            var heights = WetGround(t);
+            var ground = heights[heights.Count / 10];
+            foreach (var (dx, dz) in new[] { (-1, 0), (1, 0), (0, -1), (0, 1) })
+            {
+                var n = store.Tile(t.TileX + dx, t.TileZ + dz);
+                if (n == null || !HasWater(n) || WaterBelowGround(n) != null) continue;
+                var level = n.WaterLevels()?.Max() ?? 0;
+                if (level > ground && level < ground + 10) return level;
+            }
+            return ground + 0.5f;
+        }
+
+        public static bool HasWater(TerrainTile t)
         {
             for (var x = 0; x < t.PatchCount; x++) for (var z = 0; z < t.PatchCount; z++) if (t.GetPatch(x, z).Water) return true;
             return false;

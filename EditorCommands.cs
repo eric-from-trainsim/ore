@@ -26,6 +26,9 @@
 //   2026-12-23 19:00 UTC  User: P places one piece and goes back to Select; PlaceRepeat (Alt+P) keeps placing.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 03:20 UTC  User: third key preset renamed Classic; its older name in ORE.ini or a keys file is still understood.
+//   2026-12-25 22:53 UTC  User: SelectNextTrack (Alt+N).
+//   2026-12-26 01:05 UTC  Y applies at once (no preview).
+//   2026-12-26 01:53 UTC  User: SelectPreviousTrack (Ctrl+N), the opposite way of Alt+N.
 
 using System;
 using System.Collections.Generic;
@@ -233,6 +236,8 @@ namespace ORE
             new EditorCommand("ThrowSwitchBehind", "Track database", "Global", CommandKind.Pressed, "Shift+G", "", "Throw the switch behind the camera"),
             new EditorCommand("ConsistForward", "Consist", "Global", CommandKind.Held, "Any+=", "", "Held: slide the placed consist forward (Shift fast, Ctrl slow)"),
             new EditorCommand("ConsistBack", "Consist", "Global", CommandKind.Held, "Any+-", "", "Held: slide the placed consist back (Shift fast, Ctrl slow)"),
+            new EditorCommand("SelectNextTrack", "Track laying", "Global", CommandKind.Pressed, "Alt+N", "", "Add the next track piece to the selection, the way the camera looks"),
+            new EditorCommand("SelectPreviousTrack", "Track laying", "Global", CommandKind.Pressed, "Ctrl+N", "", "Add the next track piece at the other end of the selection, against the way the camera looks"),
             new EditorCommand("SnapNextEnd", "Track laying", "Global", CommandKind.Pressed, "X", "EditorObjectSnappingToggle", "Track piece: snap to the next open end / next attach end"),
             new EditorCommand("SnapBothEnds", "Track laying", "Global", CommandKind.Pressed, "Shift+X", "", "Selected track piece: join both ends with the current end"),
             new EditorCommand("ItemFlipCycle", "Track items", "Global", CommandKind.Pressed, "Ctrl+F", "", "Signals / posts: flipped, shifted, both, original"),
@@ -258,8 +263,8 @@ namespace ORE
             new EditorCommand("SpikeRemoveLast", "Spike path", "Spike", CommandKind.Pressed, "Backspace", "", "Remove the last spike"),
             new EditorCommand("SpikeDelete", "Spike path", "Spike", CommandKind.Pressed, "Delete", "", "Delete the selected spike"),
             // Terrain
-            new EditorCommand("CutFillToTrack", "Terrain", "Global", CommandKind.Pressed, "Y", "TModify", "Cut and fill to the selected track (the same key again applies)"),
-            new EditorCommand("TerrainToTrack", "Terrain", "Global", CommandKind.Pressed, "Alt+Y", "", "Terrain to track (no side slopes)"),
+            new EditorCommand("CutFillToTrack", "Terrain", "Global", CommandKind.Pressed, "Y", "TModify", "Cut and fill to the selected track, at once"),
+            new EditorCommand("TerrainToTrack", "Terrain", "Global", CommandKind.Pressed, "Alt+Y", "", "Terrain to track (no side slopes), at once"),
             new EditorCommand("BrushToggle", "Terrain", "Global", CommandKind.Pressed, "B", "", "Terrain brush on / off (painting, height, water)"),
             new EditorCommand("TerrainApply", "Terrain", "Terrain", CommandKind.Pressed, "Enter", "", "Apply the cut and fill / holes preview"),
             new EditorCommand("TerrainCancel", "Terrain", "Terrain", CommandKind.Pressed, "Escape", "", "Drop the cut and fill / holes preview"),

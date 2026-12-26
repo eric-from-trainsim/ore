@@ -186,6 +186,16 @@
 //   2026-12-24 22:42 UTC  Right-click Make switch one object (dynamic switches drawn by overlay tracks).
 //   2026-12-24 22:47 UTC  Place with the library entry Spike track or Spike road starts a spike path.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-25 22:14 UTC  User: Tools > Lift and shift tile (TileShiftWindow.cs); the list of moved tiles is kept at each save.
+//   2026-12-25 22:17 UTC  User: Tools and the right-click menu regrouped by what a command acts on; right-click > Track, Position and rotation, Here.
+//   2026-12-25 22:17 UTC  Spike path and dynamic track commands in one group, in both menus.
+//   2026-12-25 22:53 UTC  Right-click > Track > Select next track piece; Smooth tells how many open joints it closed.
+//   2026-12-25 23:32 UTC  User: the spike marker is at the pointer before the first click. The 3D window takes the focus when a spike path
+//                         starts (the pane opening, or its Start button, had kept it).
+//   2026-12-26 00:44 UTC  User: roads can be deleted directly, their RDB lines stay.
+//   2026-12-26 01:05 UTC  User: no preview for cut and fill from the menu, as for Y.
+//   2026-12-26 01:53 UTC  Right-click > Track > Select track piece the other way (Ctrl+N).
+//   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too; the message says so.
 
 using System;
 using System.Collections.Generic;
@@ -802,97 +812,87 @@ namespace Orts.Viewer3D.Processes
             MenuBar.Items.Add(CreateLocationsMenu());
             MenuBar.Items.Add(signals);
             var tools = new System.Windows.Forms.ToolStripMenuItem("&Tools");
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Test track database &round-trip", null, (s, e) => TestTrackDatabaseRoundTrip())
+            var roundTrip = new System.Windows.Forms.ToolStripMenuItem("Test track database &round-trip", null, (s, e) => TestTrackDatabaseRoundTrip())
             {
                 ToolTipText = "Read the route's .tdb, .rdb, .tit and .rit and write copies to a temp folder, to check ORE can save them without losing anything. The route is not changed."
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Check &turntables...", null, (s, e) => CheckTurntables())
+            };
+            var turntables = new System.Windows.Forms.ToolStripMenuItem("Check &turntables...", null, (s, e) => CheckTurntables())
             {
                 ToolTipText = "Compare the route's turntable / transfer table track pieces with openrails\\turntables.dat and the track database, and offer fixes."
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Check T&DB...", null, (s, e) => CheckTdb())
+            };
+            var checkTdb = new System.Windows.Forms.ToolStripMenuItem("Check T&DB...", null, (s, e) => CheckTdb())
             {
                 ToolTipText = "Check the track and road databases against the .w files and themselves (pins, flipped sections, gaps, missing or stale pieces, items off their track, signal links, item tables) and offer fixes."
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Re&build TDB...", null, (s, e) => RebuildTdb())
+            };
+            var rebuild = new System.Windows.Forms.ToolStripMenuItem("Re&build TDB...", null, (s, e) => RebuildTdb())
             {
                 ToolTipText = "Rebuild the track and road databases now: only around the pieces toggled with Z, or the whole route from the .w files (the MSTS way). Undoable; Ctrl+S saves."
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Auto-place &signals...", null, (s, e) => AutoPlaceSignals())
+            };
+            var autoSignals = new System.Windows.Forms.ToolStripMenuItem("Auto-place &signals...", null, (s, e) => AutoPlaceSignals())
             {
                 ToolTipText = "Signals before facing junctions and past platform ends, with the signal chosen in the Object placement library (P4)"
-            });
-            var gantry = new System.Windows.Forms.ToolStripMenuItem("&Gantry") { ToolTipText = "Place gantries by the route's gantry.dat (shape by track width), or remove the ones a run placed" };
+            };
+            var gantry = new System.Windows.Forms.ToolStripMenuItem("Gantr&y") { ToolTipText = "Place gantries by the route's gantry.dat (shape by track width), or remove the ones a run placed" };
             void GantryItem(string text, GantryArea area, string tip) => gantry.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem(text, null, (s, e) => ShowGantries(area)) { ToolTipText = tip });
             GantryItem("&Selected track...", GantryArea.Track, "Gantries along the track of the selected track piece: place, list, remove");
             GantryItem("&This tile...", GantryArea.Tile, "Gantries on the tracks of the camera's tile: place, list, remove");
             GantryItem("&All tiles...", GantryArea.All, "Gantries on every track of the route: place, list, remove");
-            tools.DropDownItems.Add(gantry);
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("S&pike path...", null, (s, e) => ShowSpikePanel(false))
+            var spike = new System.Windows.Forms.ToolStripMenuItem("S&pike path...", null, (s, e) => ShowSpikePanel(false))
             {
                 ToolTipText = "Lay track, road or a row of objects along clicked spikes (its own pane: Start, Pause, Stop builds, Cancel)"
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Smooth &curve", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothCurve))
-            {
-                ToolTipText = "Turn the selected connected run of track or dynamic track into small dynamic track sections with eased curvature (ends kept); locked pieces are taken out of the TDB (Z) in the same undo step"
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Smooth &angle", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothAngle))
-            {
-                ToolTipText = "As Smooth curve, easing the grade only (stepped grade within the grade change limit)"
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
-            var cutFill = new System.Windows.Forms.ToolStripMenuItem("Cut and &fill to track", null, (s, e) => Viewer.EditorSelection?.PlanCutFillForSelection(false))
-            {
-                ToolTipText = "Preview the ground shaped to the selected track: formation, cut and fill slopes (Settings > Terrain); the same key again or Enter applies"
             };
-            ORE.EditorKeys.Bind(cutFill, "CutFillToTrack", textOnly: true);
-            tools.DropDownItems.Add(cutFill);
-            var toTrack = new System.Windows.Forms.ToolStripMenuItem("Terrain to trac&k", null, (s, e) => Viewer.EditorSelection?.PlanCutFillForSelection(true))
-            {
-                ToolTipText = "Preview only the formation under the selected track; the same key again or Enter applies"
-            };
-            ORE.EditorKeys.Bind(toTrack, "TerrainToTrack", textOnly: true);
-            tools.DropDownItems.Add(toTrack);
-            var grid = new System.Windows.Forms.ToolStripMenuItem("Terrain gri&d") { ToolTipText = "Resample the tile under the pointer; the ground keeps its shape (finer grids: Open Rails only)" };
+            var grid = new System.Windows.Forms.ToolStripMenuItem("Terrain gr&id") { ToolTipText = "Resample the tile under the pointer; the ground keeps its shape (finer grids: Open Rails only)" };
             foreach (var size in new[] { 8f, 4f, 2f, 1f })
             {
                 var sz = size;
                 grid.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem(sz + " m", null, (s, e) => Viewer.EditorSelection?.TerrainResample(sz)));
             }
-            tools.DropDownItems.Add(grid);
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Create terrain &tile", null, (s, e) => Viewer.EditorSelection?.TerrainCreateTile())
+            var shiftTile = new System.Windows.Forms.ToolStripMenuItem("&Lift and shift tile...", null, (s, e) => ShowTileShift())
+            {
+                ToolTipText = "Move everything on a tile, track and roads too, east / west, north / south and up / down; the track database goes along. The offsets stay for the next tile"
+            };
+            var createTile = new System.Windows.Forms.ToolStripMenuItem("Create terrain tile", null, (s, e) => Viewer.EditorSelection?.TerrainCreateTile())
             {
                 ToolTipText = "A new .t / _y.raw where the tile under the pointer has none, heights blended from its neighbours; TD\\td_idx.dat updated on save"
-            });
-            var repair = new System.Windows.Forms.ToolStripMenuItem("Repair terrain drop-&outs") { ToolTipText = "Narrow holes and spikes far steeper than the ground round them, filled from the heights on all sides (one undo step)" };
+            };
+            var repair = new System.Windows.Forms.ToolStripMenuItem("Repair terrain drop-o&uts") { ToolTipText = "Narrow holes and spikes far steeper than the ground round them, filled from the heights on all sides (one undo step)" };
             repair.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("&This tile", null, (s, e) => Viewer.EditorSelection?.TerrainRepairDropouts(false, work => GameForm.BeginInvoke(work))));
             repair.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("&All tiles", null, (s, e) => Viewer.EditorSelection?.TerrainRepairDropouts(true, work => GameForm.BeginInvoke(work))));
-            tools.DropDownItems.Add(repair);
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("Restore all triangles on tile", null, (s, e) => Viewer.EditorSelection?.TerrainRestoreHoles())
+            var restoreHoles = new System.Windows.Forms.ToolStripMenuItem("Restore all triangles on tile", null, (s, e) => Viewer.EditorSelection?.TerrainRestoreHoles())
             {
                 ToolTipText = "Every hole of the tile under the pointer comes back (one undo step)"
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("&Consist on track...", null, (s, e) => ShowConsist(false))
+            };
+            var consist = new System.Windows.Forms.ToolStripMenuItem("Consist on track...", null, (s, e) => ShowConsist(false))
             {
                 ToolTipText = "Place an equipment consist (.con) on the track, slide it along and through junctions, flip it end for end. Nothing is saved"
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("&Import heights...", null, (s, e) => ShowTools(ORE.ToolPage.Height))
+            };
+            var heights = new System.Windows.Forms.ToolStripMenuItem("&Import heights...", null, (s, e) => ShowTools(ORE.ToolPage.Height))
             {
                 ToolTipText = "Real-world heights for route tiles from LIDAR, 3DEP, terrain tiles or SRTM (downloaded or local files); preview, then apply (one undo step)"
-            });
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("&Map imagery...", null, (s, e) => ShowTools(ORE.ToolPage.Map))
+            };
+            var imagery = new System.Windows.Forms.ToolStripMenuItem("&Map imagery...", null, (s, e) => ShowTools(ORE.ToolPage.Map))
             {
                 ToolTipText = "Aerial imagery (USGS NAIP, Google, Mapbox or any map service) as each tile's terrain texture, for the whole route in the background (one undo step)"
-            });
-            AddGapToolItems(tools);
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
-            tools.DropDownItems.Add(new System.Windows.Forms.ToolStripMenuItem("S&ettings...", null, (s, e) => ShowSettings())
+            };
+            var settingsHere = new System.Windows.Forms.ToolStripMenuItem("S&ettings...", null, (s, e) => ShowSettings())
             {
                 ToolTipText = "The same page as File > Settings. Changes work at once, except the few marked on the page"
-            });
+            };
+            // By what a command acts on (user, 12-25): checks, track, placing, the tile, terrain and imagery.
+            var trackEdits = TrackEditItems();
+            void Group(params System.Windows.Forms.ToolStripItem[] items)
+            {
+                if (tools.DropDownItems.Count > 0) tools.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+                tools.DropDownItems.AddRange(items);
+            }
+            Group(FindObjectItem());
+            Group(checkTdb, CheckObjectsItem(), turntables, roundTrip);
+            Group(rebuild, trackEdits.Grade);
+            Group(spike, trackEdits.SmoothCurve, trackEdits.SmoothAngle); // spike path and dynamic track together
+            Group(autoSignals, gantry, consist);
+            Group(shiftTile, createTile, grid, repair, restoreHoles);
+            Group(trackEdits.CutFill, trackEdits.ToTrack, heights, imagery);
+            Group(settingsHere);
             MenuBar.Items.Add(tools);
             MenuBar.Items.Add(CreateRouteMenu());
             MenuBar.Items.Add(CreateWindowMenu());
@@ -957,6 +957,30 @@ namespace Orts.Viewer3D.Processes
                 "Sound source added: " + name + (inSoundFolder ? "" : " (not in the route or base SOUND folder: copy it there)") + " - Ctrl+S saves");
         }
 
+        /// <summary>The commands for the selected track, for Tools and for right-click > Track (a menu item can only be in one menu).</summary>
+        (System.Windows.Forms.ToolStripMenuItem SmoothCurve, System.Windows.Forms.ToolStripMenuItem SmoothAngle, System.Windows.Forms.ToolStripMenuItem Grade, System.Windows.Forms.ToolStripMenuItem CutFill, System.Windows.Forms.ToolStripMenuItem ToTrack) TrackEditItems()
+        {
+            var smoothCurve = new System.Windows.Forms.ToolStripMenuItem("Smooth &curve", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothCurve))
+            {
+                ToolTipText = "Turn the selected connected run of track or dynamic track into small dynamic track sections with eased curvature (ends kept); locked pieces are taken out of the TDB (Z) in the same undo step"
+            };
+            var smoothAngle = new System.Windows.Forms.ToolStripMenuItem("Smooth &angle", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothAngle))
+            {
+                ToolTipText = "As Smooth curve, easing the grade only (stepped grade within the grade change limit)"
+            };
+            var cutFill = new System.Windows.Forms.ToolStripMenuItem("Cut and &fill to track", null, (s, e) => Viewer.EditorSelection?.CutFillSelection(false))
+            {
+                ToolTipText = "Shape the ground to the selected track at once: formation, cut and fill slopes (Settings > Terrain). Preview is on the Terrain pane, Height tab"
+            };
+            ORE.EditorKeys.Bind(cutFill, "CutFillToTrack", textOnly: true);
+            var toTrack = new System.Windows.Forms.ToolStripMenuItem("Terrain to trac&k", null, (s, e) => Viewer.EditorSelection?.CutFillSelection(true))
+            {
+                ToolTipText = "Only the formation under the selected track, at once. Preview is on the Terrain pane, Height tab"
+            };
+            ORE.EditorKeys.Bind(toTrack, "TerrainToTrack", textOnly: true);
+            return (smoothCurve, smoothAngle, GradeItem(), cutFill, toTrack);
+        }
+
         void CreateObjectMenu()
         {
             ObjectMenu = new System.Windows.Forms.ContextMenuStrip();
@@ -973,7 +997,6 @@ namespace Orts.Viewer3D.Processes
             };
             ORE.EditorKeys.Bind(saveLocation, "SaveLocation", true);
             var throwSwitch = new System.Windows.Forms.ToolStripMenuItem("Set switch to &diverging route", null, (s, e) => ThrowFocusedSwitch());
-            var switchSeparator = new System.Windows.Forms.ToolStripSeparator();
             var signalAspect = new System.Windows.Forms.ToolStripMenuItem("Signal &aspect");
             var crossing = new System.Windows.Forms.ToolStripMenuItem("&Close level crossing");
             crossing.Click += (s, e) =>
@@ -1135,7 +1158,6 @@ namespace Orts.Viewer3D.Processes
             var paintTrack = PaintVectorItem(false);
             var paintRoad = PaintVectorItem(true);
             paint.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { paintBrush, new System.Windows.Forms.ToolStripSeparator(), paintSelected, paintTrack, paintRoad });
-            ObjectMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { paint, new System.Windows.Forms.ToolStripSeparator() });
             ObjectMenu.Opening += (s, e) =>
             {
                 var selection = Viewer.EditorSelection;
@@ -1155,8 +1177,6 @@ namespace Orts.Viewer3D.Processes
                         : name + (selection.ContextGround == null ? " (no ground under the pointer)" : " (none in this route)");
                 }
             };
-            var spikeSeparator = new System.Windows.Forms.ToolStripSeparator();
-            ObjectMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { spikeStart, spikePause, spikeStop, spikeCancel, createSwitch, oneObject, spikeSeparator }); // EXPERIMENTAL-SPIKESWITCH
             ObjectMenu.Opening += (s, e) =>
             {
                 var spiking = ORE.SpikeTool.Running;
@@ -1166,12 +1186,42 @@ namespace Orts.Viewer3D.Processes
                 oneObject.Visible = !spiking && focus != null && Viewer.EditorSelection.CanMakeOneObject(focus); // EXPERIMENTAL-SPIKESWITCH
                 spikeStart.Visible = !spiking;
                 spikeStart.Text = "Spike path: S&tart (" + ORE.SpikeTool.Kind.ToString().ToLowerInvariant() + ")";
-                spikeSeparator.Visible = true;
                 spikePause.Text = ORE.SpikeTool.Paused ? "Spike path: &Resume" : "Spike path: &Pause";
             };
-            AddTrackObjectItems();
-            ObjectMenu.Items.AddRange(new System.Windows.Forms.ToolStripItem[] { properties, trackItems, switchSeparator, throwSwitch, signalAspect, crossing, new System.Windows.Forms.ToolStripSeparator(), pick, copyPosition, copyRotation, copyBoth, pastePose, new System.Windows.Forms.ToolStripSeparator(), animate, rotate90, align, editSpline, trackProfile, favorite, addSound, saveLocation, delete });
-            AddGapObjectItems();
+            // The clicked object first, then its place, the library and the ground under the pointer; Delete on its own (user, 12-25).
+            var node = TrackNodeItems();
+            var gap = GapObjectItems();
+            var trackEdits = TrackEditItems();
+            var trackMenu = new System.Windows.Forms.ToolStripMenuItem("&Track");
+            trackMenu.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[]
+            {
+                node.SelectNode, node.SelectNext, node.SelectPrevious, node.Profile, new System.Windows.Forms.ToolStripSeparator(),
+                gap.Replace, new System.Windows.Forms.ToolStripSeparator(),
+                trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Grade, new System.Windows.Forms.ToolStripSeparator(),
+                trackEdits.CutFill, trackEdits.ToTrack,
+            });
+            var poseMenu = new System.Windows.Forms.ToolStripMenuItem("Position and r&otation");
+            poseMenu.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { copyPosition, copyRotation, copyBoth, new System.Windows.Forms.ToolStripSeparator(), pastePose });
+            var hereMenu = new System.Windows.Forms.ToolStripMenuItem("&Here") { ToolTipText = "At the ground under the pointer" };
+            hereMenu.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[]
+            {
+                paint, addSound, gap.Posts, new System.Windows.Forms.ToolStripSeparator(),
+                gap.MeasureFrom, gap.MeasureTo, gap.MeasureClear, new System.Windows.Forms.ToolStripSeparator(),
+                saveLocation,
+            });
+            void Group(params System.Windows.Forms.ToolStripItem[] items)
+            {
+                if (ObjectMenu.Items.Count > 0) ObjectMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+                ObjectMenu.Items.AddRange(items);
+            }
+            Group(properties, trackItems);
+            Group(throwSwitch, signalAspect, crossing);
+            Group(trackMenu);
+            Group(spikeStart, spikePause, spikeStop, spikeCancel, editSpline, createSwitch, oneObject, trackProfile); // spike path and dynamic track together // EXPERIMENTAL-SPIKESWITCH: createSwitch, oneObject
+            Group(align, rotate90, poseMenu, animate);
+            Group(pick, favorite);
+            Group(hereMenu);
+            Group(delete);
             ObjectMenu.Opened += (s, e) => ObjectSelection.MenuOpen = true;
             ObjectMenu.Closed += (s, e) =>
             {
@@ -1186,7 +1236,7 @@ namespace Orts.Viewer3D.Processes
                 lock (selection.Lock)
                 {
                     count = selection.Selected.Count;
-                    anyDeletable = selection.Selected.Any(o => !o.IsTrackLocked || o.Source is SoundSourceObj);
+                    anyDeletable = selection.Selected.Any(o => !o.IsTrackLocked || TdbSession.CanDeleteRoad(o) || o.Source is SoundSourceObj);
                 }
                 EditorObject focus;
                 lock (selection.Lock)
@@ -1198,7 +1248,6 @@ namespace Orts.Viewer3D.Processes
                 signalAspect.Visible = heads.Count > 0;
                 crossing.Visible = crossingItems.Count > 0;
                 crossing.Text = LevelCrossingControl.AnyClosed(crossingItems) ? "&Open level crossing" : "&Close level crossing";
-                switchSeparator.Visible = junction != null || heads.Count > 0 || crossingItems.Count > 0;
                 signalAspect.DropDownItems.Clear();
                 foreach (var aspect in SignalControl.AspectsOf(heads))
                 {
@@ -1273,6 +1322,12 @@ namespace Orts.Viewer3D.Processes
                 favorite.Tag = favoriteEntry;
                 if (favoriteEntry != null)
                     favorite.Text = ORE.PlaceTool.Lists.IsFavorite(favoriteEntry.Key) ? "Remove from &favorites" : "Add to &favorites";
+                foreach (var item in new[] { trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Grade, trackEdits.CutFill, trackEdits.ToTrack })
+                    item.Available = selection.AnyTrackSelected;
+                // Last, when every item knows whether it shows.
+                trackMenu.Available = ORE.MenuGroups.Tidy(trackMenu.DropDownItems);
+                ORE.MenuGroups.Tidy(hereMenu.DropDownItems);
+                ORE.MenuGroups.Tidy(ObjectMenu.Items);
             };
         }
 
@@ -1321,8 +1376,12 @@ namespace Orts.Viewer3D.Processes
             // User: editing spikes (Start, Smooth, Edit spike path) always brings up the Spike path pane.
             ORE.SpikeTool.Started += () =>
             {
-                if (GameForm.InvokeRequired) GameForm.BeginInvoke((Action)(() => ShowSpikePanel(false)));
-                else ShowSpikePanel(false);
+                // Afterwards, so that the menu or button that started it has finished with the focus.
+                GameForm.BeginInvoke((Action)(() =>
+                {
+                    ShowSpikePanel(false);
+                    ORE.EditorLayout.ActivateView();
+                }));
             };
             try
             {
@@ -1465,7 +1524,7 @@ namespace Orts.Viewer3D.Processes
                 return;
             }
             ShowSpikePanel(false);
-            Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Smooth: adjust the spikes if you like, then Apply in the Spike path pane");
+            Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Smooth: " + (Viewer.EditorSelection.SmoothNote is string note ? note + ". Adjust" : "adjust") + " the spikes if you like, then Apply in the Spike path pane");
         }
 
         /// <summary>View > Windows: the tabbed tool pane (Objects, Terrain, Height, Map) on or off.</summary>
@@ -1759,7 +1818,7 @@ namespace Orts.Viewer3D.Processes
                 sounds = selection.Selected.Where(o => o.Source is SoundSourceObj && !o.Deleted).Select(o => ((SoundSourceObj)o.Source, o.TileX, o.TileZ)).ToList();
                 regions = selection.Selected.Where(o => o.Source is SoundRegionObj && !o.Deleted).ToList();
             }
-            var (deleted, refused) = selection.DeleteSelected();
+            var (deleted, refused) = selection.DeleteSelected(out var roads);
             if (sounds.Count > 0)
                 deleted += WorldSoundEdits.DeleteSources(sounds);
             if (regions.Count > 0)
@@ -1773,6 +1832,8 @@ namespace Orts.Viewer3D.Processes
                 selection.RequestClearSelection();
             }
             var text = deleted == 0 && refused == 0 ? "Nothing selected to delete" : string.Format("Deleted {0} object(s)", deleted);
+            if (roads > 0)
+                text += roads == 1 ? "; the road's line goes out of the RDB" : string.Format("; the lines of {0} roads go out of the RDB", roads);
             if (refused > 0)
                 text += string.Format("; {0} track piece(s) kept (in the track database: Z first)", refused);
             Viewer.Simulator.Confirmer?.Message(refused > 0 ? ConfirmLevel.Warning : ConfirmLevel.Information, text);
@@ -1851,7 +1912,10 @@ namespace Orts.Viewer3D.Processes
             var tdbOk = SaveTrackDatabase(offerReopen && worldOk && otherOk);
             var allOk = worldOk && otherOk && tdbOk;
             if (allOk)
+            {
                 SaveReminder?.Saved();
+                ORE.TrackDb.TileShiftStore.Save();
+            }
             return allOk;
         }
 
@@ -2580,6 +2644,24 @@ namespace Orts.Viewer3D.Processes
                 }
                 GantryWindow.Open(area);
                 GantryWindow.Activate();
+            });
+        }
+
+        ORE.TileShiftWindow TileShiftWindow;
+
+        /// <summary>Tools > Lift and shift tile.</summary>
+        void ShowTileShift()
+        {
+            if (Viewer.EditorSelection == null) return;
+            RunGuarded(() =>
+            {
+                if (TileShiftWindow == null || TileShiftWindow.IsDisposed)
+                {
+                    TileShiftWindow = new ORE.TileShiftWindow(Viewer.EditorSelection, Start.RoutePath, () => (Viewer.Camera.TileX, Viewer.Camera.TileZ),
+                        results => TdbReportWindow.ShowReport(GameForm, Viewer, "ORE - joints between tiles", results));
+                    TileShiftWindow.Show(GameForm);
+                }
+                TileShiftWindow.Activate();
             });
         }
 

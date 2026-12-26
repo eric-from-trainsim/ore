@@ -6,6 +6,8 @@
 //   2026-12-22 20:04 UTC  Created (MSTS guide gaps G16, G17, G20, G21): drag a rectangle of samples, smooth / raise them, four corner
 //                         levels and sloping water, patch blocks, random turns, one texture for the route, and the outline of
 //                         buildings and platforms for cut and fill.
+//   2026-12-26 03:27 UTC  A message says when the water of a tile lies under the ground.
+//   2026-12-26 03:32 UTC  User: water on or off for the whole tile under the pointer (TerrainTileWater).
 
 using System;
 using System.Collections.Generic;
@@ -77,6 +79,21 @@ namespace Orts.Viewer3D
             return t;
         }
 
+        /// <summary>Pane: water on or off for every patch of the tile under the pointer, one undo step. A tile without a level gets one that shows.</summary>
+        public void TerrainTileWater(bool on)
+        {
+            var t = TileUnderPointer();
+            if (t == null) return;
+            var undo = new MstsTerrainStore.Snapshot(TerrainSession.Store);
+            int changed;
+            lock (TerrainSession.Lock) changed = TerrainEdits.SetTileWater(undo, t, on);
+            WaterTiles.Clear();
+            if (on) WaterTiles.Add((t.TileX, t.TileZ));
+            var settled = SettleWater(undo);
+            TerrainSession.Done(undo, on ? "water on, whole tile" : "water off, whole tile");
+            TerrainMessage(settled.Text ?? string.Format("Water {0} for the whole tile {1} ({2} patches changed)", on ? "on" : "off", t.BaseName, changed), settled.Warning);
+        }
+
         /// <summary>South-west, south-east, north-east and north-west level of the tile under the pointer, or null.</summary>
         public float[] TerrainWaterCorners() => TileUnderPointer()?.WaterLevels();
 
@@ -87,7 +104,7 @@ namespace Orts.Viewer3D
             var undo = new MstsTerrainStore.Snapshot(TerrainSession.Store);
             lock (TerrainSession.Lock) TerrainEdits.SetWaterLevels(undo, t, sw, se, ne, nw);
             TerrainSession.Done(undo, "water corner levels");
-            TerrainMessage(string.Format("Water of {0}: SW {1:0.00}, SE {2:0.00}, NE {3:0.00}, NW {4:0.00} m", t.BaseName, sw, se, ne, nw));
+            WaterMessage(t, string.Format("Water of {0}: SW {1:0.00}, SE {2:0.00}, NE {3:0.00}, NW {4:0.00} m", t.BaseName, sw, se, ne, nw));
         }
 
         /// <summary>Sloping river: the first call keeps the pointer's place and level, the second slopes the water from there to here.</summary>

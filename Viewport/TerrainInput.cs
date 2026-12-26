@@ -26,10 +26,15 @@
 //   2026-12-22 21:19 UTC  Erasing paint that is merged into the texture shows the original texture at once.
 //   2026-12-23 17:05 UTC  User: B turns the brush on and off (BrushToggle); the Paint tool is called Patch.
 //   2026-12-23 23:09 UTC  User: TerrainRepairDropouts (Tools > Repair terrain drop-outs), this tile or all tiles.
+//   2026-12-26 01:05 UTC  User: Y does no preview. Y / Alt+Y and the menu entries shape the ground at once (CutFillSelection); the Preview buttons
+//                         in the Terrain pane still show it first.
+//   2026-12-26 03:27 UTC  User: water did not show. Turning water on in a tile without a water level gives it one that shows (same undo step), and a
+//                         message says when the water lies under the ground.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -252,11 +257,12 @@ namespace Orts.Viewer3D
                             var level = store.Elevation(TerrainPointerX, TerrainPointerZ) ?? TerrainPointerY;
                             TerrainEdits.SetWaterLevels(undo, wt, level, level, level, level);
                             TerrainSession.Done(undo, "water level");
-                            TerrainMessage(string.Format("Water level of {0} set to {1:0.00} m (Alt+click)", wt.BaseName, level));
+                            WaterMessage(wt, string.Format("Water level of {0} set to {1:0.00} m (Alt+click)", wt.BaseName, level));
                             return;
                         }
                         TerrainToolUndo = new MstsTerrainStore.Snapshot(store);
                         TerrainToolDescription = TShift ? "water off" : "water on";
+                        WaterTiles.Clear();
                         break;
                 }
             }
@@ -313,7 +319,10 @@ namespace Orts.Viewer3D
                                 break;
                             case TerrainToolKind.Water:
                                 foreach (var (t, px, pz) in PatchesUnderBrush(store, r))
+                                {
                                     TerrainEdits.SetPatchWater(TerrainToolUndo, t, px, pz, !TShift);
+                                    if (!TShift) WaterTiles.Add((t.TileX, t.TileZ));
+                                }
                                 break;
                         }
                     }
@@ -376,8 +385,49 @@ namespace Orts.Viewer3D
             {
                 var undo = TerrainToolUndo;
                 TerrainToolUndo = null;
+                var water = TerrainSession.Tool == TerrainToolKind.Water ? SettleWater(undo) : (Text: null, Warning: false);
                 TerrainSession.Done(undo, TerrainToolDescription, materials);
+                if (water.Text != null) TerrainMessage(water.Text, water.Warning);
             }
+        }
+
+        /// <summary>Tiles in which this stroke turned water on.</summary>
+        readonly HashSet<(int X, int Z)> WaterTiles = new HashSet<(int X, int Z)>();
+
+        /// <summary>End of a water stroke: tiles without a level get one; the text says so, or that the water can't be seen.</summary>
+        (string Text, bool Warning) SettleWater(MstsTerrainStore.Snapshot undo)
+        {
+            string text = null, hidden = null;
+            var store = TerrainSession.Store;
+            lock (TerrainSession.Lock)
+                foreach (var (x, z) in WaterTiles)
+                {
+                    var t = store?.Tile(x, z);
+                    if (t == null) continue;
+                    var level = TerrainAreas.FirstWaterLevel(store, t);
+                    if (level != null)
+                    {
+                        TerrainEdits.SetWaterLevels(undo, t, level.Value, level.Value, level.Value, level.Value);
+                        text = string.Format(CultureInfo.InvariantCulture, "Water on, level of {0}: {1:0.00} m. Alt+click or the pane changes it", t.BaseName, level.Value);
+                    }
+                    hidden = hidden ?? WaterHidden(t);
+                }
+            WaterTiles.Clear();
+            return hidden != null ? (hidden, true) : (text, false);
+        }
+
+        /// <summary>The warning for water that lies under the ground, or null.</summary>
+        static string WaterHidden(OreTile t)
+        {
+            var below = TerrainAreas.WaterBelowGround(t);
+            return below == null ? null : string.Format(CultureInfo.InvariantCulture, "The water of {0} can't be seen: it is {1:0.0} m under the ground. Alt+click the shore, or set a higher level (the pane's box is in {2})", t.BaseName, below.Value, ORE.Units.Imperial ? "feet" : "metres");
+        }
+
+        /// <summary>The message after a level was set: the levels, or the warning.</summary>
+        void WaterMessage(OreTile t, string text)
+        {
+            var hidden = WaterHidden(t);
+            TerrainMessage(hidden ?? text, hidden != null);
         }
 
         void ApplyPendingHoles()
@@ -518,7 +568,7 @@ namespace Orts.Viewer3D
             var undo = new MstsTerrainStore.Snapshot(store);
             lock (TerrainSession.Lock) TerrainEdits.SetWaterLevels(undo, t, level, level, level, level);
             TerrainSession.Done(undo, "water level");
-            TerrainMessage(string.Format("Water level of {0}: {1:0.00} m", t.BaseName, level));
+            WaterMessage(t, string.Format("Water level of {0}: {1:0.00} m", t.BaseName, level));
         }
 
         /// <summary>Tools > Terrain grid: resample the tile under the pointer (or the camera's tile).</summary>
@@ -576,17 +626,21 @@ namespace Orts.Viewer3D
             var cutFill = ORE.EditorKeys.Pressed("CutFillToTrack");
             var toTrack = ORE.EditorKeys.Pressed("TerrainToTrack");
             if (!cutFill && !toTrack) return;
-            if (CutFillPlan != null)
-            {
-                lock (Lock) PendingUiActions.Add(ApplyCutFillPlan);
-                return;
-            }
             var formationOnly = toTrack;
-            lock (Lock) PendingUiActions.Add(() => PlanCutFillForSelection(formationOnly));
+            lock (Lock) PendingUiActions.Add(() => CutFillSelection(formationOnly));
         }
 
-        /// <summary>Tools > Cut and fill to track / Terrain to track, and their keys (Y / Alt+Y): preview for the selected track.</summary>
-        public void PlanCutFillForSelection(bool formationOnly)
+        /// <summary>UI thread: Tools > Cut and fill to track / Terrain to track, and their keys (Y / Alt+Y): shapes the ground to the selection at
+        /// once, one undo step. A preview from the pane is dropped: the selection counts, not what was shown.</summary>
+        public void CutFillSelection(bool formationOnly)
+        {
+            lock (Lock) CutFillPlan = null;
+            PlanCutFillForSelection(formationOnly, false);
+            ApplyCutFillPlan();
+        }
+
+        /// <summary>UI thread: the Terrain pane's Preview buttons. preview = false only works it out (CutFillSelection).</summary>
+        public void PlanCutFillForSelection(bool formationOnly, bool preview = true)
         {
             var store = TerrainSession.Store;
             if (store == null) return;
@@ -628,7 +682,7 @@ namespace Orts.Viewer3D
             CutFillResult plan;
             lock (TerrainSession.Lock) plan = TerrainEdits.PlanCutFill(store, corridor, c);
             lock (Lock) { CutFillPlan = plan; CutFillMessage = (formationOnly ? "Terrain to track: " : "Cut and fill: ") + plan; }
-            TerrainMessage(CutFillMessage + (plan.Changed > 0 ? " Preview shown: " + ORE.EditorKeys.BindingText("CutFillToTrack") + " again or Enter applies, Esc drops." : ""), plan.Steepened > 0);
+            if (preview || plan.Changed == 0) TerrainMessage(CutFillMessage + (plan.Changed > 0 ? " Preview shown: " + ORE.EditorKeys.BindingText("TerrainApply") + " applies, " + ORE.EditorKeys.BindingText("TerrainCancel") + " drops." : ""), plan.Steepened > 0);
             if (plan.Changed == 0) lock (Lock) CutFillPlan = null;
         }
 
@@ -640,7 +694,7 @@ namespace Orts.Viewer3D
             var undo = new MstsTerrainStore.Snapshot(TerrainSession.Store);
             lock (TerrainSession.Lock) TerrainEdits.ApplyCutFill(undo, plan);
             TerrainSession.Done(undo, "cut and fill");
-            TerrainMessage("Applied: " + plan + " Ctrl+S saves.");
+            TerrainMessage("Applied: " + plan + " Ctrl+S saves.", plan.Steepened > 0);
         }
 
         // ------------------------------------------------------------------ drawing

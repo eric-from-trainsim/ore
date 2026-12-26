@@ -13,6 +13,7 @@
 //   2026-12-24 21:55 UTC  User: a moved piece keeps its UiD. When a plain object of the other tile has that number, that object gets a
 //                         new one; when other track (or an object with track items) has it, the moved piece gets a number
 //                         above every one the TDB and RDB use. There and back brings the same object back.
+//   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
 
 using System;
 using System.Collections.Generic;
@@ -125,7 +126,7 @@ namespace Orts.Viewer3D
         {
             var used = Math.Max(WorldFileWriter.MaxUid(path), GetTile(tileX, tileZ).Where(o => !o.IsSound).Select(o => o.Source.UID).DefaultIfEmpty(0u).Max());
             used = Math.Max(used, WorldEdits.AddedIn(tileX, tileZ).Keys.DefaultIfEmpty(0u).Max());
-            return (aboveDatabases ? Math.Max(used, TdbSession.HighestUid()) : used) + 1;
+            return (aboveDatabases ? Math.Max(used, TdbSession.HighestUid()) : Math.Max(used, TdbSession.HighestUidIn(tileX, tileZ))) + 1;
         }
 
         /// <summary>An object of a tile, not shown yet (under Lock).</summary>

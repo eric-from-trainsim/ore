@@ -29,6 +29,8 @@
 //                         by a whole-route one. A crossing's item on a node outside the rebuilt area is saved with that node.
 //   2026-12-23 04:06 UTC  Report: one row per piece for ends that meet track already joined (was one per end, so one per road lane).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-26 00:44 UTC  User: roads can be deleted without their RDB lines. RebuildAll keeps the sections of the pieces in keep (no object any more).
+//   2026-12-26 02:17 UTC  User: deleting a road takes its lines out, so RebuildAll keeps none any more (keep removed).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -206,7 +208,7 @@ namespace ORE.TrackDb
 
         // ---------------------------------------------------------------- area
 
-        static bool TrunkOpen(TdbModel model, TdbNode junction) =>
+        internal static bool TrunkOpen(TdbModel model, TdbNode junction) =>
             junction.Pins.Count == 0 || model.Node(junction.Pins[0].Link)?.Kind != TdbNodeKind.Vector;
 
         /// <summary>Add to the area: for vector nodes their end nodes; for junction nodes in the area their vector

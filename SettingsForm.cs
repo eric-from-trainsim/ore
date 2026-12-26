@@ -22,6 +22,7 @@
 //   2026-12-23 22:56 UTC  Settings that only work at the next start of a route or of ORE say so (SettingsLive.WaitsFor).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 03:20 UTC  User: an older name of the second grid origin shows as alternate.
+//   2026-12-25 22:01 UTC  User: General tab: Import TSRE settings (settings.txt); map services and gameRoot are kept at Save too.
 
 using System;
 using System.Collections.Generic;
@@ -54,6 +55,14 @@ namespace ORE
         readonly Dictionary<string, string> GlobalTexts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> RouteTexts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool HadRouteValues;
+
+        /// <summary>Taken from a TSRE settings.txt, kept at Save: map services by name, and a folder for the launcher's list.</summary>
+        readonly Dictionary<string, SettingsTxtImport.FoundService> NewServices = new Dictionary<string, SettingsTxtImport.FoundService>(StringComparer.OrdinalIgnoreCase);
+        string NewContentFolder;
+        Label ImportNote;
+
+        /// <summary>True when Save changed the list of map services.</summary>
+        public bool ServicesChanged { get; private set; }
 
         /// <param name="routePath">Route whose saved locations the Saved Locations tab shows (null = none chosen).</param>
         /// <param name="openSavedLocations">Open on the Saved Locations tab.</param>
@@ -207,6 +216,8 @@ namespace ORE
             grid.Controls.Add(new Label { Text = "Description", Font = bold, AutoSize = true }, 2, 0);
 
             var row = 1;
+            if (string.Equals(section, GeneralTab, StringComparison.OrdinalIgnoreCase))
+                AddImportRow(grid, row++);
             foreach (var definition in Settings.Definitions.Where(d => string.Equals(d.Section, section, StringComparison.OrdinalIgnoreCase)))
             {
                 var editor = new SettingEditor(definition, this);
@@ -222,6 +233,98 @@ namespace ORE
             page.Controls.Add(grid);
             return page;
         }
+
+        const string GeneralTab = "General";
+
+        #region Import of a TSRE settings.txt
+
+        void AddImportRow(TableLayoutPanel grid, int row)
+        {
+            grid.Controls.Add(new Label { Text = "Settings of another editor", AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, Margin = new Padding(3, 9, 6, 3) }, 0, row);
+            var import = new Button { Text = "Import TSRE settings...", AutoSize = true };
+            import.Click += (s, e) => ImportSettingsTxt();
+            grid.Controls.Add(import, 1, row);
+            ImportNote = new Label { Text = ImportHelp, AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 3, 3) };
+            grid.Controls.Add(ImportNote, 2, row);
+        }
+
+        const string ImportHelp = "Reads TSRE's settings.txt and shows every value ORE has too, on all tabs, map services and their keys included. You choose which to take over; Save keeps them.";
+
+        void ImportSettingsTxt()
+        {
+            string path;
+            using (var dialog = new OpenFileDialog { Title = "TSRE settings.txt", Filter = "TSRE settings (settings*.txt)|settings*.txt|Text files (*.txt)|*.txt" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                path = dialog.FileName;
+            }
+            SettingsTxtImport import;
+            try
+            {
+                import = SettingsTxtImport.Read(path, Settings.GetDefinition);
+            }
+            catch (Exception error)
+            {
+                MessageBox.Show(this, "Can't read " + path + ":\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (import.IsEmpty && import.NotUsed.Count == 0)
+            {
+                MessageBox.Show(this, "No settings ORE knows in " + path + ".", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            using (var choose = new SettingsTxtImportForm(path, import, CurrentText, key => Settings.GetDefinition(key).Label))
+            {
+                if (choose.ShowDialog(this) != DialogResult.OK) return;
+                var count = 0;
+                foreach (var chosen in choose.Chosen)
+                {
+                    count++;
+                    if (chosen is SettingsTxtImport.Found found) Editors[found.Key].SetText(found.Text);
+                    else if (chosen is SettingsTxtImport.FoundService service) NewServices[service.Name] = service;
+                    else if (chosen is string folder) NewContentFolder = folder;
+                }
+                ImportNote.Text = count == 0 ? ImportHelp : (count == 1 ? "1 value" : count + " values") + " taken from settings.txt. Press Save to keep " + (count == 1 ? "it" : "them") + ", Cancel to drop " + (count == 1 ? "it." : "them.");
+            }
+        }
+
+        /// <summary>A row's text as it is on the page, in the form it is stored in.</summary>
+        string CurrentText(string key)
+        {
+            var editor = Editors[key];
+            var text = editor.GetText();
+            return EditorSettings.TryNormalize(editor.Definition.Type, text, out var normalized, out _) ? normalized : text;
+        }
+
+        /// <summary>Keep the imported map services and folder. Null when it worked, else what went wrong.</summary>
+        string SaveImported()
+        {
+            try
+            {
+                if (NewServices.Count > 0)
+                {
+                    var store = new ORE.Imagery.ImageryServiceStore();
+                    store.Load();
+                    SettingsTxtImport.Apply(NewServices.Values, store);
+                    store.Save();
+                    OreLog.Step("Settings: map services from settings.txt: " + string.Join(", ", NewServices.Keys));
+                    NewServices.Clear();
+                    ServicesChanged = true;
+                }
+                if (NewContentFolder != null)
+                {
+                    new OreSettings().AddRecentContentFolder(NewContentFolder);
+                    NewContentFolder = null;
+                }
+                return null;
+            }
+            catch (Exception error)
+            {
+                return error.Message;
+            }
+        }
+
+        #endregion
 
         const string SavedLocationsTab = "Saved Locations";
 
@@ -432,6 +535,13 @@ namespace ORE
                         return;
                     }
                 }
+            }
+
+            var importProblem = SaveImported();
+            if (importProblem != null)
+            {
+                MessageBox.Show(this, "The settings are saved, but not the map services or folder from settings.txt:\n\n" + importProblem, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
             }
 
             var changed = Settings.ChangedCount;

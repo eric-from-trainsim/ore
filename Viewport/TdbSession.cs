@@ -64,6 +64,14 @@
 //                         Rebuilds write dynamic track sections missing from every tsection.dat into the route's file.
 //   2026-12-24 21:24 UTC  NodePieces: every piece on the selected pieces' track nodes (right-click > Select all track on this node).
 //   2026-12-24 22:42 UTC  Dynamic switches: shape files waiting to be saved count as unsaved.
+//   2026-12-25 23:32 UTC  User: some spike paths had no post at their end. A new piece that gets a number listed in ORE-overlays.txt (from an
+//                         overlay that is gone) is no overlay: it takes part in snapping and goes in the TDB.
+//   2026-12-26 00:44 UTC  User: roads can be deleted without their RDB lines (CanDeleteRoad). A whole-route rebuild keeps those lines, and new objects
+//                         never get a UiD the databases still name in that tile (HighestUidIn).
+//   2026-12-26 01:53 UTC  User: the wheel moved the selected track piece and the camera. IsLocked said "locked" whenever the databases were busy
+//                         for a moment, so some notches went to the camera. It now gives the last sure answer then; WasMovable for the wheel.
+//   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too, without Z first (TakeRoadsOut). A whole-route rebuild no longer keeps lines of
+//                         deleted roads.
 
 using System;
 using System.Collections.Generic;
@@ -151,17 +159,26 @@ namespace Orts.Viewer3D
             if (obj?.Source == null || !IsTrackPiece(obj.Source)) return false;
             if (!Ready) return true;
             var key = new PieceKey(obj.TileX, obj.TileZ, (int)obj.Source.UID);
-            if (!System.Threading.Monitor.TryEnter(Lock)) return true;
+            // Busy: the last sure answer, not "locked", or a move in progress stutters. During a rebuild nothing moves.
+            if (!System.Threading.Monitor.TryEnter(Lock)) return Working || !LastMovable.ContainsKey(key);
             try
             {
-                if (PendingPieces.ContainsKey(key)) return false;
-                return InTdb.Contains(key) || InRdb.Contains(key);
+                var locked = !PendingPieces.ContainsKey(key) && (InTdb.Contains(key) || InRdb.Contains(key));
+                if (locked) LastMovable.TryRemove(key, out _); else LastMovable[key] = true;
+                return locked;
             }
             finally
             {
                 System.Threading.Monitor.Exit(Lock);
             }
         }
+
+        /// <summary>Track pieces that IsLocked found movable when it last could look.</summary>
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<PieceKey, bool> LastMovable = new System.Collections.Concurrent.ConcurrentDictionary<PieceKey, bool>();
+
+        /// <summary>A track piece that could be moved when last looked at, also while the databases are busy: the wheel stays with it.</summary>
+        public static bool WasMovable(EditorObject obj) =>
+            obj?.Source != null && !obj.Deleted && IsTrackPiece(obj.Source) && LastMovable.ContainsKey(new PieceKey(obj.TileX, obj.TileZ, (int)obj.Source.UID));
 
         /// <summary>Set while Rebuild / Check / Fix work runs in the background (Z waits for it).</summary>
         public static volatile bool Working;
@@ -637,6 +654,7 @@ namespace Orts.Viewer3D
                 {
                     var piece = PieceOf(obj);
                     if (piece != null) SwitchOverlays?.Forget(piece.Key);   // a new piece is no overlay // EXPERIMENTAL-SPIKESWITCH
+                    if (piece != null) Overlays?.Remove(piece.Key);
                     if (piece == null || KeptOut(piece.Key)) continue; // EXPERIMENTAL-SPIKESWITCH
                     PendingObjects[piece.Key] = obj;
                     // Back under a number the database still has (moved to another tile and back): out and in again.
@@ -656,6 +674,47 @@ namespace Orts.Viewer3D
         public static uint HighestUid()
         {
             lock (Lock) return (uint)Math.Max(0, InTdb.Concat(InRdb).Select(k => k.UiD).DefaultIfEmpty(0).Max());
+        }
+
+        /// <summary>The highest UiD the track and road databases name in one tile (0 = none). The sets are replaced, never changed,
+        /// so no lock is needed.</summary>
+        public static uint HighestUidIn(int tileX, int tileZ)
+        {
+            var highest = 0;
+            foreach (var set in new[] { InTdb, InRdb })
+                foreach (var key in set)
+                    if (key.TileX == tileX && key.TileZ == tileZ && key.UiD > highest) highest = key.UiD;
+            return (uint)highest;
+        }
+
+        /// <summary>User: a road in the RDB can be deleted without Z first; TakeRoadsOut takes its lines along.</summary>
+        public static bool CanDeleteRoad(EditorObject obj)
+        {
+            if (!Ready || Working || obj?.Source == null || !IsTrackPiece(obj.Source)) return false;
+            return InRdb.Contains(new PieceKey(obj.TileX, obj.TileZ, (int)obj.Source.UID)) && PieceOf(obj)?.IsRoad == true;
+        }
+
+        /// <summary>UI thread, before the objects are deleted: the roads among them that are in the RDB wait to be taken out of it, as after Z.
+        /// Returns the undo step (not in the history yet), or null when there is none.</summary>
+        public static IEditAction TakeRoadsOut(IEnumerable<EditorObject> objects)
+        {
+            var changes = new List<(PieceKey Key, (Pending, TrackPiece)? Before, (Pending, TrackPiece)? After)>();
+            lock (Lock)
+            {
+                foreach (var obj in objects)
+                {
+                    if (!CanDeleteRoad(obj)) continue;
+                    var piece = PieceOf(obj);
+                    (Pending, TrackPiece)? before = PendingPieces.TryGetValue(piece.Key, out var p) ? p : ((Pending, TrackPiece)?)null;
+                    if (before?.Item1 == Pending.Exclude) continue;
+                    PendingObjects[piece.Key] = obj;
+                    (Pending, TrackPiece)? after = (Pending.Exclude, piece);
+                    Set(piece.Key, after);
+                    changes.Add((piece.Key, before, after));
+                }
+                if (changes.Count > 0) Version++;
+            }
+            return changes.Count > 0 ? new TdbToggleAction(changes) : null;
         }
 
         /// <summary>Is the piece waiting to be added (or re-added)?</summary>
@@ -808,9 +867,10 @@ namespace Orts.Viewer3D
                 {
                     if (model == null) continue;
                     var layouts = pieces.Where(p => p.IsRoad == road && wanted.Contains(p.Key)).Select(p => TrackPieces.Layout(p, Catalog)).ToList();
+                    var here = new HashSet<PieceKey>(pieces.Select(p => p.Key));
                     var result = TdbBuilder.RebuildAll(model, Catalog, layouts, settings);
                     foreach (var p in problems) result.Add(".w", p);
-                    var missing = wanted.Where(k => (road ? InRdb : InTdb).Contains(k) && !pieces.Any(p => p.Key == k)).ToList();
+                    var missing = wanted.Where(k => (road ? InRdb : InTdb).Contains(k) && !here.Contains(k)).ToList();
                     foreach (var k in missing)
                         result.Add("Stale", k + " was in the " + (road ? "RDB" : "TDB") + " but is not a track piece in the .w files; left out");
                     {

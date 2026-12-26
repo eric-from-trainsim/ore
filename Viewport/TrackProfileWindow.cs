@@ -5,6 +5,10 @@
 // Change history:
 //   2026-12-24 21:24 UTC  Created (user). Right-click selected track: "Select all track on this node" and "Show elevation profile...", a
 //                         window beside the 3D view with height and grade along the selected pieces, end to end.
+//   2026-12-25 22:17 UTC  User: both items are in right-click > Track now.
+//   2026-12-25 22:53 UTC  User: Select next track piece (right-click > Track, Alt+N).
+//   2026-12-26 01:53 UTC  User: Ctrl+N selects track pieces the opposite way of Alt+N. Both go on from their own end of the selected run, so they can be
+//                         mixed; which way is ahead is set by the camera at the first press.
 
 using System;
 using System.Collections.Generic;
@@ -241,6 +245,52 @@ namespace Orts.Viewer3D
                 + (shared > 0 ? "; " + shared + " switch or crossing piece(s) shared with other nodes are left out" : "");
         }
 
+        /// <summary>Right-click > Track > Select next track piece, Alt+N, and the other way, Ctrl+N: adds the piece that follows the selected run ahead (the way the
+        /// camera looks) or back. Returns the message to show.</summary>
+        public string SelectNextTrack(bool back, out bool ok)
+        {
+            ok = false;
+            var catalog = TdbSession.Catalog;
+            if (catalog == null) return "The track database is still loading; try again in a moment.";
+            var track = SelectedTrack();
+            if (track.Count == 0) return "Select a track piece first.";
+            var last = track[track.Count - 1];
+            var piece = TdbSession.PieceOf(last);
+            if (piece == null) return "The selected piece could not be read.";
+            var taken = new HashSet<PieceKey>(track.Select(o => new PieceKey(o.TileX, o.TileZ, (int)o.Source.UID)));
+            var heading = Microsoft.Xna.Framework.MathHelper.ToRadians(Viewer.EditorCamera?.HeadingDegrees ?? 0);
+            var look = new Microsoft.Xna.Framework.Vector3((float)Math.Sin(heading), 0, (float)Math.Cos(heading));
+            var side = TrackRun.Side(TrackPieces.Layout(piece, catalog), track.Select(TdbSession.PieceOf).Where(p => p != null).Select(p => TrackPieces.Layout(p, catalog)).ToList(), look, back, RunEnds, out var ends);
+            var none = "No track piece follows that way. " + ORE.EditorKeys.BindingText(back ? "SelectNextTrack" : "SelectPreviousTrack") + " selects the other way.";
+            if (side.Count == 0) return none;
+            var around = new Dictionary<PieceKey, EditorObject>();
+            lock (Lock)
+                foreach (var o in ObjectsAround(side[0].Outward.TileX, side[0].Outward.TileZ))
+                {
+                    if (o.IsSound || !TdbSession.IsTrackPiece(o.Source)) continue;
+                    var key = new PieceKey(o.TileX, o.TileZ, (int)o.Source.UID);
+                    if (!taken.Contains(key) && !TdbSession.KeptOut(key)) around[key] = o;
+                }
+            var next = TrackRun.Next(side, around.Values.Select(TdbSession.PieceOf).Where(p => p != null).Select(p => TrackPieces.Layout(p, catalog)), back ? -look : look);
+            if (next == null || !around.TryGetValue(next.Value, out var found)) return none;
+            RunEnds = back ? (ends.Ahead, next.Value) : (next.Value, ends.Back);
+            int count;
+            lock (Lock)
+            {
+                Selected.Add(found);
+                Focus = found;
+                FlagFocus = null;
+                RememberRecent(found);
+                Version++;
+                count = Selected.Count;
+            }
+            ok = true;
+            return (found.Source as Orts.Formats.Msts.TrackObj)?.FileName is string name ? "Next: " + name + ", " + count + " selected" : "Next: dynamic track, " + count + " selected";
+        }
+
+        /// <summary>The pieces at both ends of the run that Alt+N / Ctrl+N made, so ahead stays ahead (TrackRun.Side).</summary>
+        (PieceKey Ahead, PieceKey Back)? RunEnds;
+
         /// <summary>Height along the selected track; null with the reason when there is none.</summary>
         public ElevationProfile SelectedProfile(out string problem)
         {
@@ -263,13 +313,25 @@ namespace Orts.Viewer3D.Processes
 {
     public partial class GameStateOreEditor
     {
-        void AddTrackObjectItems()
+        (ToolStripMenuItem SelectNode, ToolStripMenuItem SelectNext, ToolStripMenuItem SelectPrevious, ToolStripMenuItem Profile) TrackNodeItems()
         {
             var node = new ToolStripMenuItem("Select all track on this &node", null, (s, e) => RunGuarded(() =>
             {
                 var text = Viewer.EditorSelection.SelectTrackNodes(out var ok);
                 Tell(text, !ok);
             })) { ToolTipText = "Every piece on the selected track's node of the track database, from switch to switch" };
+            var next = new ToolStripMenuItem("Select ne&xt track piece", null, (s, e) => RunGuarded(() =>
+            {
+                var text = Viewer.EditorSelection.SelectNextTrack(false, out var ok);
+                Tell(text, !ok);
+            })) { ToolTipText = "Adds the piece that follows the selected track, the way the camera looks" };
+            ORE.EditorKeys.Bind(next, "SelectNextTrack", textOnly: true);
+            var previous = new ToolStripMenuItem("Select track piece the &other way", null, (s, e) => RunGuarded(() =>
+            {
+                var text = Viewer.EditorSelection.SelectNextTrack(true, out var ok);
+                Tell(text, !ok);
+            })) { ToolTipText = "Adds the piece at the other end of the selected track, against the way the camera looks" };
+            ORE.EditorKeys.Bind(previous, "SelectPreviousTrack", textOnly: true);
             var profile = new ToolStripMenuItem("Show elevation prof&ile...", null, (s, e) =>
             {
                 ElevationProfile line = null;
@@ -278,9 +340,8 @@ namespace Orts.Viewer3D.Processes
                 if (line == null) { Tell("Elevation profile: " + problem, true); return; }
                 new TrackProfileWindow(Viewer, line).Show(GameForm);
             }) { ToolTipText = "Height and grade along the selected track, end to end" };
-            var separator = new ToolStripSeparator();
-            ObjectMenu.Items.AddRange(new ToolStripItem[] { node, profile, separator });
-            ObjectMenu.Opening += (s, e) => node.Visible = profile.Visible = separator.Visible = Viewer.EditorSelection?.AnyTrackSelected ?? false;
+            ObjectMenu.Opening += (s, e) => node.Visible = next.Visible = profile.Visible = Viewer.EditorSelection?.AnyTrackSelected ?? false;
+            return (node, next, previous, profile);
         }
     }
 }

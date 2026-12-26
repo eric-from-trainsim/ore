@@ -52,6 +52,8 @@
 //   2026-12-22 19:58 UTC  Property table (MSTS guide gaps G7 to G9): shadow, terrain object, detail level, transfer size, platform side,
 //                         level crossing and pickup values.
 //   2026-12-23 19:00 UTC  The title shows the key mapped now.
+//   2026-12-26 00:44 UTC  The note of a locked road says that Del deletes it.
+//   2026-12-26 02:17 UTC  The note of a locked road: Del removes its RDB line too.
 
 using System;
 using System.Collections.Generic;
@@ -654,6 +656,8 @@ namespace ORE
                 EditHeading.Enabled = EditPitch.Enabled = EditRoll.Enabled = EditFlags.Enabled = false;
                 EditStatus.Text = "File name = .sms file(s), comma separated";
             }
+            else if (TdbSession.CanDeleteRoad(obj) && obj.IsTrackLocked)
+                EditStatus.Text = "In the RDB, so locked (Z takes it out to move it). Del deletes the road and its line in the RDB";
             else if (obj.IsTrackLocked)
                 EditStatus.Text = obj.Source is SoundRegionObj ? "Sound regions can't be changed yet (they need track database changes)"
                     : obj.Source is TrackObj ? "In the TDB, so locked: only the moving table rows can be changed (Z takes it out to move it)"

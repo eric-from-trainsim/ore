@@ -22,6 +22,8 @@
 //   2026-12-21 04:25 UTC  Fix ticked: "delete the object" rows (.w item objects with a missing / placeholder TrItemId) are deleted
 //                         here through the object selection (one Undo step); the other rows go to TdbSession.Fix as before.
 //   2026-12-22 20:10 UTC  The check window takes a title (Check route objects uses it too).
+//   2026-12-26 00:44 UTC  "Tick all" leaves out findings that are only fixed by hand (lines of deleted roads).
+//   2026-12-26 02:17 UTC  "Tick all" ticks every finding with a fix again.
 
 using System;
 using System.Collections.Generic;

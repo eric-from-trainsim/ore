@@ -26,6 +26,7 @@
 //   2026-12-25 01:59 UTC  Microtex grain tick (user: optional), for Start and Use source.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 03:20 UTC  User: names in the settings.txt import changed.
+//   2026-12-25 22:01 UTC  User: the settings.txt import moved to Settings > General; ReloadServices shows what it changed.
 
 using System;
 using System.Collections.Generic;
@@ -54,7 +55,7 @@ namespace ORE
         readonly TextBox txtUrl, txtKey, report;
         readonly System.Windows.Forms.Timer keyTimer = new System.Windows.Forms.Timer { Interval = 700 };
         readonly CheckBox chkOverwrite, chkKeepPainted, chkMicrotex;
-        readonly Button btnCheck, btnStart, btnPause, btnCancel, btnUse, btnSaveService, btnNew, btnRemove, btnImport, btnFolder, btnClear;
+        readonly Button btnCheck, btnStart, btnPause, btnCancel, btnUse, btnSaveService, btnNew, btnRemove, btnFolder, btnClear;
         readonly ProgressBar progress;
         readonly Label status;
         ImageryJob job;
@@ -122,8 +123,7 @@ namespace ORE
             btnSaveService = Btn("Save service", "Keep the URL, key, zoom offset, size limit and trim (keys go to ImageryKeys.ini)", SaveService);
             btnNew = Btn("New", "Add a service (copy of the one shown)", NewService);
             btnRemove = Btn("Remove", "Remove this service", RemoveService);
-            btnImport = Btn("Import TSRE settings", "Read imageMapsUrl and imageMapsZoomOffset from a TSRE settings.txt into a service", ImportSettingsTxt);
-            var sb = Row(); sb.Controls.AddRange(new Control[] { btnSaveService, btnNew, btnRemove, btnImport });
+            var sb = Row(); sb.Controls.AddRange(new Control[] { btnSaveService, btnNew, btnRemove });
             numNorthM = Num(-2000, 2000, (decimal)ImageryOffset.NorthM, 1, 70); numEastM = Num(-2000, 2000, (decimal)ImageryOffset.EastM, 1, 70);
             var offsets = Row(); offsets.Controls.AddRange(new Control[] { Lbl("Lat (north) m"), numNorthM, Lbl("Lon (east) m"), numEastM,
                 Btn("Save offset to route", "Move the imagery north / east by these metres on the ground; saved in this route's ORE-route.ini [Imagery] (all services)", SaveOffset) });
@@ -201,7 +201,7 @@ namespace ORE
             btnCheck.Enabled = !busy; btnStart.Enabled = !busy; btnUse.Enabled = !busy;
             btnPause.Enabled = busy; btnCancel.Enabled = busy;
             btnClear.Enabled = !busy;
-            btnSaveService.Enabled = btnNew.Enabled = btnRemove.Enabled = btnImport.Enabled = !busy;
+            btnSaveService.Enabled = btnNew.Enabled = btnRemove.Enabled = !busy;
         }
 
         void Log(string line)
@@ -211,6 +211,15 @@ namespace ORE
         }
 
         // ------------------------------------------------------------------ services
+
+        /// <summary>The list of services was changed outside this page (Settings > General > Import TSRE settings).</summary>
+        public void ReloadServices()
+        {
+            keyTimer.Stop();
+            var shown = ShownService?.Name;
+            try { services.Load(); } catch (Exception e) { OreLog.Step("Map imagery: services: " + e.Message); }
+            FillServices(shown);
+        }
 
         /// <summary>Settings were changed: take over the changed starting values; the rest stays as chosen here. A running job keeps its own.</summary>
         public void SettingsChanged(ICollection<string> changed)
@@ -305,36 +314,6 @@ namespace ORE
             services.Services.Remove(s);
             try { services.Save(); } catch (Exception ex) { status.Text = "Save failed: " + ex.Message; }
             FillServices(null);
-        }
-
-        void ImportSettingsTxt()
-        {
-            using var dlg = new OpenFileDialog { Title = "TSRE settings.txt", Filter = "TSRE settings (settings.txt)|settings.txt|Text files (*.txt)|*.txt" };
-            if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            var (offset, url) = ImageryServiceStore.ReadSettingsTxt(dlg.FileName);
-            if (url == null && offset == null) { status.Text = "No imageMapsUrl / imageMapsZoomOffset in that file."; return; }
-            var target = url != null && url.IndexOf("mapbox", StringComparison.OrdinalIgnoreCase) >= 0 ? services.Find("Mapbox")
-                       : url != null && url.IndexOf("google", StringComparison.OrdinalIgnoreCase) >= 0 ? services.Find("Google Maps") : null;
-            if (target == null) { target = new ImageryService { Name = "Imported map" }; services.Services.Add(target); }
-            if (url != null)
-            {
-                // imageMapsUrl in TSRE's settings.txt ends with the key; ORE keeps it apart as {key}.
-                var i = url.IndexOf("access_token=", StringComparison.OrdinalIgnoreCase);
-                var k = url.IndexOf("key=", StringComparison.OrdinalIgnoreCase);
-                int at = i >= 0 ? i + 13 : k >= 0 ? k + 4 : -1;
-                if (at >= 0)
-                {
-                    int end = url.IndexOf('&', at); if (end < 0) end = url.Length;
-                    var key = url.Substring(at, end - at);
-                    if (key.Length > 0 && key != "{key}") target.Key = key;
-                    url = url.Substring(0, at) + "{key}" + url.Substring(end);
-                }
-                target.Url = url;
-            }
-            if (offset != null) target.ZoomOffset = offset.Value;
-            try { services.Save(); } catch (Exception ex) { status.Text = "Save failed: " + ex.Message; }
-            FillServices(target.Name);
-            status.Text = "Read from settings.txt into " + target.Name + (offset != null ? ", zoom offset " + offset : "") + ".";
         }
 
         string AskText(string prompt, string value)
