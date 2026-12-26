@@ -8,6 +8,8 @@
 //                         track or road database. Node numbers, links and signal links stay.
 //                         TileShift.Joints lists the joints between pieces of two tiles that don't meet any more, and the
 //                         open ends of two tiles that do. TileShiftStore keeps the offsets and the tiles moved (ORE-route.ini).
+//   2026-12-26 23:09 UTC  User: objects that end up past a border go to the tile they stand in, whenever that tile is shifted. TileMark (last digit of
+//                         StaticFlags) tells the tile an object started in; Apply and Joints go by it; Rename gives pieces their new tile and UiD.
 
 using System;
 using System.Collections.Generic;
@@ -34,7 +36,6 @@ namespace ORE.TrackDb
             public bool Meets;
         }
 
-        static bool In(PieceKey piece, int tileX, int tileZ) => piece.TileX == tileX && piece.TileZ == tileZ;
 
         static TrackPose Moved(TrackPose pose, Vector3 by)
         {
@@ -56,23 +57,27 @@ namespace ORE.TrackDb
         }
 
         /// <summary>Moves everything the pieces of a tile have in this database (x east, y up, z north, metres).</summary>
-        public static Result Apply(TdbModel model, TsectionCatalog catalog, int tileX, int tileZ, Vector3 by)
+        public static Result Apply(TdbModel model, TsectionCatalog catalog, int tileX, int tileZ, Vector3 by) =>
+            Apply(model, catalog, piece => piece.TileX == tileX && piece.TileZ == tileZ, by);
+
+        /// <summary>The same for the pieces that mine tells (a shift goes by the tile a piece started in).</summary>
+        public static Result Apply(TdbModel model, TsectionCatalog catalog, Func<PieceKey, bool> mine, Vector3 by)
         {
             var result = new Result();
             // The pieces of end nodes are told by place: look before anything moves.
-            var ends = new HashSet<TdbNode>(model.AllNodes.Where(n => n.Kind == TdbNodeKind.End && In(PieceAtEnd(model, catalog, n), tileX, tileZ)));
+            var ends = new HashSet<TdbNode>(model.AllNodes.Where(n => n.Kind == TdbNodeKind.End && mine(PieceAtEnd(model, catalog, n))));
             foreach (var node in model.AllNodes)
             {
                 if (node.Kind != TdbNodeKind.Vector)
                 {
-                    if (node.Kind == TdbNodeKind.End ? !ends.Contains(node) : !In(node.Piece, tileX, tileZ)) continue;
+                    if (node.Kind == TdbNodeKind.End ? !ends.Contains(node) : !mine(node.Piece)) continue;
                     node.Pose = Moved(node.Pose, by);
                     node.RawUiD = null;
                     node.MarkChanged();
                     result.Nodes++;
                     continue;
                 }
-                if (!node.Sections.Any(s => In(s.Piece, tileX, tileZ))) continue;
+                if (!node.Sections.Any(s => mine(s.Piece))) continue;
                 var items = new List<(StfBlock Item, float Along, TrackPose Place, TrackPose Line)>();
                 var before = node.ItemRefs.Count > 0 ? new NodePath(node, catalog) : null;
                 foreach (var id in node.ItemRefs)
@@ -84,7 +89,7 @@ namespace ORE.TrackDb
                 }
                 foreach (var section in node.Sections)
                 {
-                    if (!In(section.Piece, tileX, tileZ)) continue;
+                    if (!mine(section.Piece)) continue;
                     section.Start = Moved(section.Start, by);
                     section.Raw = null;
                     result.Sections++;
@@ -105,13 +110,43 @@ namespace ORE.TrackDb
             return result;
         }
 
-        /// <summary>Joints between pieces of two tiles that are further apart than the join gap, and open ends of two tiles that are not.</summary>
-        public static List<Joint> Joints(TdbModel model, TsectionCatalog catalog, float joinGap)
+        /// <summary>Pieces that went to another tile's .w file: the database names them by their new tile and UiD. Places stay.</summary>
+        public static int Rename(TdbModel model, IReadOnlyDictionary<PieceKey, PieceKey> names)
         {
+            var count = 0;
+            foreach (var node in model.AllNodes)
+            {
+                var changed = false;
+                if (node.Kind != TdbNodeKind.Vector && names.TryGetValue(node.Piece, out var name))
+                {
+                    node.Piece = name;
+                    node.RawUiD = null;
+                    changed = true;
+                }
+                foreach (var section in node.Sections)
+                {
+                    if (!names.TryGetValue(section.Piece, out var to)) continue;
+                    section.Piece = to;
+                    section.Raw = null;
+                    changed = true;
+                }
+                if (!changed) continue;
+                node.MarkChanged();
+                count++;
+            }
+            if (count > 0) model.Dirty = true;
+            return count;
+        }
+
+        /// <summary>Joints between pieces of two tiles that are further apart than the join gap, and open ends of two tiles that are not.
+        /// homeOf: the tile a piece is shifted with; left out = the tile of its .w file.</summary>
+        public static List<Joint> Joints(TdbModel model, TsectionCatalog catalog, float joinGap, Func<PieceKey, (int X, int Z)> homeOf = null)
+        {
+            homeOf = homeOf ?? (piece => (piece.TileX, piece.TileZ));
             var joints = new List<Joint>();
             void Look(PieceKey a, TrackPose at, PieceKey b, TrackPose other)
             {
-                if (a.TileX == b.TileX && a.TileZ == b.TileZ) return;
+                if (homeOf(a) == homeOf(b)) return;
                 var gap = TrackGeometry.Distance(at, other);
                 if (gap > joinGap) joints.Add(new Joint { A = a, B = b, Place = at, Gap = gap });
             }
@@ -138,11 +173,44 @@ namespace ORE.TrackDb
                 {
                     var (a, b) = (open[i], open[k]);
                     if (Math.Abs(a.Node.Pose.TileX - b.Node.Pose.TileX) > 1 || Math.Abs(a.Node.Pose.TileZ - b.Node.Pose.TileZ) > 1) continue;
-                    if (a.Piece.TileX == b.Piece.TileX && a.Piece.TileZ == b.Piece.TileZ) continue;
+                    if (homeOf(a.Piece) == homeOf(b.Piece)) continue;
                     var gap = TrackGeometry.Distance(a.Node.Pose, b.Node.Pose);
                     if (gap <= joinGap) joints.Add(new Joint { A = a.Piece, B = b.Piece, Place = a.Node.Pose, Gap = gap, Meets = true });
                 }
             return joints;
+        }
+    }
+
+    /// <summary>The mark of an object that a tile shift took into another tile's .w file: the last digit of its StaticFlags, 1 to 8 = the
+    /// neighbour tile it started in (1 north, then clockwise), 9 = a tile further away. Open Rails has no use for these bits; one that
+    /// reads the flags as a decimal number sees no other flag change by them. Finish shifting takes the marks off.</summary>
+    public static class TileMark
+    {
+        const int Far = 9;
+        static readonly (int X, int Z)[] Way = { (0, 0), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0), (-1, 1) };
+        /// <summary>The home of an object marked as from further away: no tile's shift takes it.</summary>
+        public static readonly (int X, int Z) Nowhere = (int.MinValue, int.MinValue);
+
+        /// <summary>0 = not marked.</summary>
+        public static int Of(uint flags) => (flags & 15) <= Far ? (int)(flags & 15) : 0;
+
+        /// <summary>The tile a marked object started in; null when it has no mark.</summary>
+        public static (int X, int Z)? Home(uint flags, int tileX, int tileZ)
+        {
+            var mark = Of(flags);
+            if (mark == 0) return null;
+            return mark == Far ? Nowhere : (tileX + Way[mark].X, tileZ + Way[mark].Z);
+        }
+
+        /// <summary>The flags of an object in this tile's .w file that started in the home tile (null = no mark).</summary>
+        public static uint With(uint flags, int tileX, int tileZ, (int X, int Z)? home)
+        {
+            if ((flags & 15) > Far) return flags;
+            flags &= ~15u;
+            if (home == null) return flags;
+            if (home.Value == Nowhere) return flags | Far;
+            var mark = Array.IndexOf(Way, (home.Value.X - tileX, home.Value.Z - tileZ));
+            return flags | (uint)(mark < 0 ? Far : mark);
         }
     }
 
@@ -167,7 +235,8 @@ namespace ORE.TrackDb
 
         public static void Open(string routePath, bool again = false)
         {
-            if (route == routePath && !again) return;
+            // The same folder written another way is the same route: its unsaved list stays.
+            if (route != null && !again && string.Equals(route.TrimEnd('\\', '/'), routePath?.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)) return;
             route = routePath;
             Offset = Vector3.Zero;
             Dirty = false;
@@ -206,6 +275,14 @@ namespace ORE.TrackDb
             moved.TryGetValue((tileX, tileZ), out var total);
             total += by;
             if (total.Length() < 0.0005f) moved.Remove((tileX, tileZ)); else moved[(tileX, tileZ)] = total;
+            Dirty = true;
+            Changed?.Invoke();
+        }
+
+        /// <summary>The whole list at once: emptied by Finish shifting, back with its undo.</summary>
+        public static void Replace(IReadOnlyDictionary<(int X, int Z), Vector3> tiles)
+        {
+            moved = tiles.ToDictionary(t => t.Key, t => t.Value);
             Dirty = true;
             Changed?.Invoke();
         }

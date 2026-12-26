@@ -14,6 +14,7 @@
 //                         new one; when other track (or an object with track items) has it, the moved piece gets a number
 //                         above every one the TDB and RDB use. There and back brings the same object back.
 //   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
+//   2026-12-26 23:09 UTC  An object of a shifted tile gets the mark of the tile it started in (TileMark). JNodePosn of a switch names the new tile.
 
 using System;
 using System.Collections.Generic;
@@ -42,6 +43,11 @@ namespace Orts.Viewer3D
             while (z > Half) { z -= Size; tileZ++; }
             while (z < -Half) { z += Size; tileZ--; }
         }
+
+        /// <summary>A switch piece's block names its tile in JNodePosn too.</summary>
+        public static string JunctionTile(string blockText, int tileX, int tileZ) => blockText == null ? null
+            : System.Text.RegularExpressions.Regex.Replace(blockText, @"(\bJNodePosn\s*\(\s*)-?\d+(\s+)-?\d+", m => m.Groups[1].Value + tileX.ToString(CultureInfo.InvariantCulture) + m.Groups[2].Value + tileZ.ToString(CultureInfo.InvariantCulture),
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         /// <summary>Makes sure an object that comes back (undo, redo) can be written: when a save took its block out of the
         /// .w file in the meantime, it is added again from the kept text.</summary>
@@ -87,7 +93,7 @@ namespace Orts.Viewer3D
         {
             public EditorObject From, To;
             public ObjectState FromState, ToState;
-            public string Block;
+            public string Block, ToBlock;
             /// <summary>The object that had the UiD, and the same object under its new UiD.</summary>
             public EditorObject Displaced, Renumbered;
             public string DisplacedBlock;
@@ -150,6 +156,9 @@ namespace Orts.Viewer3D
             if (swap.Block == null) { why = "its text can't be read from " + from.WorldFileName; return null; }
             int tileX = from.TileX, tileZ = from.TileZ;
             TileBorder.Normalize(ref tileX, ref tileZ, ref swap.ToState.X, ref swap.ToState.Z);
+            swap.ToBlock = TileBorder.JunctionTile(swap.Block, tileX, tileZ);
+            // From a tile that was shifted: marked, so a shift of the other tile leaves it (TileShiftTool.cs).
+            swap.ToState.StaticFlags = ORE.TrackDb.TileMark.With(swap.ToState.StaticFlags, tileX, tileZ, ShiftHome(from));
             var path = WorldPathOf(tileX, tileZ);
             if ((why = CreateWorldFile(tileX, tileZ)) != null) return null;
             var uid = from.Source.UID;
@@ -241,10 +250,10 @@ namespace Orts.Viewer3D
                 s.Displaced.Deleted = true;
                 BringIn(s.Renumbered, null, s.DisplacedBlock);
                 if (!WorldEdits.PutSlot(s.To.TileX, s.To.TileZ, s.To.Source.UID, s.ToSlot))
-                    WorldEdits.AddReplacing(s.To.TileX, s.To.TileZ, s.To.Source, s.Block);
+                    WorldEdits.AddReplacing(s.To.TileX, s.To.TileZ, s.To.Source, s.ToBlock);
             }
             SetDeleted(new List<EditorObject> { s.From }, true);
-            BringIn(s.To, s.ToState, s.Block);
+            BringIn(s.To, s.ToState, s.ToBlock);
         }
 
         void Return(TileSwap s)

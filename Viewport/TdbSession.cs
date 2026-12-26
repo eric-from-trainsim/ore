@@ -30,7 +30,8 @@
 //                         undoing the placement deletes the object, and a deleted pending add is dropped (Current), also from
 //                         PendingCount (refreshed in FlushHistory).
 //   2026-12-18 14:10 UTC  P3: the route's dynamic track sections (<route>\TSECTION.DAT, RouteTsection) load with the databases;
-//                         UseDynamicSections numbers new Dyntrack sections (reusing identical ones) and tells the catalog;
+//                         UseDynamicSections numbers new Dyntrack sections (re
+//   2026-12-26 23:09 UTC  Settled: a piece in a database with nothing waiting (tile shift).using identical ones) and tells the catalog;
 //                         SaveRouteTsection writes the file with a .bak (File > Save, before the .w files).
 //   2026-12-19 00:49 UTC  DeleteItems (check list trash can).
 
@@ -676,6 +677,12 @@ namespace Orts.Viewer3D
         public static bool InDatabase(PieceKey key)
         {
             lock (Lock) return InTdb.Contains(key) || InRdb.Contains(key);
+        }
+
+        /// <summary>In a database, and not waiting to be added, taken out or replaced.</summary>
+        public static bool Settled(PieceKey key)
+        {
+            lock (Lock) return (InTdb.Contains(key) || InRdb.Contains(key)) && !PendingPieces.ContainsKey(key);
         }
 
         /// <summary>The highest UiD the track and road databases name, in any tile.</summary>

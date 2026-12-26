@@ -7,6 +7,7 @@
 //                         (platform side, crossing times, pickup capacity, detail level, transfer size...) are edited as
 //                         the block's own text: name -> values. They travel with ObjectState / WorldObjectEdit, so Undo
 //                         and Save treat them like the other values. FieldRows says which rows the F2 window shows.
+//   2026-12-26 23:04 UTC  User: collision of a static object as a choice (none, switched off, immovable, buffer).
 
 using System;
 using System.Collections.Generic;
@@ -92,7 +93,7 @@ namespace Orts.Viewer3D
             {
                 Choice("Shadow", "StaticFlags", 0x1E000, true, "Shadow the object casts (Open Rails draws the object's real shadow for any of these)",
                     ("None", 0), ("Round", 0x2000), ("Rectangular", 0x4000), ("Treeline", 0x8000), ("Dynamic", 0x10000));
-                Choice("Terrain object", "StaticFlags", 0x40000, true, "The object is part of the ground (MSTS: shadows fall on it)", ("No", 0), ("Yes", 0x40000));
+                Choice("Terrain object", "StaticFlags", 0x40000, true, "The object is part of the ground, such as a road, a platform top or a hill side (MSTS: shadows fall on it). Open Rails reads it but does nothing with it", ("No", 0), ("Yes", 0x40000));
             }
             switch (w)
             {
@@ -122,7 +123,10 @@ namespace Orts.Viewer3D
                     break;
             }
             if (!(w is ForestObj)) Num("Detail level", "StaticDetailLevel", 0, "MSTS shows the object from this scenery detail setting up, 0 = always. Open Rails reads detail from the .w file's Tr_Watermark lines instead");
-            if (blocks.Any(b => b.Equals("CollideFlags", StringComparison.OrdinalIgnoreCase)))
+            if (w is StaticObj && blocks.Any(b => b.Equals(WorldFileWriter.CollisionField, StringComparison.OrdinalIgnoreCase)))
+                Choice("Collision", WorldFileWriter.CollisionField, 3, true, "What happens in MSTS when a train hits the object: nothing, it stands firm, or it works as a buffer. Open Rails does not use it",
+                    ("None", 0), ("Switched off", 1), ("Immovable", 2), ("Buffer", 3));
+            else if (blocks.Any(b => b.Equals("CollideFlags", StringComparison.OrdinalIgnoreCase)))
                 Num("Collision flags", "CollideFlags", 0, "Collision setting as MSTS writes it (a number). Open Rails does not use it");
             return rows;
         }

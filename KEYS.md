@@ -211,6 +211,8 @@ Change history:
 - 2026-12-26 19:20 UTC  Plan view: train paths (.pat) can be made, opened, changed and saved. The map redraws only when something changed.
 - 2026-12-26 20:04 UTC  Ctrl always moves the camera 10 times slower and Shift 4 times faster than the camera speed. The settings Camera speed (Ctrl) and Camera speed (Shift) are gone.
 - 2026-12-26 20:50 UTC  Plan view: tiles with map textures and heights are cream, terrain without map textures is pale blue.
+- 2026-12-26 23:05 UTC  F2: terrain object and shadow are saved on objects without a StaticFlags line; collision is a choice.
+- 2026-12-26 23:12 UTC  Lift and shift tile: objects past a border go to their new tile at the save, marked by the tile they started in; Finish shifting.
 
 ## Starting ORE
 
@@ -1003,8 +1005,15 @@ signals, forests and sounds, and its places in the track and road databases.
   window names the tiles that wait.
 - **Repair joints between tiles...**: after the last tile. Where moved track meets a tile that was not moved, both sides get an
   open end; open ends of two tiles that meet are linked. It counts first and asks. One Undo step.
-- Objects stay in their own .w file, also when they end up past its border, so the next tile does not take them along twice.
-  Dragging such an object later puts it in the tile it stands in.
+- **Over the border**: at the next Ctrl+S, objects past the border of their tile go to the .w file of the tile they stand in, with
+  their TDB and RDB entries (one Undo step of its own). They get a mark for the tile they started in: the last digit of
+  StaticFlags, 1 to 8 = the neighbour tile (1 north, then clockwise), 9 = further away. The tiles can so be shifted in any order
+  and at any time: a marked object stays when the tile it is in now is shifted, and goes along when the tile it started in is
+  shifted again. An object dragged over the border by hand after its tile was shifted is marked too. The line below the tile
+  tells how many there are.
+- These stay in their .w file and still move once: signals, platforms and other objects with track items, sounds, turntables.
+- A new object placed in a tile that is still to be shifted moves with that tile.
+- **Finish shifting...**: after the last tile, its save and the joint repair. Takes the marks off and empties the list.
 - **Not moved**: terrain and its textures, paths (.pat), activities, the start position in the .trk, markers, consists placed in
   ORE, and the start and end points of telegraph pole lines. Not while a spike path is being edited.
 
@@ -1041,7 +1050,8 @@ None of these has a key; they are menu items.
   (-12308 14105 250 -430; "tile" in front for small numbers), then Enter or Jump.
 - **Edit window (F2)**, table under the boxes: shadow, terrain object, collision and detail level of an object; width and
   height of a transfer; platform side; warning time, distance and other values of a level crossing; type, speed and
-  rate of a pickup. Shadow type, detail level and collision have no effect in Open Rails; they are for MSTS.
+  rate of a pickup. Collision of a static object: None, Switched off, Immovable or Buffer. Shadow type, terrain object,
+  detail level and collision have no effect in Open Rails; they are for MSTS.
 
 ## What you see
 

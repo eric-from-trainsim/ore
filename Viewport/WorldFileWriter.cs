@@ -27,6 +27,8 @@
 //   2026-12-23 11:32 UTC  T8 (user): a saved .w is cleaned up (WorldFileCleaner). New objects go before the first Tr_Watermark, so they get
 //                         detail level 0 instead of the last level of the file. T1: asks RouteAccess first.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-26 23:04 UTC  User: Terrain and Shadow set in F2 were lost at the save when the object had no StaticFlags line: it is added now.
+//                         Collision of a static object (Static / CollideObject). A block added before a changed one no longer breaks it.
 
 using System;
 using System.Collections.Generic;
@@ -211,7 +213,7 @@ namespace Orts.Viewer3D
 
             // Apply from the end so earlier offsets stay valid.
             var output = new StringBuilder(text);
-            foreach (var r in replacements.OrderByDescending(r => r.Start))
+            foreach (var r in replacements.OrderByDescending(r => r.Start).ThenByDescending(r => r.End))
             {
                 output.Remove(r.Start, r.End - r.Start);
                 output.Insert(r.Start, r.Text);
@@ -254,7 +256,7 @@ namespace Orts.Viewer3D
             replacements.Add((uidBlock.Start, uidBlock.Close + 1, "UiD ( " + uid.ToString(Inv) + " )"));
             PatchObject(template, obj, fields, edit, replacements);
             var output = new StringBuilder(template.Substring(0, obj.Close + 1));
-            foreach (var r in replacements.OrderByDescending(r => r.Start))
+            foreach (var r in replacements.OrderByDescending(r => r.Start).ThenByDescending(r => r.End))
             {
                 output.Remove(r.Start, r.End - r.Start);
                 output.Insert(r.Start, r.Text);
@@ -336,6 +338,7 @@ namespace Orts.Viewer3D
             foreach (var field in Children(blockText, obj.Open + 1, obj.Close))
                 if (!result.ContainsKey(field.Name) && Children(blockText, field.Open + 1, field.Close).Count == 0)
                     result[field.Name] = string.Join(" ", Values(blockText, field));
+            if (CollisionOf(blockText, obj, Children(blockText, obj.Open + 1, obj.Close)) is string collision) result[CollisionField] = collision;
             return result;
         }
 
@@ -405,6 +408,12 @@ namespace Orts.Viewer3D
                     changed = true;
                 }
             }
+            else if (edit.StaticFlags != 0 && Field("Position") is Block place)
+            {
+                // Most objects have no StaticFlags while they are 0.
+                replacements.Add((place.Start, place.Start, "StaticFlags ( " + edit.StaticFlags.ToString("x8", Inv) + " )" + NewLineAndIndent(text, place.Start)));
+                changed = true;
+            }
 
             // Position
             var positionBlock = Field("Position");
@@ -470,6 +479,7 @@ namespace Orts.Viewer3D
             if (edit.Fields != null)
                 foreach (var field in edit.Fields)
                 {
+                    if (field.Key.Equals(CollisionField, StringComparison.OrdinalIgnoreCase)) { changed |= PatchCollision(text, obj, fields, field.Value, replacements); continue; }
                     var block = Field(field.Key);
                     if (block != null)
                     {
@@ -486,6 +496,53 @@ namespace Orts.Viewer3D
                     }
                 }
             return changed;
+        }
+
+        /// <summary>Not a block of its own: how trains meet a static object, told by the object's kind (Static or CollideObject), CollideFlags and
+        /// CollideFunction. Value: code (0 none, 1 switched off, 2 immovable, 3 buffer) and the CollideFlags number.</summary>
+        public const string CollisionField = "Collision";
+
+        static string CollisionOf(string text, Block obj, List<Block> fields)
+        {
+            uint Number(string name)
+            {
+                var block = fields.FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+                return block != null && uint.TryParse(Values(text, block).FirstOrDefault(), NumberStyles.Integer, Inv, out var n) ? n : 0;
+            }
+            if (obj.Name.Equals("Static", StringComparison.OrdinalIgnoreCase)) return "00000000 0";
+            if (!obj.Name.Equals("CollideObject", StringComparison.OrdinalIgnoreCase)) return null;
+            var flags = Number("CollideFlags");
+            return ((flags & 2) != 0 ? "00000001 " : Number("CollideFunction") == 1 ? "00000003 " : "00000002 ") + flags.ToString(Inv);
+        }
+
+        static bool PatchCollision(string text, Block obj, List<Block> fields, string value, List<(int, int, string)> replacements)
+        {
+            var now = CollisionOf(text, obj, fields);
+            var parts = (value ?? "").Split(' ');
+            var code = parts[0];
+            if (now == null || code.Length != 8 || now.StartsWith(code, StringComparison.Ordinal)) return false;
+            Block Field(string name) => fields.FirstOrDefault(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            var name_ = code == "00000000" ? "Static" : "CollideObject";
+            if (!obj.Name.Equals(name_, StringComparison.OrdinalIgnoreCase)) replacements.Add((obj.Start, obj.Start + obj.Name.Length, name_));
+            // 32 is what an object without a number gets; bit 2 switches the collision off.
+            if (parts.Length < 2 || !uint.TryParse(parts[1], NumberStyles.Integer, Inv, out var flags) || flags == 0) flags = 32;
+            flags = code == "00000001" ? flags | 2 : flags & ~2u;
+            void Put(string name, string wanted)
+            {
+                var block = Field(name);
+                if (block != null && wanted == null)
+                {
+                    var start = block.Start;
+                    while (start > 0 && char.IsWhiteSpace(text[start - 1])) start--;
+                    replacements.Add((start, block.Close + 1, ""));
+                }
+                else if (block != null) replacements.Add((block.Start, block.Close + 1, name + " ( " + wanted + " )"));
+                else if (wanted != null && Field("UiD") is Block uid) replacements.Add((uid.Close + 1, uid.Close + 1, NewLineAndIndent(text, uid.Start) + name + " ( " + wanted + " )"));
+            }
+            // Of two blocks put at the same place the later one comes first in the file: CollideFlags goes before CollideFunction.
+            Put("CollideFunction", code == "00000003" ? "1" : code == "00000001" && Field("CollideFunction") != null ? string.Join(" ", Values(text, Field("CollideFunction"))) : null);
+            Put("CollideFlags", code == "00000000" ? null : flags.ToString(Inv));
+            return true;
         }
 
         /// <summary>P4: SignalSubObj and SignalUnits rewritten when the heads changed.</summary>

@@ -54,6 +54,7 @@
 //   2026-12-23 19:00 UTC  The title shows the key mapped now.
 //   2026-12-26 00:44 UTC  The note of a locked road says that Del deletes it.
 //   2026-12-26 02:17 UTC  The note of a locked road: Del removes its RDB line too.
+//   2026-12-26 23:04 UTC  Undo after a save brings the old value of a table row back into the .w file.
 
 using System;
 using System.Collections.Generic;
@@ -1078,6 +1079,8 @@ namespace ORE
                 if (changed == null) { EditStatus.Text = problem; return false; }
                 if (isFlags) { flags = uint.Parse(changed, NumberStyles.HexNumber, Inv); continue; }
                 texts[row.Block] = changed;
+                // The value as it was goes into the state before the change, so an Undo after a save writes it back.
+                if (values != null && WorldFields.Of(w)?.ContainsKey(row.Block) != true) WorldFields.Set(w, WorldFields.With(WorldFields.Of(w), row.Block, values));
                 fields = WorldFields.With(fields ?? WorldFields.Of(w), row.Block, changed);
             }
             return true;

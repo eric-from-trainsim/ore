@@ -21,6 +21,8 @@
 //   2026-12-19 22:45 UTC  P4: signal SignalSubObj / SignalUnits kept and applied with the other edits.
 //   2026-12-22 19:58 UTC  WorldObjectEdit.Fields: other edited .w fields (WorldFields).
 //   2026-12-24 21:55 UTC  An object can take over the UiD of another one that is renumbered (AddReplacing, TakeSlot, PutSlot; TileMove.cs).
+//   2026-12-26 23:04 UTC  FixTrackObjFlags covers forests and speed posts too: their flags were written back wrong (00100000 as 000186a0) when
+//                         one with flags was moved or edited.
 using System.Collections.Generic;
 using System.Linq;
 using Orts.Formats.Msts;
@@ -272,7 +274,7 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>
-        /// Open Rails reads TrackObj StaticFlags with ReadUInt (decimal), other objects with ReadFlags (hex).
+        /// Open Rails reads StaticFlags of track, dynamic track, forests and speed posts with ReadUInt (decimal), other objects with ReadFlags (hex).
         /// The .w file holds hex digits, so turn the decimal reading back into the hex value for the editor.
         /// </summary>
         public static void FixTrackObjFlags(MstsWorldFile file)
@@ -280,7 +282,7 @@ namespace Orts.Viewer3D
             if (file?.Tr_Worldfile == null)
                 return;
             foreach (var worldObject in file.Tr_Worldfile)
-                if ((worldObject is TrackObj || worldObject is DyntrackObj) && uint.TryParse(worldObject.StaticFlags.ToString("D8", System.Globalization.CultureInfo.InvariantCulture),
+                if ((worldObject is TrackObj || worldObject is DyntrackObj || worldObject is ForestObj || worldObject is SpeedPostObj) && uint.TryParse(worldObject.StaticFlags.ToString("D8", System.Globalization.CultureInfo.InvariantCulture),
                     System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var hex))
                     worldObject.StaticFlags = hex;
         }

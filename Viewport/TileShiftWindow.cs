@@ -6,6 +6,7 @@
 //   2026-12-25 22:14 UTC  Created (user: lift and shift a tile, the offsets stay for the next one): the window behind Tools > Lift and
 //                         shift tile. The tile follows the camera; east / west, north / south and vertical are kept in
 //                         ORE-route.ini; the list shows the tiles moved so far.
+//   2026-12-26 23:09 UTC  User: Finish shifting...; the tile line tells how many objects came from another tile.
 
 using System;
 using System.Collections.Generic;
@@ -79,7 +80,7 @@ namespace ORE
             var offset = TileShiftStore.Offset;
             East = Metres(offset.X, 500); North = Metres(offset.Z, 500); Up = Metres(offset.Y, 200);
 
-            Content = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 24, Padding = new Padding(8, 3, 8, 0) };
+            Content = new Label { Dock = DockStyle.Top, AutoSize = false, Height = 40, Padding = new Padding(8, 3, 8, 0) };
             Moved = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, HideSelection = false };
             Moved.Columns.Add("Tile", 120); Moved.Columns.Add("East / west", 110); Moved.Columns.Add("North / south", 110); Moved.Columns.Add("Vertical", 100);
             Status = new Label { Dock = DockStyle.Bottom, Height = 76, Padding = new Padding(8, 5, 8, 4) };
@@ -89,7 +90,8 @@ namespace ORE
             // Top rows: the last added docks first.
             Controls.Add(Row(Text_("Tiles moved so far:")));
             Controls.Add(Row(Button_("Move tile", "Move every object, track piece, road and sound of the tile, and its track database nodes and items (one Undo step)", MoveTile),
-                Button_("Repair joints between tiles...", "After the last tile: where a moved tile meets one that was not moved, give both tracks an open end; link open ends that meet", Repair)));
+                Button_("Repair joints between tiles...", "After the last tile: where a moved tile meets one that was not moved, give both tracks an open end; link open ends that meet", Repair),
+                Button_("Finish shifting...", "After the last tile and its save: take the marks off the objects that went to another tile, and empty the list below", Finish)));
             Controls.Add(Row(Caption("Vertical, up + / down - (m)"), Up));
             Controls.Add(Row(Caption("North + / south - (m)"), North));
             Controls.Add(Row(Caption("East + / west - (m)"), East));
@@ -140,7 +142,8 @@ namespace ORE
             var c = Selection.CountTile(tile.Item1, tile.Item2);
             Content.Text = c.Objects + c.Sounds == 0 ? "No objects in this tile"
                 : c.Objects + " objects, " + c.Track + " of them track and " + c.Roads + " road; " + c.Sounds + " sounds"
-                + (TileShiftStore.Tiles.TryGetValue(tile, out var by) ? "; already moved" : "");
+                + (TileShiftStore.Tiles.TryGetValue(tile, out var by) ? "; already moved" : "")
+                + (c.Staying > 0 ? "; " + c.Staying + " from another tile stay" : "") + (c.Along > 0 ? "; " + c.Along + " of them in the next tile's file" : "");
         }
 
         static string Way(float metres, string plus, string minus) => Math.Abs(metres) < 0.0005f ? "0" : Units.Length(Math.Abs(metres), 2) + " " + (metres > 0 ? plus : minus);
@@ -182,6 +185,23 @@ namespace ORE
                 text += " Track to tile " + string.Join(", ", report.Waiting.OrderBy(w => w.Key).Select(w => w.Key.X + " " + w.Key.Z + " (" + w.Value + ")")) + " has a gap until that tile is moved too.";
             if (report.Notes.Count > 0) text += " " + string.Join(" ", report.Notes);
             Status.Text = text;
+        }
+
+        void Finish()
+        {
+            if (Formats.RouteAccess.ReadOnly) { Status.Text = "The route is read-only."; return; }
+            if (TileShiftStore.Dirty) { Status.Text = "Save first (Ctrl+S): objects past a border then go to the tile they stand in."; return; }
+            if (!TdbSession.Ready || TdbSession.Working) { Status.Text = "The track database is busy or not loaded yet."; return; }
+            var (apart, meeting) = Selection.CountBorderJoints();
+            var open = apart + meeting == 0 ? "" : "\r\n\r\n" + (apart + meeting) + " joint(s) between tiles still need Repair joints between tiles. That can't tell them any more after this, so do it first (No).";
+            if (MessageBox.Show(this, "All tiles are moved? After this, ORE no longer knows which objects came from which tile. Moving a tile again would take everything in its .w file along." + open,
+                Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, open.Length > 0 ? MessageBoxDefaultButton.Button2 : MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+            int count = 0, skipped = 0;
+            Cursor = Cursors.WaitCursor;
+            try { Guarded(() => count = Selection.FinishShifting(out skipped)); }
+            finally { Cursor = Cursors.Default; }
+            Status.Text = (count == 0 ? "Finished: no object had a mark." : "Finished: marks taken off " + count + " object(s). Ctrl+S saves, Undo takes it back.")
+                + (skipped > 0 ? " " + skipped + " .w files are only online and were not looked at." : "");
         }
 
         void Repair()

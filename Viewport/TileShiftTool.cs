@@ -7,6 +7,8 @@
 //                         in a tile's .w and .ws files and its places in the TDB and RDB, one undo step. An object stays in
 //                         its own .w file when it ends up past the border, so the next tile can be moved by the same offsets
 //                         without taking it along twice. RepairBorderJoints links or cuts what is left between tiles.
+//   2026-12-26 23:09 UTC  User: a shift goes by the tile an object started in (TileMark), not by its .w file. SettleShifted, before a save: objects past
+//                         the border go to the tile they stand in, with their TDB / RDB entries. FinishShifting takes the marks off.
 
 using System;
 using System.Collections.Generic;
@@ -26,16 +28,64 @@ namespace Orts.Viewer3D
         public int Objects, Track, Roads, Sounds, Sections, Nodes, Items;
         /// <summary>Joints that lie apart now, by the tile on the other side.</summary>
         public readonly Dictionary<(int X, int Z), int> Waiting = new Dictionary<(int, int), int>();
+        /// <summary>Objects in the tile's .w file that came from another tile's shift and stay, and the tile's own ones in other .w files.</summary>
+        public int Staying, Along;
         public readonly List<string> Notes = new List<string>();
     }
 
     public partial class ObjectSelection
     {
+        /// <summary>Tiles whose .w files a shift changed in this session: looked at by SettleShifted.</summary>
+        readonly HashSet<(int X, int Z)> ShiftedFiles = new HashSet<(int, int)>();
+
+        /// <summary>The tile whose shift an object goes with: the one its mark tells, else its own when that was shifted; null = neither.</summary>
+        (int X, int Z)? ShiftHome(EditorObject o)
+        {
+            var home = TileMark.Home(o.Source.StaticFlags, o.TileX, o.TileZ);
+            if (home != null || o.IsSound) return home;
+            TileShiftStore.Open(Viewer.Simulator.RoutePath);
+            return TileShiftStore.Tiles.ContainsKey((o.TileX, o.TileZ)) ? (o.TileX, o.TileZ) : ((int, int)?)null;
+        }
+
+        /// <summary>The marked objects of these tiles and the tiles round them, by .w tile and UiD (track pieces are looked up by it).</summary>
+        Dictionary<PieceKey, (int X, int Z)> MarkedRound(IEnumerable<(int X, int Z)> tiles)
+        {
+            var homes = new Dictionary<PieceKey, (int X, int Z)>();
+            lock (Lock)
+                foreach (var (x, z) in tiles.SelectMany(t => Enumerable.Range(0, 9).Select(i => (t.X + i % 3 - 1, t.Z + i / 3 - 1))).Distinct().ToList())
+                    foreach (var o in GetTile(x, z))
+                        if (!o.Deleted && !o.IsSound && TileMark.Home(o.Source.StaticFlags, x, z) is (int, int) home)
+                            homes[new PieceKey(x, z, (int)o.Source.UID)] = home;
+            return homes;
+        }
+
+        static Func<PieceKey, (int X, int Z)> HomeOf(Dictionary<PieceKey, (int X, int Z)> marked) => key => marked.TryGetValue(key, out var home) ? home : (key.TileX, key.TileZ);
+
+        /// <summary>The objects that go with a tile: those of its .w file that did not come from another tile, and its own in the files next to it.</summary>
+        List<EditorObject> ShiftGroup(int tileX, int tileZ, TileShiftReport report)
+        {
+            var group = new List<EditorObject>();
+            lock (Lock)
+                for (var x = tileX - 1; x <= tileX + 1; x++)
+                    for (var z = tileZ - 1; z <= tileZ + 1; z++)
+                    {
+                        var own = (x, z) == (tileX, tileZ);
+                        foreach (var o in GetTile(x, z))
+                        {
+                            if (o.Deleted || o.Source == null) continue;
+                            var home = o.IsSound ? null : TileMark.Home(o.Source.StaticFlags, x, z);
+                            if (own ? home == null : home == (tileX, tileZ)) { group.Add(o); if (!own) report.Along++; }
+                            else if (own) report.Staying++;
+                        }
+                    }
+            return group;
+        }
+
         /// <summary>What Move would take along.</summary>
         public TileShiftReport CountTile(int tileX, int tileZ)
         {
             var report = new TileShiftReport();
-            foreach (var o in ObjectsInTile(tileX, tileZ))
+            foreach (var o in ShiftGroup(tileX, tileZ, report))
             {
                 if (o.IsSound) report.Sounds++; else report.Objects++;
                 if (TdbSession.IsTrackPiece(o.Source))
@@ -52,12 +102,14 @@ namespace Orts.Viewer3D
             if (SpikeTool.Running) return Refuse("a spike path is being edited: Apply or Cancel it first");
             if (by.Length() < 0.0005f) return Refuse("all three offsets are 0");
             var report = CountTile(tileX, tileZ);
-            if (report.Objects + report.Sounds == 0) return Refuse("there are no objects in this tile");
+            if (report.Objects + report.Sounds == 0) return Refuse(report.Staying > 0 ? "all objects in this tile came from another tile that was moved" : "there are no objects in this tile");
             if (report.Track + report.Roads > 0 && !TdbSession.Ready) return Refuse(TdbSession.Busy ? "the track database is still loading" : "the track database is not available, and this tile has track");
 
             var label = "shift of tile " + tileX + " " + tileZ;
             // Paths first: which spike belongs to which object is told by where the objects are now.
             var paths = PlanSplineShift(tileX, tileZ, by);
+            var group = ShiftGroup(tileX, tileZ, new TileShiftReport());
+            var homeOf = HomeOf(MarkedRound(new[] { (tileX, tileZ) }));
             var actions = new List<IEditAction>();
             if (TdbSession.Ready)
             {
@@ -66,11 +118,11 @@ namespace Orts.Viewer3D
                     foreach (var model in new[] { tdb, rdb })
                     {
                         if (model == null) continue;
-                        var done = TileShift.Apply(model, TdbSession.Catalog, tileX, tileZ, by);
+                        var done = TileShift.Apply(model, TdbSession.Catalog, piece => homeOf(piece) == (tileX, tileZ), by);
                         report.Sections += done.Sections; report.Nodes += done.Nodes; report.Items += done.Items;
-                        foreach (var joint in TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap).Where(j => !j.Meets))
+                        foreach (var joint in TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap, homeOf).Where(j => !j.Meets))
                         {
-                            var a = (joint.A.TileX, joint.A.TileZ); var b = (joint.B.TileX, joint.B.TileZ);
+                            var a = homeOf(joint.A); var b = homeOf(joint.B);
                             if (a != (tileX, tileZ) && b != (tileX, tileZ)) continue;
                             var other = a == (tileX, tileZ) ? b : a;
                             report.Waiting.TryGetValue(other, out var n);
@@ -85,8 +137,9 @@ namespace Orts.Viewer3D
             var objects = new List<EditorObject>(); var befores = new List<ObjectState>(); var afters = new List<ObjectState>();
             var sounds = new List<(int TileX, int TileZ, uint WsUid, Vector3 Position)>();
             lock (Lock)
-                foreach (var o in GetTile(tileX, tileZ).Where(o => !o.Deleted && o.Source?.Position != null).ToList())
+                foreach (var o in group.Where(o => o.Source.Position != null))
                 {
+                    ShiftedFiles.Add((o.TileX, o.TileZ));
                     var p = o.Source.Position;
                     if (o.IsSound)
                     {
@@ -116,6 +169,101 @@ namespace Orts.Viewer3D
             OreLog.Step(string.Format(System.Globalization.CultureInfo.InvariantCulture, "Tile shift {0} {1} by {2:0.###} east, {3:0.###} north, {4:0.###} up: {5} objects, {6} sounds, {7} sections, {8} nodes, {9} track items",
                 tileX, tileZ, by.X, by.Z, by.Y, objects.Count, sounds.Count, report.Sections, report.Nodes, report.Items));
             return report;
+        }
+
+        /// <summary>UI thread, before a save: objects of shifted tiles that lie past the border of their .w file's tile go to the tile they
+        /// stand in, marked with the tile they started in. Track in the databases keeps its place there and gets its new tile and UiD.
+        /// One undo step of its own. Returns how many went.</summary>
+        public int SettleShifted()
+        {
+            if (ShiftedFiles.Count == 0 || RouteAccess.ReadOnly || TdbSession.Working) return 0;
+            List<EditorObject> crossing;
+            lock (Lock)
+                crossing = ShiftedFiles.SelectMany(t => GetTile(t.X, t.Z)).Where(o => !o.Deleted && !o.IsSound && o.Source?.Position != null
+                    && TileBorder.Outside(o.Source.Position.X, o.Source.Position.Z) && StaysInTile(o) == null && ShiftHome(o) != null
+                    && (TdbSession.Ready || !TdbSession.IsTrackPiece(o.Source))).ToList();
+            var swaps = new List<TileSwap>();
+            foreach (var from in crossing)
+            {
+                var swap = PlanSwap(from, crossing, swaps, out var why);
+                if (swap != null) swaps.Add(swap);
+                else OreLog.Step("Tile shift: " + from.Kind + " " + from.Source.UID + " stays in " + from.WorldFileName + ": " + why);
+            }
+            if (swaps.Count == 0) return 0;
+            var names = new Dictionary<PieceKey, PieceKey>();
+            foreach (var s in swaps)
+            {
+                var key = new PieceKey(s.From.TileX, s.From.TileZ, (int)s.From.Source.UID);
+                if (TdbSession.IsTrackPiece(s.From.Source) && TdbSession.Settled(key)) names[key] = new PieceKey(s.To.TileX, s.To.TileZ, (int)s.To.Source.UID);
+            }
+            var actions = new List<IEditAction>();
+            if (names.Count > 0)
+            {
+                var undo = TdbSession.EditNow("tiles of shifted track", (tdb, rdb) => new[] { tdb, rdb }.Where(m => m != null).Sum(m => TileShift.Rename(m, names)) > 0);
+                if (undo != null) actions.Add(undo);
+            }
+            var move = new CrossTileAction(this, swaps);
+            move.Redo();
+            actions.Add(move);
+            foreach (var s in swaps) ShiftedFiles.Add((s.To.TileX, s.To.TileZ));
+            EditHistory.Done(new GroupAction("new tile of " + swaps.Count + " shifted object(s)", actions));
+            OreLog.Step("Tile shift: " + swaps.Count + " object(s) went to the tile they stand in, " + names.Count + " of them track in the databases");
+            return swaps.Count;
+        }
+
+        static readonly System.Text.RegularExpressions.Regex MarkedFlags = new System.Text.RegularExpressions.Regex(@"\bStaticFlags\s*\(\s*[0-9a-f]{7}[1-9]\s*\)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>The tiles whose .w file on disk has a marked object. Files that are only online are counted, not read.</summary>
+        public static List<(int X, int Z)> MarkedFiles(string worldFolder, Func<System.IO.FileInfo, bool> onlineOnly, out int skipped)
+        {
+            var found = new System.Collections.Concurrent.ConcurrentBag<(int, int)>();
+            var notRead = 0;
+            var folder = new System.IO.DirectoryInfo(worldFolder);
+            if (folder.Exists)
+                System.Threading.Tasks.Parallel.ForEach(folder.GetFiles("*.w"), new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Min(4, Environment.ProcessorCount) }, file =>
+                {
+                    var name = file.Name;
+                    if (name.Length != 17 || !int.TryParse(name.Substring(1, 7), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var x)
+                        || !int.TryParse(name.Substring(8, 7), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var z)) return;
+                    if (onlineOnly(file)) { System.Threading.Interlocked.Increment(ref notRead); return; }
+                    if (MarkedFlags.IsMatch(System.IO.File.ReadAllText(file.FullName))) found.Add((x, z));
+                });
+            skipped = notRead;
+            return found.OrderBy(t => t).ToList();
+        }
+
+        /// <summary>UI thread, after the last tile: takes the marks off every object and empties the list of moved tiles. One undo step.
+        /// Returns how many objects had a mark.</summary>
+        public int FinishShifting(out int skipped)
+        {
+            var tiles = new HashSet<(int X, int Z)>(MarkedFiles(System.IO.Path.Combine(Viewer.Simulator.RoutePath, "WORLD"), OnlineFiles.IsOnlineOnly, out skipped));
+            var objects = new List<EditorObject>(); var befores = new List<ObjectState>(); var afters = new List<ObjectState>();
+            lock (Lock)
+            {
+                foreach (var tile in Tiles.Where(t => t.Value.Any(o => !o.Deleted && !o.IsSound && TileMark.Of(o.Source.StaticFlags) != 0))) tiles.Add(tile.Key);
+                foreach (var o in tiles.SelectMany(t => GetTile(t.X, t.Z)).Where(o => !o.Deleted && !o.IsSound && TileMark.Of(o.Source.StaticFlags) != 0).ToList())
+                {
+                    var before = ObjectState.Capture(o.Source);
+                    o.Source.StaticFlags = TileMark.With(o.Source.StaticFlags, o.TileX, o.TileZ, null);
+                    objects.Add(o); befores.Add(before); afters.Add(ObjectState.Capture(o.Source));
+                    Commit(o, before);
+                }
+            }
+            var list = new ShiftListAction();
+            list.Redo();
+            if (objects.Count == 0) TileShiftStore.Save();   // nothing else to save: the empty list is written now
+            else EditHistory.Done(new GroupAction("finish of tile shifting", new List<IEditAction> { new RaiseAction(this, objects, befores, afters, "unmark"), list }));
+            OreLog.Step("Tile shift: finished, " + objects.Count + " mark(s) taken off");
+            return objects.Count;
+        }
+
+        sealed class ShiftListAction : IEditAction
+        {
+            readonly Dictionary<(int X, int Z), Vector3> Before = TileShiftStore.Tiles.ToDictionary(t => t.Key, t => t.Value);
+            public string Description => "finish of tile shifting";
+            public void Undo() => TileShiftStore.Replace(Before);
+            public void Redo() => TileShiftStore.Replace(new Dictionary<(int X, int Z), Vector3>());
         }
 
         /// <summary>The list of moved tiles follows Undo and Redo.</summary>
@@ -166,13 +314,14 @@ namespace Orts.Viewer3D
             var action = new SplineShiftAction(by);
             foreach (var record in records)
             {
-                if (!record.Keys.Any(k => k.TileX == tileX && k.TileZ == tileZ) && !record.Objects.Any(o => o.TileX == tileX && o.TileZ == tileZ)) continue;
+                bool Near(int x, int z) => Math.Abs(x - tileX) <= 1 && Math.Abs(z - tileZ) <= 1;
+                if (!record.Keys.Any(k => Near(k.TileX, k.TileZ)) && !record.Objects.Any(o => Near(o.TileX, o.TileZ))) continue;
                 var objects = ResolveSplineObjects(record).Where(o => o.Source?.Position != null).ToList();
                 if (objects.Count == 0) continue;
                 bool Along(int x, int z, Vector3 p)
                 {
                     var near = objects.OrderBy(o => TrackGeometry.Delta(x, z, p, o.TileX, o.TileZ, new Vector3(o.Source.Position.X, o.Source.Position.Y, o.Source.Position.Z)).LengthSquared()).First();
-                    return near.TileX == tileX && near.TileZ == tileZ;
+                    return (TileMark.Home(near.Source.StaticFlags, near.TileX, near.TileZ) ?? (near.TileX, near.TileZ)) == (tileX, tileZ);
                 }
                 action.Spikes.AddRange(record.Spikes.Where(s => Along(s.TileX, s.TileZ, s.P)));
                 if (record.Start is TrackPose start && Along(start.TileX, start.TileZ, start.P)) action.Ends.Add((record, true));
@@ -187,9 +336,10 @@ namespace Orts.Viewer3D
         public (int Apart, int Meeting) CountBorderJoints()
         {
             if (!TdbSession.Ready) return (0, 0);
+            var homeOf = HomeOf(MarkedRound(TileShiftStore.Tiles.Keys));
             lock (TdbSession.Lock)
             {
-                var all = new[] { TdbSession.Tdb, TdbSession.Rdb }.Where(m => m != null).SelectMany(m => TileShift.Joints(m, TdbSession.Catalog, TdbSession.Settings.JoinGap)).ToList();
+                var all = new[] { TdbSession.Tdb, TdbSession.Rdb }.Where(m => m != null).SelectMany(m => TileShift.Joints(m, TdbSession.Catalog, TdbSession.Settings.JoinGap, homeOf)).ToList();
                 return (all.Count(j => !j.Meets), all.Count(j => j.Meets));
             }
         }
@@ -200,12 +350,13 @@ namespace Orts.Viewer3D
         {
             if (RouteAccess.ReadOnly || !TdbSession.Ready) return null;
             var results = new List<TdbRebuildResult>();
+            var homeOf = HomeOf(MarkedRound(TileShiftStore.Tiles.Keys));
             var undo = TdbSession.EditNow("repair of joints between tiles", (tdb, rdb) =>
             {
                 foreach (var (model, name) in new[] { (tdb, "Track database"), (rdb, "Road database") })
                 {
                     if (model == null) continue;
-                    var keys = new HashSet<PieceKey>(TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap).SelectMany(j => new[] { j.A, j.B }));
+                    var keys = new HashSet<PieceKey>(TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap, homeOf).SelectMany(j => new[] { j.A, j.B }));
                     var layouts = new List<PieceLayout>();
                     foreach (var tile in keys.GroupBy(k => (k.TileX, k.TileZ)))
                     {

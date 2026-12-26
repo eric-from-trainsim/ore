@@ -1913,6 +1913,8 @@ namespace Orts.Viewer3D.Processes
                 Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Nothing to save");
                 return true;
             }
+            // Objects that a tile shift took over a border go to the tile they stand in (.w file, TDB and RDB).
+            RunGuarded(() => Viewer.EditorSelection?.SettleShifted());
             if (!RunSaveChecks())
                 return false;
             // User (12-22): World and Terrain can each be left out of this save; both ticked by default.
