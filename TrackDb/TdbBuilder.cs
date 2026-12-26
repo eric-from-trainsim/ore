@@ -31,6 +31,8 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-26 00:44 UTC  User: roads can be deleted without their RDB lines. RebuildAll keeps the sections of the pieces in keep (no object any more).
 //   2026-12-26 02:17 UTC  User: deleting a road takes its lines out, so RebuildAll keeps none any more (keep removed).
+//   2026-12-26 14:12 UTC  User: rebuilds broke station platforms. (1) An item goes back by its distance along the node, which Open Rails uses, when its position does not agree (PlaceOf): platforms with two markers 2 m apart shrank to 2 m. (2) Ends joined in the saved database stay joined (SavedJoints); join angle 1 to 5 degrees. (3) Reland looks only at nearby sections.
+//   2026-12-26 15:54 UTC  User: small gaps between adjoining track pieces are smoothed in the database (JointSmoother, SmoothJoints, SmoothGap).
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -44,7 +46,7 @@ namespace ORE.TrackDb
         /// <summary>Ends closer than this are joined (default 0.19 m, trackGap in TSRE's settings.txt).</summary>
         public float JoinGap = 0.19f;
         /// <summary>Ends must face each other within this angle to be joined, degrees.</summary>
-        public float JoinHeadingDegrees = 1f;
+        public float JoinHeadingDegrees = 5f;
         /// <summary>Items are put back on track within this distance, metres.</summary>
         public float RelandDistance = 0.5f;
         /// <summary>Near-miss joins the user approved "as is" (TdbBuilder.JoinKey): these ends are linked even when out of
@@ -52,6 +54,10 @@ namespace ORE.TrackDb
         public HashSet<string> ApprovedJoins = new HashSet<string>();
         /// <summary>Tracks crossing within this height of each other get a crossover item pair (P3), metres.</summary>
         public float CrossingHeightTolerance = 0.5f;
+        /// <summary>Track only: at a joint whose pieces do not quite meet, up to SmoothGap apart (metres), the line in the database
+        /// passes through the middle and the angle is spread over the pieces on both sides (JointSmoother).</summary>
+        public bool SmoothJoints = false;
+        public float SmoothGap = 0.15f;
     }
 
     /// <summary>One line of a rebuild or check report, with the place to go to.</summary>
@@ -70,6 +76,8 @@ namespace ORE.TrackDb
     public sealed class TdbRebuildResult
     {
         public readonly List<TdbReportRow> Rows = new List<TdbReportRow>();
+        /// <summary>Items whose saved position did not agree with their distance along the node: the distance was kept.</summary>
+        public int ItemsByDistance;
         public int NodesRemoved, NodesAdded, ItemsMoved, ItemsUnattached, LinksDropped, CrossoversAdded;
         public bool Changed;
 
@@ -147,6 +155,8 @@ namespace ORE.TrackDb
         {
             public int Id;
             public TrackPose Pos;
+            /// <summary>The piece it was on: where track lies on track, the item stays on its own.</summary>
+            public PieceKey? Piece;
             public float Heading;
             public bool HasHeading;
         }
@@ -275,6 +285,7 @@ namespace ORE.TrackDb
                     result.Add("Crossover", emptied + " old crossover item(s) emptied (ids kept as EmptyItem); crossover items are made afresh for this rebuild", null, false);
             }
 
+            var savedJoints = SavedJoints(model, catalog, region);
             var items = new List<ItemPlace>();
             var itemIdsInRegion = new HashSet<int>();
             foreach (var id in region)
@@ -287,8 +298,10 @@ namespace ORE.TrackDb
                     var item = itemId >= 0 && itemId < model.Items.Count ? model.Items[itemId] : null;
                     if (item == null) continue;
                     var place = new ItemPlace { Id = itemId };
-                    var onNode = PoseOnNode(node, catalog, TdbModel.ItemDistance(item), out var pose);
-                    if (TdbModel.ItemPosition(item, out var rpos)) place.Pos = rpos;
+                    var onNode = PlaceOf(node, catalog, item, out var pose, out var byDistance, out var on);
+                    if (onNode) place.Piece = on;
+                    if (byDistance) { place.Pos = pose; result.ItemsByDistance++; }
+                    else if (TdbModel.ItemPosition(item, out var rpos)) place.Pos = rpos;
                     else if (onNode) place.Pos = pose;
                     else { result.Add("Item", "item " + itemId + " has no position and was left unattached"); continue; }
                     if (onNode) { place.Heading = pose.AY; place.HasHeading = true; }
@@ -399,6 +412,7 @@ namespace ORE.TrackDb
                 }
 
             // Anchors: junction nodes outside the area that link into it.
+            var segsOf = segs.ToLookup(s => s.Piece);
             foreach (var id in anchorIds)
             {
                 var node = model.Node(id);
@@ -420,7 +434,7 @@ namespace ORE.TrackDb
                         // Branch: find the segment by identity (same piece, path end at the junction).
                         var conn = hub.Branches[i - 1];
                         var old = linked.Sections.Count == 0 ? null : (pin.Direction > 0 ? linked.Sections[0] : linked.Sections[linked.Sections.Count - 1]);
-                        var match = FindBranchSegment(segs, hub, old, settings);
+                        var match = FindBranchSegment(segsOf, hub, old, settings);
                         if (match != null) Link(conn, match);
                         else result.Add("Junction", "junction node " + id + " branch " + i + " lost its track", hub.Pose);
                     }
@@ -429,7 +443,7 @@ namespace ORE.TrackDb
             }
 
             // 3. Join the remaining ends by place and direction.
-            JoinEnds(segs, hubs, settings, result);
+            JoinEnds(segs, hubs, settings, savedJoints, result);
 
             // 4. Chains of segments between junctions and open ends.
             var chains = MakeChains(segs, result);
@@ -473,6 +487,7 @@ namespace ORE.TrackDb
             }
 
             var newVectorNodes = new List<TdbNode>();
+            var fresh = new HashSet<TdbSection>();
             var newJunctionIds = new Dictionary<(PieceKey, int), int>();
             // Junction nodes first so vector pins can point at them.
             foreach (var hub in hubs.Where(h => !h.IsAnchor))
@@ -493,7 +508,11 @@ namespace ORE.TrackDb
                 model.Nodes[node.Id] = node;
                 result.NodesAdded++;
                 foreach (var (seg, forward) in chain.Parts)
-                    node.Sections.Add(SectionFor(seg, forward, catalog, result));
+                {
+                    var section = SectionFor(seg, forward, catalog, result);
+                    node.Sections.Add(section);
+                    if (seg.Kept == null) fresh.Add(section);
+                }
                 newVectorNodes.Add(node);
                 node.Pins.Add(new TdbPin(0, 0));
                 node.Pins.Add(new TdbPin(0, 0));
@@ -552,6 +571,17 @@ namespace ORE.TrackDb
             }
             // Unused ids left by the area are filled when numbering below.
 
+            // Small gaps: before the items go back, so they land on the smoothed line.
+            if (settings.SmoothJoints && !model.IsRoad)
+            {
+                var newHubs = new HashSet<TdbNode>(hubs.Where(h => !h.IsAnchor).Select(h => h.Node));
+                var smoothed = 0;
+                foreach (var node in newVectorNodes)
+                    smoothed += JointSmoother.Smooth(model, node, catalog, settings.SmoothGap, fresh.Contains, newHubs.Contains);
+                if (smoothed > 0)
+                    result.Add("Smoothed joint", string.Format(Inv, "{0} joint(s) where track pieces lie up to {1:0.##} cm apart: line and angle averaged in the database, the pieces stay where they are", smoothed, settings.SmoothGap * 100), null, false);
+            }
+
             // 7. Signal links to junctions that were rebuilt.
             var junctionMap = new Dictionary<int, int>();
             var lostJunctions = new HashSet<int>();
@@ -582,10 +612,11 @@ namespace ORE.TrackDb
             }
 
             // 8. Put the items back.
+            var index = new SectionIndex(newVectorNodes, catalog, settings.RelandDistance + 1);
             foreach (var place in items)
             {
                 var item = model.Items[place.Id];
-                if (!Reland(model, catalog, newVectorNodes, place, settings, out var node, out var along, out var onTrack, out var heading))
+                if (!Reland(index, place, settings, out var node, out var along, out var onTrack, out var heading))
                 {
                     if (retryOnly.Contains(place.Id)) continue;
                     if (ItemFlags.IsCrossover(item)) continue; // taken out below
@@ -620,6 +651,8 @@ namespace ORE.TrackDb
                 if (stale > 0)
                     result.Add("Crossover", stale + " crossover item(s) that marked no crossing any more taken out (ids kept as EmptyItem)", null, false);
             }
+            if (result.ItemsByDistance > 0)
+                result.Add("Item", result.ItemsByDistance + " item(s) had an old position that did not agree with their distance along the track; the distance (what Open Rails uses) was kept and the position corrected", null, false);
             CheckPairs(model, newVectorNodes, result);
 
             // 9. Crossover items for new crossing pieces.
@@ -650,13 +683,12 @@ namespace ORE.TrackDb
             b.Partner = a;
         }
 
-        static Conn FindBranchSegment(List<Seg> segs, Hub hub, TdbSection old, TdbSettings settings)
+        static Conn FindBranchSegment(ILookup<PieceKey, Seg> segs, Hub hub, TdbSection old, TdbSettings settings)
         {
             Conn best = null;
             var bestScore = float.MaxValue;
-            foreach (var seg in segs)
+            foreach (var seg in segs[hub.Piece])
             {
-                if (seg.Piece != hub.Piece) continue;
                 foreach (var c in new[] { seg.StartConn, seg.EndConn })
                 {
                     if (c.Partner != null) continue;
@@ -675,7 +707,7 @@ namespace ORE.TrackDb
 
         // ---------------------------------------------------------------- joining
 
-        static void JoinEnds(List<Seg> segs, List<Hub> hubs, TdbSettings settings, TdbRebuildResult result)
+        static void JoinEnds(List<Seg> segs, List<Hub> hubs, TdbSettings settings, HashSet<string> savedJoints, TdbRebuildResult result)
         {
             var free = new List<Conn>();
             foreach (var seg in segs)
@@ -715,6 +747,12 @@ namespace ORE.TrackDb
                             var d = TrackGeometry.Distance(a.Pos, b.Pos);
                             if (d > settings.JoinGap) continue;
                             var turn = Math.Abs(TrackGeometry.HeadingDifference(a.Facing, b.Facing + MathHelper.Pi));
+                            // Joined in the database before this rebuild: these two first, so track lying on top can't take the end.
+                            if (turn < MathHelper.ToRadians(30) && savedJoints.Count > 0 && savedJoints.Contains(JoinKey(a, b)))
+                            {
+                                pairs.Add((d + turn - 1000, a, b));
+                                continue;
+                            }
                             if (turn > maxTurn)
                             {
                                 if (turn < MathHelper.ToRadians(30))
@@ -753,6 +791,33 @@ namespace ORE.TrackDb
             // One row per piece: a road piece has one end per lane.
             foreach (var g in overlapping.GroupBy(Describe))
                 result.Add("Join", (g.Count() == 1 ? "end of " : g.Count() + " ends of ") + g.Key + (g.Count() == 1 ? " meets" : " meet") + " track that is already joined to something else (overlapping track?)", g.First().Pos);
+        }
+
+        /// <summary>The joints of the saved nodes (JoinKey): section to section, and end of a node to the switch point it runs to.</summary>
+        static HashSet<string> SavedJoints(TdbModel model, TsectionCatalog catalog, HashSet<int> region)
+        {
+            var keys = new HashSet<string>();
+            string Key(PieceKey a, int endA, PieceKey b, int endB)
+            {
+                var x = string.Format(Inv, "{0} {1} {2} {3}", a.TileX, a.TileZ, a.UiD, endA);
+                var y = string.Format(Inv, "{0} {1} {2} {3}", b.TileX, b.TileZ, b.UiD, endB);
+                return string.CompareOrdinal(x, y) <= 0 ? x + "|" + y : y + "|" + x;
+            }
+            foreach (var id in region)
+            {
+                var node = model.Node(id);
+                if (node?.Kind != TdbNodeKind.Vector || node.Sections.Count == 0) continue;
+                for (var i = 0; i + 1 < node.Sections.Count; i++)
+                    keys.Add(Key(node.Sections[i].Piece, node.Sections[i].Flag2, node.Sections[i + 1].Piece, node.Sections[i + 1].Flag1));
+                for (var side = 0; side < Math.Min(2, node.Pins.Count); side++)
+                {
+                    var j = model.Node(node.Pins[side].Link);
+                    if (j == null || j.Kind != TdbNodeKind.Junction || j.Pins.Count == 0 || j.Pins[0].Link != id) continue;
+                    var s = side == 0 ? node.Sections[0] : node.Sections[node.Sections.Count - 1];
+                    keys.Add(Key(s.Piece, side == 0 ? s.Flag1 : s.Flag2, j.Piece, j.PieceEnd));
+                }
+            }
+            return keys;
         }
 
         static string Describe(Conn c) => c.Hub != null ? "switch " + c.Hub.Piece : c.Seg.Piece.ToString();
@@ -901,24 +966,96 @@ namespace ORE.TrackDb
             return false;
         }
 
+        /// <summary>Where an item of a node lies. Open Rails and MSTS go by the distance along the node; the position in the item
+        /// is only a note, and in many routes a platform's second half still has the one it was placed with, 2 m from the first.
+        /// byDistance = the two do not agree and the distance is to be used. Not when the distance is off the node, and a
+        /// section missing from tsection.dat gives the comparison some room.</summary>
+        public static bool PlaceOf(TdbNode node, TsectionCatalog catalog, StfBlock item, out TrackPose pose, out bool byDistance, out PieceKey piece)
+        {
+            piece = default;
+            byDistance = false;
+            pose = default;
+            if (node?.Sections == null || node.Sections.Count == 0) return false;
+            var distance = TdbModel.ItemDistance(item);
+            var left = distance;
+            var room = 1f;
+            var known = false;
+            for (var i = 0; i < node.Sections.Count; i++)
+            {
+                var s = node.Sections[i];
+                var geom = catalog.Section(s.SectionIndex);
+                var last = i == node.Sections.Count - 1;
+                var length = geom?.Length ?? (last ? 0 : TrackGeometry.Distance(s.Start, node.Sections[i + 1].Start));
+                if (geom == null) room += length * 0.05f;
+                if (left > length && !last) { left -= length; continue; }
+                piece = s.Piece;
+                var start = s.Start;
+                if (geom != null && !last)
+                {
+                    // Some saved sections name the wrong way round: then the line runs away from the next section.
+                    var next = node.Sections[i + 1].Start;
+                    var turned = start;
+                    turned.AY = TrackGeometry.WrapPositive(next.AY - TrackGeometry.Turn(geom));
+                    if (TrackGeometry.Distance(TrackGeometry.Advance(start, geom), next) > 1
+                        && TrackGeometry.Distance(TrackGeometry.Advance(turned, geom), next) < 1) start = turned;
+                }
+                pose = geom == null ? start : TrackGeometry.Advance(start, geom, Math.Max(0, Math.Min(left, length)));
+                known = geom != null && distance >= -0.01f && left <= length + 0.01f;
+                break;
+            }
+            if (known && TdbModel.ItemPosition(item, out var at)) byDistance = TrackGeometry.Distance(pose, at) > room;
+            return true;
+        }
+
         public static float NodeLength(TdbNode node, TsectionCatalog catalog) =>
             node?.Sections.Sum(s => catalog.Section(s.SectionIndex)?.Length ?? 0) ?? 0;
 
+        /// <summary>The sections of nodes by the 256 m squares they reach, in node order.</summary>
+        sealed class SectionIndex
+        {
+            const double Cell = 256;
+            readonly Dictionary<(long, long), List<(TdbNode, TdbSection, SectionGeom, float)>> grid = new Dictionary<(long, long), List<(TdbNode, TdbSection, SectionGeom, float)>>();
+            static readonly List<(TdbNode, TdbSection, SectionGeom, float)> None = new List<(TdbNode, TdbSection, SectionGeom, float)>();
+
+            public SectionIndex(IEnumerable<TdbNode> nodes, TsectionCatalog catalog, float margin)
+            {
+                foreach (var node in nodes)
+                {
+                    var offset = 0f;
+                    foreach (var s in node.Sections)
+                    {
+                        var geom = catalog.Section(s.SectionIndex);
+                        if (geom == null) continue;
+                        var reach = geom.Length + margin;
+                        double x = s.Start.TileX * (double)TrackGeometry.TileSize + s.Start.P.X, z = s.Start.TileZ * (double)TrackGeometry.TileSize + s.Start.P.Z;
+                        for (var cx = At(x - reach); cx <= At(x + reach); cx++)
+                            for (var cz = At(z - reach); cz <= At(z + reach); cz++)
+                            {
+                                if (!grid.TryGetValue((cx, cz), out var list)) grid.Add((cx, cz), list = new List<(TdbNode, TdbSection, SectionGeom, float)>());
+                                list.Add((node, s, geom, offset));
+                            }
+                        offset += geom.Length;
+                    }
+                }
+            }
+
+            static long At(double v) => (long)Math.Floor(v / Cell);
+
+            public List<(TdbNode Node, TdbSection Section, SectionGeom Geom, float Offset)> Near(in TrackPose p) =>
+                grid.TryGetValue((At(p.TileX * (double)TrackGeometry.TileSize + p.P.X), At(p.TileZ * (double)TrackGeometry.TileSize + p.P.Z)), out var list) ? list : None;
+        }
+
         /// <summary>Nearest place on any of the nodes, preferring track running the same line as before.</summary>
-        static bool Reland(TdbModel model, TsectionCatalog catalog, List<TdbNode> nodes, ItemPlace place, TdbSettings settings,
+        static bool Reland(SectionIndex index, ItemPlace place, TdbSettings settings,
             out TdbNode best, out float bestAlong, out TrackPose bestPose, out float bestHeading)
         {
             best = null; bestAlong = 0; bestPose = default; bestHeading = 0;
             var bestScore = float.MaxValue;
-            foreach (var node in nodes)
             {
-                var offset = 0f;
-                foreach (var s in node.Sections)
+                foreach (var (node, s, geom, offset) in index.Near(place.Pos))
                 {
-                    var geom = catalog.Section(s.SectionIndex);
-                    var length = geom?.Length ?? 0;
                     // Quick reject: the place must be within length + margin of the section start.
-                    if (geom != null && TrackGeometry.Distance(s.Start, place.Pos) <= length + settings.RelandDistance + 1)
+                    if (TrackGeometry.Distance(s.Start, place.Pos) <= geom.Length + settings.RelandDistance + 1)
                     {
                         TrackGeometry.Project(s.Start, geom, place.Pos, out var along, out var off);
                         if (off <= settings.RelandDistance)
@@ -931,13 +1068,13 @@ namespace ORE.TrackDb
                                 turn = Math.Min(turn, MathHelper.Pi - turn);
                                 score += turn * 2;   // crossing tracks: keep the item on the line it was on
                             }
+                            if (place.Piece != null && s.Piece != place.Piece.Value) score += 0.1f;
                             if (score < bestScore)
                             {
                                 bestScore = score; best = node; bestAlong = offset + along; bestPose = pose; bestHeading = pose.AY;
                             }
                         }
                     }
-                    offset += length;
                 }
             }
             if (best != null) bestPose.AX = bestPose.AY = bestPose.AZ = 0;
@@ -949,15 +1086,30 @@ namespace ORE.TrackDb
         {
             var result = new TdbRebuildResult();
             var vectors = model.AllNodes.Where(n => n.Kind == TdbNodeKind.Vector).ToList();
+            var index = new SectionIndex(vectors, catalog, settings.RelandDistance + 1);
+            var itemNodes = model.ItemNodes();
             foreach (var id in itemIds.Distinct())
             {
                 var item = id >= 0 && id < model.Items.Count ? model.Items[id] : null;
                 if (item == null || !TdbModel.ItemPosition(item, out var pos)) continue;
                 var place = new ItemPlace { Id = id, Pos = pos };
                 // Old direction, from the node it is on now (if any).
-                var old = vectors.FirstOrDefault(n => n.ItemRefs.Contains(id));
-                if (old != null && PoseOnNode(old, catalog, TdbModel.ItemDistance(item), out var oldPose)) { place.Heading = oldPose.AY; place.HasHeading = true; }
-                if (!Reland(model, catalog, vectors, place, settings, out var node, out var along, out var onTrack, out var heading))
+                var on = itemNodes.TryGetValue(id, out var ids) ? ids : new List<int>();
+                var old = on.Count == 0 ? null : model.Node(on[0]);
+                if (old != null && PlaceOf(old, catalog, item, out var oldPose, out var byDistance, out var piece))
+                {
+                    if (byDistance && on.Count == 1)
+                    {
+                        // The item is where its distance says; only the noted position is old.
+                        oldPose.AX = oldPose.AY = oldPose.AZ = 0;
+                        TdbModel.SetItemPosition(item, oldPose);
+                        result.ItemsByDistance++;
+                        result.ItemsMoved++;
+                        continue;
+                    }
+                    place.Heading = oldPose.AY; place.HasHeading = true; place.Piece = piece;
+                }
+                if (!Reland(index, place, settings, out var node, out var along, out var onTrack, out var heading))
                 {
                     result.ItemsUnattached++;
                     result.Add("Item", ItemName(item, id) + " has no track within " + settings.RelandDistance.ToString(Inv) + " m; left as it was", pos);

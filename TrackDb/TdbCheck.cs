@@ -26,6 +26,9 @@
 //   2026-12-26 00:44 UTC  User: roads can be deleted without their RDB lines. A road line with no object is listed under "Road lines" and is only taken
 //                         out when it is ticked by hand (OnlyByHand).
 //   2026-12-26 02:17 UTC  User: deleting a road takes its lines out. A road line with no object is Stale again, like track (OnlyByHand removed).
+//   2026-12-26 14:12 UTC  An item whose noted position is old is put right by its distance along the node, not moved; the row says so.
+//   2026-12-26 15:31 UTC  User: track lying exactly on track of the database may be decorative: no "not in the database" row for it.
+//   2026-12-26 15:45 UTC  User: overlaps are information, not a defect (TdbFinding.Info).
 
 using System;
 using System.Collections.Generic;
@@ -73,6 +76,8 @@ namespace ORE.TrackDb
         public readonly List<PieceKey> Objects = new List<PieceKey>();
         /// <summary>User: an item on no track node can be deleted from the database (trash can in the check list).</summary>
         public bool CanDeleteItems;
+        /// <summary>Told for information, not a defect: Tick all leaves it alone and it does not count as a problem.</summary>
+        public bool Info;
         public string FixText => Fix switch
         {
             TdbFix.FlipSection => "turn section round",
@@ -91,6 +96,7 @@ namespace ORE.TrackDb
 
     public static class TdbCheck
     {
+        public const string OverlapGroup = "Overlaps (information)";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
         /// <summary>Run every check. pieces = the route's .w track pieces (null skips the .w checks); itemTable = the
@@ -231,9 +237,18 @@ namespace ORE.TrackDb
                 var byKey = new Dictionary<PieceKey, TrackPiece>();
                 foreach (var p in pieces) byKey[p.Key] = p;
                 var inDb = model.Pieces();
-                foreach (var p in pieces)
+                var missing = pieces.Where(p => p.IsRoad == model.IsRoad && !inDb.Contains(p.Key) && !(pendingExclude?.Contains(p.Key) ?? false)).ToList();
+                var doubles = new HashSet<PieceKey>();
+                foreach (var (piece, under) in TrackOverlays.FindDuplicates(missing, pieces.Where(p => p.IsRoad == model.IsRoad && inDb.Contains(p.Key)), catalog))
                 {
-                    if (p.IsRoad != model.IsRoad || inDb.Contains(p.Key) || (pendingExclude?.Contains(p.Key) ?? false)) continue;
+                    doubles.Add(piece.Key);
+                    var f = Add(OverlapGroup, piece + " lies exactly on " + string.Join(", ", under.Select(k => "UiD " + k.UiD)) + " and is not in the " + (model.IsRoad ? "road" : "track") + " database; nothing to repair", Place(piece), TdbFix.None);
+                    f.Info = true;
+                    f.Pieces.Add(piece.Key);
+                }
+                foreach (var p in missing)
+                {
+                    if (doubles.Contains(p.Key)) continue;
                     var f = Add("Not in database", p + " is in the .w file but not in the " + (model.IsRoad ? "road" : "track") + " database", Place(p), TdbFix.Include);
                     f.Pieces.Add(p.Key);
                 }
@@ -300,10 +315,10 @@ namespace ORE.TrackDb
                         hasAt ? at : (TrackPose?)null, hasAt ? TdbFix.RelandItems : TdbFix.None);
                     f.Items.Add(i);
                 }
-                else if (hasAt && TdbBuilder.PoseOnNode(node, catalog, d, out var onTrack) && TrackGeometry.Distance(onTrack, at) > Math.Max(1f, settings.RelandDistance))
+                else if (hasAt && TdbBuilder.PlaceOf(node, catalog, item, out var onTrack, out var old, out _) && old)
                 {
-                    var f = Add("Items", string.Format(Inv, "{0}: its distance along track node {1} puts it {2:F1} m from its position", ItemText(item, i), node.Id, TrackGeometry.Distance(onTrack, at)),
-                        at, TdbFix.RelandItems);
+                    var f = Add("Items", string.Format(Inv, "{0}: the position noted in it is {2:F1} m from where its distance along track node {1} puts it; Open Rails goes by the distance, so only the note is corrected", ItemText(item, i), node.Id, TrackGeometry.Distance(onTrack, at)),
+                        onTrack, TdbFix.RelandItems);
                     f.Items.Add(i);
                 }
                 foreach (var j in TdbModel.SignalJunctions(item))

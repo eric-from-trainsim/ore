@@ -18,6 +18,7 @@
 //                         RecentlyUsed).
 //   2026-12-23 11:16 UTC  [Cleanup] section: the day ORE last asked about old backups (no backup made for it).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-26 17:11 UTC  User: no route-specific settings; [Settings] holds the grid origin only.
 
 using System;
 using System.Collections.Generic;
@@ -135,7 +136,7 @@ namespace ORE.Formats
         {
             var sb = new StringBuilder();
             sb.Append("# ORE (Other Route Editor) preferences for this route: library favorites and recently used entries,\r\n");
-            sb.Append("# saved camera locations (also written to ORE-saved.mkr for marker readers) and route overrides of ORE.ini.\r\n");
+            sb.Append("# saved camera locations (also written to ORE-saved.mkr for marker readers) and the grid origin.\r\n");
             foreach (var section in Sections)
             {
                 if (!withRecent && (string.Equals(section.Key, RecentlyUsedSection, StringComparison.OrdinalIgnoreCase)
@@ -151,7 +152,7 @@ namespace ORE.Formats
 
         // ------------------------------------------------------------ [Settings]
 
-        /// <summary>Route overrides of ORE.ini: key -> value text, as written.</summary>
+        /// <summary>Key -> value text, as written. Only the grid origin is used; older builds kept other settings here too.</summary>
         public static Dictionary<string, string> ReadSettings(string routePath)
         {
             var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -165,7 +166,7 @@ namespace ORE.Formats
             return result;
         }
 
-        /// <summary>Replace the route overrides (an empty set removes the section's lines).</summary>
+        /// <summary>Replace the values (an empty set removes the section's lines).</summary>
         public static StoreResult WriteSettings(string routePath, IDictionary<string, string> values)
         {
             return Update(routePath, prefs => prefs.Set(SettingsSection, values.OrderBy(v => v.Key, StringComparer.OrdinalIgnoreCase).Select(v => v.Key + " = " + v.Value)));

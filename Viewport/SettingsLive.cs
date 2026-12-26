@@ -8,6 +8,8 @@
 //                         Settings used only while a route or ORE starts are listed in WaitsFor, shown on the Settings page.
 //   2026-12-25 03:20 UTC  User: the second grid is called Alternate.
 //   2026-12-25 22:01 UTC  Map services imported on the Settings page show on the Map page at once.
+//   2026-12-26 15:45 UTC  Overlapping track (showOverlapTrack, overlapTrackColor).
+//   2026-12-26 17:11 UTC  User: no route-specific settings.
 
 using System;
 using System.Collections.Generic;
@@ -31,7 +33,7 @@ namespace ORE
             ["logKeepDays"] = OreStarts,
         };
 
-        /// <summary>The value in use of every setting (a route's own value included).</summary>
+        /// <summary>The value in use of every setting.</summary>
         public static Dictionary<string, string> Snapshot(EditorSettings settings) =>
             settings.Definitions.ToDictionary(d => d.Key, d => settings.GetText(d.Key), StringComparer.OrdinalIgnoreCase);
 
@@ -120,6 +122,7 @@ namespace Orts.Viewer3D.Processes
             // View menu ticks.
             WorldBoundaryItem.Checked = settings.GetBool("showWorldBoundaries", true);
             TileBoundaryItem.Checked = settings.GetBool("showTileBoundaries", true);
+            OverlapItem.Checked = settings.GetBool("showOverlapTrack", false);
             LocationFlagsItem.Checked = settings.GetBool("showLocationFlags", true);
             ThumbnailsItem.Checked = settings.GetBool("previewThumbnails", true);
 

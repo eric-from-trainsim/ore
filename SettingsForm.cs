@@ -23,6 +23,8 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 03:20 UTC  User: an older name of the second grid origin shows as alternate.
 //   2026-12-25 22:01 UTC  User: General tab: Import TSRE settings (settings.txt); map services and gameRoot are kept at Save too.
+//   2026-12-26 17:11 UTC  User: no route-specific settings. "Settings for" is gone; old values in a route's ORE-route.ini, which had won over a changed
+//                         setting, are no longer used. The latitude / longitude origin row is the chosen route's.
 
 using System;
 using System.Collections.Generic;
@@ -46,15 +48,8 @@ namespace ORE
         TabControl Tabs;
         readonly string RoutePath;
         ListView SavedList;
-        ComboBox Scope;
         KeysPage KeysTab;
 
-        /// <summary>True while the rows show (and edit) the chosen route's values.</summary>
-        internal bool RouteMode;
-        /// <summary>Rows' text per mode while the page is open: All routes, and This route (effective values).</summary>
-        readonly Dictionary<string, string> GlobalTexts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        readonly Dictionary<string, string> RouteTexts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        bool HadRouteValues;
 
         /// <summary>Taken from a TSRE settings.txt, kept at Save: map services by name, and a folder for the launcher's list.</summary>
         readonly Dictionary<string, SettingsTxtImport.FoundService> NewServices = new Dictionary<string, SettingsTxtImport.FoundService>(StringComparer.OrdinalIgnoreCase);
@@ -73,38 +68,13 @@ namespace ORE
             BuildLayout();
             if (openSavedLocations)
                 Tabs.SelectedIndex = Tabs.TabPages.Count - 1;
-            var routeValues = RoutePath != null && Settings.LoadError == null ? Settings.ReadRouteValues(RoutePath) : new Dictionary<string, string>();
-            HadRouteValues = routeValues.Count > 0;
             foreach (var editor in Editors.Values)
-            {
-                var key = editor.Definition.Key;
-                GlobalTexts[key] = Settings.GetGlobalText(key);
-                RouteTexts[key] = routeValues.TryGetValue(key, out var v) ? v : GlobalTexts[key];
-                editor.SetText(GlobalTexts[key]);
-            }
+                editor.SetText(OfRoute(editor) ? ORE.Geo.GridOrigin.ValueFor(RoutePath) : Settings.GetText(editor.Definition.Key));
         }
 
-        /// <summary>The All routes text of a row (pending edits included) - what a route value is compared with.</summary>
-        internal string GlobalTextFor(string key)
-        {
-            if (!RouteMode && Editors.TryGetValue(key, out var editor))
-                return editor.GetText();
-            return GlobalTexts.TryGetValue(key, out var text) ? text : null;
-        }
-
-        /// <summary>Switch the rows between All routes and This route, keeping what was typed in each.</summary>
-        void SetRouteMode(bool route)
-        {
-            if (route == RouteMode)
-                return;
-            var from = RouteMode ? RouteTexts : GlobalTexts;
-            foreach (var editor in Editors.Values)
-                from[editor.Definition.Key] = editor.GetText();
-            RouteMode = route;
-            var to = RouteMode ? RouteTexts : GlobalTexts;
-            foreach (var editor in Editors.Values)
-                editor.SetText(to[editor.Definition.Key]);
-        }
+        /// <summary>The latitude / longitude origin is a fact about the route: with a route chosen its row is that route's.</summary>
+        bool OfRoute(SettingEditor editor) =>
+            RoutePath != null && string.Equals(editor.Definition.Key, ORE.Geo.GridOrigin.Key, StringComparison.OrdinalIgnoreCase);
 
         void BuildLayout()
         {
@@ -128,21 +98,8 @@ namespace ORE
                 AutoSize = true,
                 Margin = new Padding(3, 0, 3, 6),
                 Text = "Defaults come from " + EditorSettings.DefaultsFilePath + ".\nOnly values you change are saved, to " +
-                       OreSettings.FilePath + ". Bold labels differ from the default." +
-                       (RoutePath != null ? "\nThis route only: values saved to " + ORE.Formats.RoutePreferences.PathFor(RoutePath) + "; a blue label differs from All routes." : ""),
+                       OreSettings.FilePath + ". Bold labels differ from the default.",
             });
-            if (RoutePath != null)
-            {
-                var scopeRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 6) };
-                scopeRow.Controls.Add(new Label { Text = "Settings for:", AutoSize = true, Margin = new Padding(3, 7, 3, 3) });
-                Scope = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
-                Scope.Items.Add("All routes (ORE.ini)");
-                Scope.Items.Add("This route only: " + Path.GetFileName(RoutePath.TrimEnd('\\', '/')) + " (ORE-route.ini)");
-                Scope.SelectedIndex = 0;
-                Scope.SelectedIndexChanged += (s, e) => SetRouteMode(Scope.SelectedIndex == 1);
-                scopeRow.Controls.Add(Scope);
-                top.Controls.Add(scopeRow);
-            }
             root.Controls.Add(top, 0, 0);
 
             Tabs = new TabControl { Dock = DockStyle.Fill };
@@ -161,12 +118,12 @@ namespace ORE
 
             var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
             var resetTab = new Button { Text = "Reset Tab", AutoSize = true };
-            Tips.SetToolTip(resetTab, "All routes: back to the defaults. This route only: back to the All routes values.");
+            Tips.SetToolTip(resetTab, "Every row of this tab back to its default. The latitude / longitude origin of the chosen route stays.");
             resetTab.Click += (s, e) => ResetToDefaults(Tabs.SelectedTab?.Text);
             var resetAll = new Button { Text = "Reset All", AutoSize = true };
             resetAll.Click += (s, e) =>
             {
-                var question = RouteMode ? "Drop every value of this route, so it uses the All routes values?" : "Put every setting back to its default?";
+                var question = "Put every setting back to its default?";
                 if (MessageBox.Show(this, question, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     ResetToDefaults(null);
             };
@@ -456,8 +413,8 @@ namespace ORE
         void ResetToDefaults(string section)
         {
             foreach (var editor in Editors.Values)
-                if (section == null || string.Equals(editor.Definition.Section, section, StringComparison.OrdinalIgnoreCase))
-                    editor.SetText(RouteMode ? GlobalTexts[editor.Definition.Key] : editor.Definition.DefaultText);
+                if (!OfRoute(editor) && (section == null || string.Equals(editor.Definition.Section, section, StringComparison.OrdinalIgnoreCase)))
+                    editor.SetText(editor.Definition.DefaultText);
         }
 
         void SaveAndClose()
@@ -473,22 +430,6 @@ namespace ORE
                 return;
             }
 
-            // The other mode's rows were checked when typed only if shown, so check the kept texts too.
-            var current = RouteMode ? RouteTexts : GlobalTexts;
-            foreach (var editor in Editors.Values)
-                current[editor.Definition.Key] = editor.GetText();
-            foreach (var pair in GlobalTexts.Concat(RouteTexts))
-            {
-                var definition = Settings.GetDefinition(pair.Key);
-                if (definition != null && !EditorSettings.TryNormalize(definition.Type, pair.Value, out _, out var error))
-                    problems.Add(definition.Section + " / " + definition.Label + ": " + error);
-            }
-            if (problems.Count > 0)
-            {
-                MessageBox.Show(this, "Please correct these values (check both All routes and This route only):\n\n" + string.Join("\n", problems.Distinct()), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
             var keysProblem = KeysTab?.Commit();
             if (keysProblem != null)
             {
@@ -497,8 +438,8 @@ namespace ORE
                 return;
             }
 
-            foreach (var pair in GlobalTexts)
-                Settings.TrySetText(pair.Key, pair.Value, out _);
+            foreach (var editor in Editors.Values.Where(e => !OfRoute(e)))
+                Settings.TrySetText(editor.Definition.Key, editor.GetText(), out _);
 
             try
             {
@@ -510,30 +451,16 @@ namespace ORE
                 return;
             }
 
-            // Route values: only those that differ from All routes are kept.
-            var routeCount = 0;
-            if (RoutePath != null)
+            foreach (var editor in Editors.Values.Where(OfRoute))
             {
-                var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var pair in RouteTexts)
+                try
                 {
-                    var definition = Settings.GetDefinition(pair.Key);
-                    EditorSettings.TryNormalize(definition.Type, pair.Value, out var routeValue, out _);
-                    if (routeValue != Settings.GetGlobalText(pair.Key))
-                        overrides[pair.Key] = routeValue;
+                    ORE.Geo.GridOrigin.Keep(RoutePath, editor.GetText());
                 }
-                routeCount = overrides.Count;
-                if (overrides.Count > 0 || HadRouteValues)
+                catch (Exception error)
                 {
-                    try
-                    {
-                        Settings.SaveRoute(RoutePath, overrides);
-                    }
-                    catch (Exception error)
-                    {
-                        MessageBox.Show(this, "The route's settings could not be saved to " + ORE.Formats.RoutePreferences.PathFor(RoutePath) + ":\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        return;
-                    }
+                    MessageBox.Show(this, editor.Definition.Label + " could not be saved to " + ORE.Formats.RoutePreferences.PathFor(RoutePath) + ":\n\n" + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
                 }
             }
 
@@ -547,8 +474,7 @@ namespace ORE
             var changed = Settings.ChangedCount;
             MessageBox.Show(this,
                 (changed == 0 ? "All settings are at their defaults." : changed == 1 ? "1 setting differs from the default and was saved." : changed + " settings differ from the defaults and were saved.") +
-                "\n\n" + OreSettings.FilePath +
-                (RoutePath != null ? "\n\nThis route: " + (routeCount == 0 ? "no values of its own." : routeCount + " value(s) of its own, in " + ORE.Formats.RoutePreferences.PathFor(RoutePath)) : ""),
+                "\n\n" + OreSettings.FilePath,
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
 
             DialogResult = DialogResult.OK;
@@ -710,13 +636,6 @@ namespace ORE
                 if (Box2 != null)
                     Box2.BackColor = valid ? SystemColors.Window : invalidColor;
                 Label.Font = valid && normalized == Definition.DefaultText ? RegularFont : BoldFont;
-                var differsFromAll = false;
-                if (Owner.RouteMode && valid)
-                {
-                    EditorSettings.TryNormalize(Definition.Type, Owner.GlobalTextFor(Definition.Key) ?? "", out var all, out _);
-                    differsFromAll = normalized != all;
-                }
-                Label.ForeColor = differsFromAll ? Color.RoyalBlue : SystemColors.ControlText;
                 if (Swatch != null)
                     Swatch.BackColor = valid ? ColorTranslator.FromHtml(normalized) : SystemColors.Control;
             }

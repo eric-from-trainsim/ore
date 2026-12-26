@@ -13,6 +13,8 @@
 //   2026-12-21 16:52 UTC  Backup named <file>.YYYYMMDD-HHMM.bak like the other ORE backups.
 //   2026-12-23 11:16 UTC  User: backups go through BackupStore (Settings > Cleanup > Backup folder).
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
+//   2026-12-26 14:17 UTC  User: track on top of track makes new nodes. FindDuplicates: pieces not in the database that lie exactly on track that is.
+//   2026-12-26 15:45 UTC  FindDuplicates: dynamic track counts within 20 cm on request (for the salmon shading).
 
 using System;
 using System.Collections.Generic;
@@ -126,6 +128,51 @@ namespace ORE.TrackDb
                 error = e.Message;
                 return false;
             }
+        }
+
+        /// <summary>Pieces of "added" that lie within 5 cm of the pieces "there" over their whole length (every path), with the pieces under
+        /// them. In the database they would only double the line: loose nodes on top, or a node split where an end is taken.</summary>
+        public static List<(TrackPiece Piece, List<PieceKey> Under)> FindDuplicates(IEnumerable<TrackPiece> added, IEnumerable<TrackPiece> there, TsectionCatalog catalog, bool looseDynamic = false)
+        {
+            var found = new List<(TrackPiece, List<PieceKey>)>();
+            var list = added.ToList();
+            if (list.Count == 0) return found;
+            var near = new HashSet<(int, int)>();
+            foreach (var p in list)
+                for (var x = -1; x <= 1; x++)
+                    for (var z = -1; z <= 1; z++) near.Add((p.Key.TileX + x, p.Key.TileZ + z));
+            var segments = there.Where(p => near.Contains((p.Key.TileX, p.Key.TileZ))).Select(p => TrackPieces.Layout(p, catalog)).Where(l => l.Problem == null)
+                .SelectMany(l => l.Segments).Where(s => s.Geom != null).ToList();
+            var cos = Math.Cos(AngleLimit * Math.PI / 180);
+            foreach (var piece in list)
+            {
+                var layout = TrackPieces.Layout(piece, catalog);
+                var own = layout.Problem != null ? new List<PieceSegment>() : layout.Segments.ToList();
+                if (own.Count == 0 || own.Any(s => s.Geom == null)) continue;
+                var under = new HashSet<PieceKey>();
+                var all = true;
+                var limit = looseDynamic && piece.IsDynamic ? OffLimit : 0.05f;
+                foreach (var s in own)
+                {
+                    var length = TrackGeometry.Length(s.Geom);
+                    var steps = Math.Max(1, (int)Math.Ceiling(length / 2f));
+                    var close = segments.Where(o => TrackGeometry.Distance(o.Start, s.Start) <= length + TrackGeometry.Length(o.Geom) + 1).ToList();
+                    for (var i = 0; i <= steps && all; i++)
+                    {
+                        var at = TrackGeometry.Advance(s.Start, s.Geom, length * i / steps);
+                        var hit = close.FirstOrDefault(o =>
+                        {
+                            if (TrackGeometry.Distance(o.Start, at) > TrackGeometry.Length(o.Geom) + 1) return false;
+                            TrackGeometry.Project(o.Start, o.Geom, at, out var along, out var off);
+                            return off <= limit && Math.Abs(Math.Cos(TrackGeometry.Advance(o.Start, o.Geom, along).AY - at.AY)) >= cos;
+                        });
+                        if (hit == null) all = false; else under.Add(hit.Piece);
+                    }
+                    if (!all) break;
+                }
+                if (all) found.Add((piece, under.ToList()));
+            }
+            return found;
         }
 
         /// <summary>Dynamic tracks lying on other track over their whole length, with the pieces under them.</summary>

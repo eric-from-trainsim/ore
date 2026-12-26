@@ -17,6 +17,7 @@
 //   2026-12-23 22:57 UTC  The side offset follows Settings while the route is open.
 //   2026-12-24 21:31 UTC  User: no more flicker while spiking. The measurements have their own lines with fixed room (nothing moves
 //                         when a number gets longer), are drawn at most about 3 times a second, and only when they changed.
+//   2026-12-26 17:11 UTC  User: no route-specific settings (text).
 
 using System;
 using System.Drawing;
@@ -196,7 +197,7 @@ namespace ORE
                     + "Del or Delete spike: remove the selected spike   Shift+click: remove a spike   Backspace: remove the last added   Esc: unselect\r\n"
                     + "NumPad 9 / 3: next spike up / down 0.5 m (Ctrl 0.1 m)\r\n"
                     + "The band shows the track; red = refused (crosses itself, doubles back, too long).\r\n"
-                    + "Step length, curvature change and the maximum length are in Settings > Track (This route only).\r\n"
+                    + "Step length, curvature change and the maximum length are in Settings > Track.\r\n"
                     + "Tools > Smooth curve / Smooth angle load a selected run here; right-click Edit spike path reopens a built path.",
             };
             Row(HelpLabel, null);

@@ -201,6 +201,12 @@ Change history:
 - 2026-12-26 02:17 UTC  Del on a road removes its lines from the RDB too.
 - 2026-12-26 03:27 UTC  Water turned on in a tile without a water level gets one that shows. A message says when water lies under the ground.
 - 2026-12-26 03:32 UTC  Terrain, Water: buttons that turn water on or off for the whole tile.
+- 2026-12-26 14:20 UTC  Rebuild TDB keeps platform lengths and saved joints, leaves doubled track out; join angle 5 degrees.
+- 2026-12-26 15:31 UTC  Rebuild TDB and Check TDB no longer list exact overlaps.
+- 2026-12-26 15:46 UTC  View > Overlapping track (not in the TDB), shaded salmon. Rebuild TDB and Check TDB list overlaps for information, not as problems.
+- 2026-12-26 15:56 UTC  Small gaps between track pieces are smoothed in the TDB (Settings > Track, up to 15 cm).
+- 2026-12-26 17:01 UTC  Camera and mouse speeds can go down to 0.001; Ctrl also slows straight up / down to a tenth.
+- 2026-12-26 17:11 UTC  Settings are the same for every route: "Settings for: This route only" is gone, and values older builds kept in a route's ORE-route.ini are no longer used. Only the latitude / longitude origin stays with the route.
 
 ## Starting ORE
 
@@ -218,10 +224,8 @@ Change history:
      sets the place, and the starting terrain tiles are outlined. Latitude longitude or tile x z can still be typed. Signals, environments
      and the shapes they use are copied from the template route, which is not changed.
    - **Read-only** (beside Open Route): changes can be tried in the 3D view, nothing is written to the route.
-   - **Settings...**: ORE settings (saved in `ORE.ini` beside ORE.exe). With a route chosen, **Settings for** at the
-     top switches between **All routes** (ORE.ini) and **This route only** (the route's `ORE-route.ini`): in route
-     mode a blue label means this route uses its own value; Reset puts rows back to the All routes value. The editor
-     uses the route's values while that route is open.
+   - **Settings...**: ORE settings (saved in `ORE.ini` beside ORE.exe). They are the same for
+     every route. Only the latitude / longitude origin (Route Files tab) belongs to the chosen route and is kept in its `ORE-route.ini`, so it goes with the route folder.
    - **Open Route**: opens the 3D viewport.
 
 ## 3D viewport keys
@@ -237,7 +241,7 @@ Change history:
 | Shift (held) | Fast (speed 40, Settings > Viewport) |
 | Ctrl (held) | Slow (speed 1, Settings > Viewport) |
 | Mouse wheel | Move forward / back (2.5 x speed m per notch; Ctrl = a tenth, Shift = 5 times, also for raising / lowering). With objects selected: raise / lower them 0.1 m per notch (not track pieces; sound sources and regions included; one Undo step per run of turns) |
-| Right mouse drag | Look around |
+| Right mouse drag | Look around. Speed: Settings > Viewport > Mouse speed (0.001 to 20) |
 | . (period) | Lock height: forward movement stays level |
 | / (slash) | Stick to terrain on/off (camera stays 2 m above the ground) |
 | Left click | Select the object under the pointer (empty ground clears the selection) |
@@ -423,7 +427,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   the .trk, else 1 m) and 0.1 m thick (0.3 to 0.4 m above the track line); red with the reason in the pane when it
   crosses itself, doubles back or is longer than the maximum (2000 m) - such spikes are refused. Pause leaves the path
   drawn while the mouse selects as usual; Apply makes it; Cancel leaves without building.
-  Track / Road: small dynamic track steps (Settings > Track, This route only: step length 5 m, max curvature change 1 degree
+  Track / Road: small dynamic track steps (Settings > Track: step length 5 m, max curvature change 1 degree
   per step; grade per dynamic track within the max grade change), cut into dynamic tracks of up to 5 sections within 2
   tiles (sections per dynamic track: Settings > Track > Max sections per dynamic track, 5 = what Open Rails reads today;
   empty = no limit, only for an Open Rails without the 5-section cap - ORE itself can't read such track back yet), ending exactly on a chosen open end; pending TDB / RDB adds, one undo step, with the chosen track profile.
@@ -652,7 +656,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   is in Settings > Imagery.
 - **View > OSM overlay**: OpenStreetMap over the tiles around the camera, editor only (not saved). **View > OSM overlay
   opacity** sets 25 to 100 % at once; the same value is in Settings > Imagery (last row). It uses the route offset, and is drawn again when the offset is saved.
-- **Latitude / longitude origin** (Settings > Route Files, set it for This route only): openrails (default, new routes) or alternate, for a
+- **Latitude / longitude origin** (Settings > Route Files; belongs to the chosen or open route): openrails (default, new routes) or alternate, for a
   route whose terrain or track was placed with an editor that starts the grid 11 m further east and 16 m further south. Imagery, height imports, map overlays, marker flags and coordinates all follow it.
   The two are 11 m east-west and 16 m north-south apart. Imagery and heights already in the route stay until they are run again.
 - **View > OpenRailwayMap lines**: railway lines over the ground, alone or on top of the OSM overlay, editor only (not saved).
@@ -870,6 +874,10 @@ Before anything is written:
   same edge. **View > Terrain tile boundaries (patches)**: gray lines along the 16 x 16 patch squares of each terrain tile
   (128 m on a usual tile), for the camera's tile and the ones around it. Both are remembered. Width in pixels (1 to 10)
   and color of each: Settings > Viewport.
+- **View > Overlapping track (not in the TDB)**: a see-through salmon band over each track piece that is not in the track
+  database and lies over its whole length on track that is. Such a piece joins nothing: it is decoration or left over.
+  Not shaded: track in the TDB, roads, the rails of a dynamic switch and new track waiting for the save. Tiles around the
+  camera; remembered. Color: Settings > Viewport.
 - **View > Node labels: UiD** puts "UiD: n" on the blue pole of each TDB and RDB end node (the UiD of the track piece
   in its .w, to find a piece that can't be clicked). **View > Node labels: TrNode** puts "TrNode: n" on the red
   (junction) and blue (end) poles ("(road)" for RDB nodes). With both on the labels stack. Road nodes get red / blue
@@ -924,7 +932,17 @@ Before anything is written:
 - **Tools > Rebuild TDB...**: **Toggled pieces** rebuilds only the nodes around the pieces toggled with Z (plus the
   end nodes and switches next to them) and re-lands the items on them; node numbers elsewhere stay. **Whole route**
   reads every .w file and builds both databases again the MSTS way: every track and road piece in the .w files, including
-  pieces missing from the databases now, minus pending Z removes; nodes are numbered again in order, item numbers stay. Items that can't be put back within 0.5 m
+  pieces missing from the databases now, minus pending Z removes; nodes are numbered again in order, item numbers stay.
+  Items go back by their distance along the track (what Open Rails uses); a noted position that does not agree, often a
+  platform's second marker, is corrected. Ends joined in the saved database stay joined, before any other track lying
+  there; other ends join within 0.19 m and 5 degrees (Settings > Placement). Track or road missing from the
+  databases that lies exactly on track or road in them, often decoration, stays out. The report and Check TDB list it as an overlap for information, not as a problem (Z still puts it in).
+  **Small gaps** (Settings > Track > Smooth small gaps in the TDB, on; Smoothing limit, 0.15 m, can be changed): where two adjoining track
+  pieces lie up to that far apart, the line in the TDB goes through the middle and the angle is spread over at least 10 m of
+  the pieces on each side, so trains make no abrupt jump sideways. The pieces do not move. A whole-route rebuild smooths every
+  such joint; adding pieces smooths theirs. Lengths come from tsection.dat, so the part of a gap that runs along the track stays,
+  and an angle between two long straights gets only a little smaller. Not for roads. Off + a rebuild gives the lines of the pieces again.
+  Items that can't be put back within 0.5 m
   (Settings > Placement) stay in the item table, unattached - never deleted - and are listed in the report. Both
   run in the background; a report window lists what changed (nodes replaced, items moved / left unattached, signal
   links dropped, new open ends); problem rows also go to the Warnings window (F10). One Undo step.
@@ -1076,8 +1094,7 @@ items / active minutes (0 = off).
 
 - **Settings > General > Import TSRE settings...**: choose the settings.txt. A list shows each value ORE has too and that
   differs: the ORE setting, its value now, the new value and the line in the file. Untick what you don't want, **Use ticked
-  values**, look at the tabs, then **Save** (Cancel drops everything). With **Settings for: This route only** chosen first,
-  the values go to that route; map services and the folder list are always for all routes.
+  values**, look at the tabs, then **Save** (Cancel drops everything).
 - Below the list: values ORE can't use, with the reason, and names that have nothing like them in ORE. Lines that start with
   `#` or `//` are not read.
 
@@ -1184,7 +1201,7 @@ items / active minutes (0 = off).
 - Log: `UserData\Logs\OreLog-YYYYMMDD-HHMM.txt` (one file per run, named by start date and time)
 - Track database: `<route>\<name>.tdb/.rdb/.tit/.rit` (written by File > Save after a rebuild or fixes; `.bak` first).
 - World sound files: `<route>\WORLD\w-XXXXXX+ZZZZZZ.ws` (written by File > Save when sound sources change).
-- Route preferences: `<route>\ORE-route.ini` - [Favorites], [RecentlyUsed], [Locations], [Settings] (route-only values).
+- Route preferences: `<route>\ORE-route.ini` - [Favorites], [RecentlyUsed], [Locations], [Settings] (latitude / longitude origin).
   A `.bak` copy is made when anything but the recently used list changes. An older `ORE-favorites.txt` is taken over
   and renamed `.migrated`; an older `ORE-saved.mkr` is taken over on the first location change.
 - Saved locations export: `<route>\ORE-saved.mkr` (standard Marker lines plus ORE's exact view in Skip blocks), written

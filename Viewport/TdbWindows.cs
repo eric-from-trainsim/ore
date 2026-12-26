@@ -24,6 +24,7 @@
 //   2026-12-22 20:10 UTC  The check window takes a title (Check route objects uses it too).
 //   2026-12-26 00:44 UTC  "Tick all" leaves out findings that are only fixed by hand (lines of deleted roads).
 //   2026-12-26 02:17 UTC  "Tick all" ticks every finding with a fix again.
+//   2026-12-26 15:45 UTC  User: overlaps are information: last in the list, gray, not counted as problems, left alone by "Tick all fixes".
 
 using System;
 using System.Collections.Generic;
@@ -105,14 +106,14 @@ namespace Orts.Viewer3D
             CloseButton = new Button { Text = "Close", AutoSize = true };
             var tips = new ToolTip();
             tips.SetToolTip(FixButton, "Apply the fixes of the ticked rows to the editor's track database (one undo step; Ctrl+S saves, with .bak backups)");
-            tips.SetToolTip(TickButton, "Tick every listed row that has a fix");
+            tips.SetToolTip(TickButton, "Tick every listed row that has a fix (not the rows told for information)");
             tips.SetToolTip(AgainButton, "Read the route's .w files again and repeat the check");
             FixButton.Click += (s, e) => FixTicked();
             // Thousands of rows: one list update, and the watchdog is told the 3D window is busy (user crash on Packerland).
             TickButton.Click += (s, e) => Guarded(() =>
             {
                 List.BeginUpdate();
-                try { foreach (ListViewItem item in List.Items) if (((TdbFinding)item.Tag).Fix != TdbFix.None) item.Checked = true; }
+                try { foreach (ListViewItem item in List.Items) if (item.Tag is TdbFinding f && f.Fix != TdbFix.None && !f.Info) item.Checked = true; }
                 finally { List.EndUpdate(); }
             });
             AgainButton.Click += (s, e) => CheckAgain();
@@ -151,20 +152,23 @@ namespace Orts.Viewer3D
                 List.Groups.Add(listGroup);
                 foreach (var finding in all.Take(MaxRowsPerGroup))
                 {
-                    var item = new ListViewItem(new[] { finding.Database, finding.Text, finding.Fix == TdbFix.None ? "(look / fix by hand)" : finding.FixText, finding.CanDeleteItems ? "\U0001F5D1" : "" }, listGroup) { Tag = finding };
-                    if (finding.Fix == TdbFix.None)
+                    var item = new ListViewItem(new[] { finding.Database, finding.Text, finding.Fix == TdbFix.None ? finding.Info ? "(information)" : "(look / fix by hand)" : finding.FixText, finding.CanDeleteItems ? "\U0001F5D1" : "" }, listGroup) { Tag = finding };
+                    if (finding.Fix == TdbFix.None || finding.Info)
                         item.ForeColor = SystemColors.GrayText;
                     List.Items.Add(item);
                 }
                 cut += Math.Max(0, all.Count - MaxRowsPerGroup);
             }
             List.EndUpdate();
-            var fixable = Findings.Count(f => f.Fix != TdbFix.None);
-            Status.Text = prefix + (Findings.Count == 0
-                ? "No problems found."
-                : string.Format("{0} finding(s), {1} with a fix.{2} Double-click a row to look at it.", Findings.Count, fixable,
-                    cut > 0 ? " " + cut + " row(s) not listed (" + MaxRowsPerGroup + " per group)." : ""));
-            FixButton.Enabled = TickButton.Enabled = fixable > 0;
+            var fixable = Findings.Count(f => f.Fix != TdbFix.None && !f.Info);
+            var infos = Findings.Count(f => f.Info);
+            var told = infos == 0 ? "" : " " + infos + " overlap(s) for information.";
+            Status.Text = prefix + (Findings.Count == infos
+                ? "No problems found." + told
+                : string.Format("{0} finding(s), {1} with a fix.{2} Double-click a row to look at it.", Findings.Count - infos, fixable, told +
+                    (cut > 0 ? " " + cut + " row(s) not listed (" + MaxRowsPerGroup + " per group)." : "")));
+            TickButton.Enabled = fixable > 0;
+            FixButton.Enabled = Findings.Any(f => f.Fix != TdbFix.None);
         }
 
         static void Guarded(Action work)

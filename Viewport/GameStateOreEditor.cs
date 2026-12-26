@@ -196,6 +196,9 @@
 //   2026-12-26 01:05 UTC  User: no preview for cut and fill from the menu, as for Y.
 //   2026-12-26 01:53 UTC  Right-click > Track > Select track piece the other way (Ctrl+N).
 //   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too; the message says so.
+//   2026-12-26 15:45 UTC  User: View > Overlapping track (not in the TDB), shaded salmon. Check TDB logs overlaps apart from the findings.
+//   2026-12-26 17:11 UTC  User: no route-specific settings.
+//   2026-12-26 17:19 UTC  User: the grid origin is stored in the route folder, also when it came from the program's setting.
 
 using System;
 using System.Collections.Generic;
@@ -244,9 +247,12 @@ namespace Orts.Viewer3D.Processes
         {
             var settings = Game.Settings;
             Program.EditorMode = true;
-            // Route overrides of ORE.ini (ORE-route.ini [Settings]) apply from here on.
-            ORE.EditorSettings.Current.UseRoute(Start.RoutePath);
             ORE.Formats.RouteAccess.Open(Start.RoutePath, Start.ReadOnly);
+            if (!ORE.Formats.RouteAccess.ReadOnly)
+            {
+                try { ORE.Geo.GridOrigin.WriteDown(Start.RoutePath); }
+                catch (Exception error) { ORE.OreLog.Write("Grid origin not stored with the route: " + error.Message); }
+            }
             ORE.Units.Refresh();
             if (ORE.Formats.RouteAccess.ReadOnly) ORE.OreLog.Step("Loading: the route is open read-only");
             var onlineFiles = ORE.OnlineFiles.Report(Start.RoutePath, Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(Start.RoutePath).TrimEnd('\\', '/'))));
@@ -594,7 +600,7 @@ namespace Orts.Viewer3D.Processes
             ShowSettings(true);
         }
 
-        System.Windows.Forms.ToolStripMenuItem WorldBoundaryItem, TileBoundaryItem, LocationFlagsItem, ThumbnailsItem;
+        System.Windows.Forms.ToolStripMenuItem WorldBoundaryItem, TileBoundaryItem, OverlapItem, LocationFlagsItem, ThumbnailsItem;
 
         void CreateMenu()
         {
@@ -792,6 +798,13 @@ namespace Orts.Viewer3D.Processes
             var trackLines = new System.Windows.Forms.ToolStripMenuItem("&Track database lines") { CheckOnClick = true, Checked = true, ToolTipText = "Show or hide the TDB / RDB lines over the track and roads (yellow, orange while pending)" };
             trackLines.CheckedChanged += (s, e) => { if (Viewer.EditorTrackLines != null) Viewer.EditorTrackLines.Visible = trackLines.Checked; };
             view.DropDownItems.Add(trackLines);
+            OverlapItem = new System.Windows.Forms.ToolStripMenuItem("O&verlapping track (not in the TDB)") { CheckOnClick = true, Checked = ORE.EditorSettings.Current.GetBool("showOverlapTrack", false), ToolTipText = "Shades track that is not in the track database and lies on track that is, so it joins nothing (decoration or left over). Color: Settings > Viewport" };
+            OverlapItem.CheckedChanged += (s, e) =>
+            {
+                ObjectSelection.ShowOverlaps = OverlapItem.Checked;
+                KeepSetting("showOverlapTrack", OverlapItem.Checked ? "true" : "false");
+            };
+            view.DropDownItems.Add(OverlapItem);
             view.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
             // User (12-22): the pink flags apart from the track items; the choice is remembered.
             var locationFlags = new System.Windows.Forms.ToolStripMenuItem("Show location &flags (pink)") { CheckOnClick = true, Checked = ORE.EditorSettings.Current.GetBool("showLocationFlags", true), ToolTipText = "Named flags at the places of the route's .mkr and .kml files" };
@@ -2395,7 +2408,7 @@ namespace Orts.Viewer3D.Processes
                 try
                 {
                     findings = TdbSession.Check(message => ORE.OreLog.Step("Check TDB: " + message));
-                    ORE.OreLog.Step("Check TDB: " + findings.Count + " finding(s)");
+                    ORE.OreLog.Step("Check TDB: " + findings.Count(f => !f.Info) + " finding(s), " + findings.Count(f => f.Info) + " overlap(s) for information");
                     foreach (var finding in findings)
                         ORE.OreLog.Step("Check TDB: " + finding);
                 }

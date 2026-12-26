@@ -18,6 +18,7 @@
 //   2026-12-23 11:16 UTC  Type age: empty, a number of days or a date (Settings > Cleanup).
 //   2026-12-23 18:34 UTC  The age type went: the backup age is a number of days (user).
 //   2026-12-23 22:36 UTC  User: libraries in a subfolder; program files are looked for there (ProgramFolders).
+//   2026-12-26 17:11 UTC  User: no route-specific settings. The route overrides are gone; every setting comes from ORE.ini.
 
 using System;
 using System.Collections.Generic;
@@ -98,10 +99,6 @@ namespace ORE
         readonly Dictionary<string, SettingDefinition> ByKey;
         readonly Dictionary<string, SectionStore> Stores;
 
-        /// <summary>Route whose overrides are in use (null = none).</summary>
-        public string RoutePath { get; private set; }
-        readonly Dictionary<string, string> RouteValues = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
         EditorSettings(List<SettingDefinition> definitions, string loadError, IEnumerable<string> options)
         {
             Definitions = definitions;
@@ -144,18 +141,8 @@ namespace ORE
 
         public SettingDefinition GetDefinition(string key) => ByKey.TryGetValue(key, out var d) ? d : null;
 
-        /// <summary>Current value as normalized text (the route's value where it has one), or null for an unknown key.</summary>
+        /// <summary>Current value as normalized text, or null for an unknown key.</summary>
         public string GetText(string key)
-        {
-            if (!ByKey.TryGetValue(key, out var definition))
-                return null;
-            if (RouteValues.TryGetValue(definition.Key, out var routeValue))
-                return routeValue;
-            return Stores[definition.Section].GetText(definition.Key);
-        }
-
-        /// <summary>The ORE.ini value (all routes), ignoring route overrides.</summary>
-        public string GetGlobalText(string key)
         {
             if (!ByKey.TryGetValue(key, out var definition))
                 return null;
@@ -164,80 +151,7 @@ namespace ORE
 
         #endregion
 
-        #region Route overrides
-
-        /// <summary>Use a route's overrides from its ORE-route.ini [Settings] (null = none). Invalid or unknown keys are
-        /// skipped with a log line.</summary>
-        public void UseRoute(string routePath)
-        {
-            RoutePath = routePath;
-            RouteValues.Clear();
-            if (string.IsNullOrEmpty(routePath))
-                return;
-            try
-            {
-                foreach (var pair in ORE.Formats.RoutePreferences.ReadSettings(routePath))
-                {
-                    var definition = GetDefinition(pair.Key);
-                    if (definition == null || !TryNormalize(definition.Type, pair.Value, out var normalized, out _))
-                    {
-                        OreLog.Step("Settings: route override " + pair.Key + " = " + pair.Value + " skipped (unknown or invalid)");
-                        continue;
-                    }
-                    RouteValues[definition.Key] = normalized;
-                }
-                if (RouteValues.Count > 0)
-                    OreLog.Step("Settings: " + RouteValues.Count + " route override(s) from " + ORE.Formats.RoutePreferences.PathFor(routePath));
-            }
-            catch (Exception error)
-            {
-                OreLog.Step("Settings: route overrides not read: " + error.Message);
-            }
-        }
-
-        public bool HasRouteValue(string key) => RouteValues.ContainsKey(key);
-
-        public int RouteValueCount => RouteValues.Count;
-
-        /// <summary>A route's overrides as written in its ORE-route.ini [Settings], normalized (unknown / invalid left out).</summary>
-        public Dictionary<string, string> ReadRouteValues(string routePath)
-        {
-            if (string.Equals(routePath, RoutePath, StringComparison.OrdinalIgnoreCase))
-                return new Dictionary<string, string>(RouteValues, StringComparer.OrdinalIgnoreCase);
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pair in ORE.Formats.RoutePreferences.ReadSettings(routePath))
-            {
-                var definition = GetDefinition(pair.Key);
-                if (definition != null && TryNormalize(definition.Type, pair.Value, out var normalized, out _))
-                    result[definition.Key] = normalized;
-            }
-            return result;
-        }
-
-        /// <summary>Replace a route's overrides (key -> text; checked like TrySetText) and write its ORE-route.ini [Settings].
-        /// When it is the route in use, its values take effect at once.</summary>
-        public void SaveRoute(string routePath, IDictionary<string, string> values)
-        {
-            if (string.IsNullOrEmpty(routePath))
-                throw new InvalidOperationException("No route chosen.");
-            var clean = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pair in values)
-            {
-                var definition = GetDefinition(pair.Key);
-                if (definition != null && TryNormalize(definition.Type, pair.Value, out var normalized, out _))
-                    clean[definition.Key] = normalized;
-            }
-            var result = ORE.Formats.RoutePreferences.WriteSettings(routePath, clean);
-            if (!result.Ok)
-                throw new IOException(string.Join("\n", result.Problems));
-            if (string.Equals(routePath, RoutePath, StringComparison.OrdinalIgnoreCase))
-            {
-                RouteValues.Clear();
-                foreach (var pair in clean)
-                    RouteValues[pair.Key] = pair.Value;
-            }
-            OreLog.Step("Settings: " + clean.Count + " route override(s) saved to " + ORE.Formats.RoutePreferences.PathFor(routePath));
-        }
+        #region Typed values
 
         public bool IsDefault(string key)
         {
@@ -317,7 +231,7 @@ namespace ORE
         }
 
         /// <summary>Number of settings whose value differs from the default.</summary>
-        public int ChangedCount => Definitions.Count(d => GetGlobalText(d.Key) != d.DefaultText);
+        public int ChangedCount => Definitions.Count(d => GetText(d.Key) != d.DefaultText);
 
         /// <summary>
         /// Write to ORE.ini: values equal to the default are removed, others written. Every value is then
@@ -336,7 +250,7 @@ namespace ORE
                 var check = SettingsStore.GetSettingStore(OreSettings.FilePath, null, section);
                 foreach (var definition in Definitions.Where(d => string.Equals(d.Section, section, StringComparison.OrdinalIgnoreCase)))
                 {
-                    var expected = GetGlobalText(definition.Key);
+                    var expected = GetText(definition.Key);
                     var stored = check.GetUserValue(definition.Key, definition.StoreType);
                     var storedText = stored == null ? definition.DefaultText
                         : stored is bool b ? (b ? "true" : "false")

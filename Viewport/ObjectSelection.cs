@@ -91,6 +91,7 @@
 //   2026-12-26 00:44 UTC  User: roads can be deleted directly, their RDB lines stay (LinesKept).
 //   2026-12-26 01:53 UTC  User: a wheel turn goes to the selected movable objects or to the camera, never some notches to each.
 //   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too, in the same undo step.
+//   2026-12-26 15:45 UTC  User: overlapping track shaded salmon (OverlapShade.cs).
 
 using System;
 using System.Collections.Generic;
@@ -357,6 +358,7 @@ namespace Orts.Viewer3D
             Viewer = viewer;
             WorldSoundEdits.RoutePath = viewer.Simulator.RoutePath;
             WorldSoundEdits.RefreshTile = RefreshSoundObjects;
+            ShowOverlaps = ORE.EditorSettings.Current.GetBool("showOverlapTrack", false);
             BoxMaterial = new TrackLines.LineMaterial(viewer);
             SelectedMaterial = new BoundaryGrid.WideLineMaterial(viewer, "selection");
             RectangleMaterial = new TrackLines.LineMaterial(viewer, true);
@@ -1651,6 +1653,14 @@ namespace Orts.Viewer3D
             catch (Exception error)
             {
                 Trace.TraceWarning("ORE terrain drawing: {0}", error.Message);
+            }
+            try
+            {
+                PrepareOverlaps(frame);
+            }
+            catch (Exception error)
+            {
+                Trace.TraceWarning("ORE overlapping track: {0}", error.Message);
             }
             try
             {

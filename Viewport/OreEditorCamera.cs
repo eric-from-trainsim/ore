@@ -56,6 +56,8 @@
 //   2026-12-26 00:23 UTC  User: camera snap did not work on newly saved track. The camera takes the saved track database as soon as it is read, not
 //                         only when the signals of the whole route are done (half a minute on a large route).
 //   2026-12-26 01:53 UTC  User: Shift makes straight up / down 5 times faster (Space + W / S or the arrows, PgUp / PgDn), like Shift + wheel.
+//   2026-12-26 17:01 UTC  Error report: camera and mouse still too fast at the slowest setting. Lower limits (0.001 instead of 0.05); Ctrl is never faster than the
+//                         usual speed; straight up / down follows the camera speed, Ctrl = a tenth.
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
@@ -82,7 +84,7 @@ namespace Orts.Viewer3D
     ///   F10                    show/hide the warnings window
     ///   Esc                    clear the selection (File > Exit closes)
     /// Speeds: movement is 30 x speed metres per second (standard 3, Ctrl 1, Shift 40),
-    /// vertical speed 30 m/s, mouse look is mouseSpeed x pixels / 30 x (FOV / 45) radians.
+    /// vertical speed a third of the standard speed (30 m/s), mouse look is mouseSpeed x pixels / 30 x (FOV / 45) radians.
     /// </summary>
     public class OreEditorCamera : FreeRoamCamera
     {
@@ -101,6 +103,20 @@ namespace Orts.Viewer3D
 
         /// <summary>Start position chosen in the launcher (set before the viewer is created); null = .trk RouteStart.</summary>
         public static ORE.OreStartLocation StartLocation;
+        const float DefaultSpeedStd = 3f;
+
+        /// <summary>Takes over the speeds of the settings, within limits, so the camera can always move. Ctrl never moves faster than the usual
+        /// speed, also when only that one was made slower. Straight up / down is a third of the usual speed.</summary>
+        public static void SetSpeeds(float usual, float slow, float fast, float mouse)
+        {
+            const float lowest = 0.001f, highest = 1000f;
+            CameraSpeedStd = MathHelper.Clamp(usual, lowest, highest);
+            CameraSpeedMin = Math.Min(MathHelper.Clamp(slow, lowest, highest), CameraSpeedStd);
+            CameraSpeedMax = MathHelper.Clamp(fast, lowest, highest);
+            CameraSpeedVertical = CameraSpeedStd / DefaultSpeedStd;
+            MouseSpeed = MathHelper.Clamp(mouse, lowest, 20f);
+        }
+
         const float StickHeightM = 2.0f;                   // above the ground
         const float PitchLimit = 1.57f;                    // radians, just under straight up / down
         const float UnitsPerSecond = 30.0f;            // metres per second at speed 1
@@ -290,11 +306,8 @@ namespace Orts.Viewer3D
             }
 
             // Settings > Viewport, read here so a change works at once. Limited, so the camera can always move.
-            float Speed(string key, float fallback) => MathHelper.Clamp(ORE.EditorSettings.Current.GetFloat(key, fallback), 0.05f, 1000f);
-            CameraSpeedStd = Speed("cameraSpeedStd", 3f);
-            CameraSpeedMin = Speed("cameraSpeedMin", 1f);
-            CameraSpeedMax = Speed("cameraSpeedMax", 40f);
-            MouseSpeed = MathHelper.Clamp(ORE.EditorSettings.Current.GetFloat("mouseSpeed", 1f), 0.05f, 20f);
+            var settings = ORE.EditorSettings.Current;
+            SetSpeeds(settings.GetFloat("cameraSpeedStd", DefaultSpeedStd), settings.GetFloat("cameraSpeedMin", 1f), settings.GetFloat("cameraSpeedMax", 40f), settings.GetFloat("mouseSpeed", 1f));
 
             // Speed modifiers (Shift = max, Ctrl = min, else standard).
             var speed = CameraSpeedStd;
@@ -441,8 +454,8 @@ namespace Orts.Viewer3D
                     StartFollowing(track);
             }
 
-            // Space + W/S, or PgUp/PgDn: straight up/down; Shift = 5 times faster, as with the wheel.
-            var climb = step * CameraSpeedVertical * (ORE.EditorKeys.Down("CameraFast") ? FastFactor : 1f);
+            // Space + W/S, or PgUp/PgDn: straight up/down; Shift = 5 times faster, Ctrl = a tenth, as with the wheel.
+            var climb = step * CameraSpeedVertical * WheelFactor;
             if ((verticalMode && forwardKey) || pageUp)
                 move.Y += climb;
             if ((verticalMode && backKey) || pageDown)

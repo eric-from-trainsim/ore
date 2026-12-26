@@ -72,6 +72,12 @@
 //                         for a moment, so some notches went to the camera. It now gives the last sure answer then; WasMovable for the wheel.
 //   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too, without Z first (TakeRoadsOut). A whole-route rebuild no longer keeps lines of
 //                         deleted roads.
+//   2026-12-26 14:12 UTC  User: join angle default 5 degrees (was 1).
+//   2026-12-26 14:17 UTC  User: track on top of track makes new nodes. The whole-route rebuild leaves out track missing from the TDB that lies exactly on
+//                         track that is in it (a report row names each).
+//   2026-12-26 15:31 UTC  User: exact overlaps may be decorative and are left out without a report row; roads too.
+//   2026-12-26 15:45 UTC  User: overlaps are listed as information, in the rebuild report and in Check TDB.
+//   2026-12-26 15:54 UTC  User: smoothing of small gaps (trackSmoothJoints, trackSmoothGap).
 
 using System;
 using System.Collections.Generic;
@@ -128,10 +134,12 @@ namespace Orts.Viewer3D
         public static TdbSettings Settings => new TdbSettings
         {
             JoinGap = ORE.EditorSettings.Current.GetFloat("tdbJoinGap", 0.19f),
-            JoinHeadingDegrees = ORE.EditorSettings.Current.GetFloat("tdbJoinAngle", 1f),
+            JoinHeadingDegrees = ORE.EditorSettings.Current.GetFloat("tdbJoinAngle", 5f),
             RelandDistance = ORE.EditorSettings.Current.GetFloat("tdbRelandDistance", 0.5f),
             ApprovedJoins = Network?.ApprovedJoins ?? new HashSet<string>(),
             CrossingHeightTolerance = ORE.EditorSettings.Current.GetFloat("crossingHeightTolerance", 0.5f),
+            SmoothJoints = ORE.EditorSettings.Current.GetBool("trackSmoothJoints", true),
+            SmoothGap = ORE.EditorSettings.Current.GetFloat("trackSmoothGap", 0.15f),
         };
 
         /// <summary>No lock: read by the 3D window's thread while a long rebuild may hold Lock.</summary>
@@ -717,6 +725,12 @@ namespace Orts.Viewer3D
             return changes.Count > 0 ? new TdbToggleAction(changes) : null;
         }
 
+        /// <summary>Is the piece with this key waiting to be added (or re-added)?</summary>
+        public static bool WaitsToBeAdded(PieceKey key)
+        {
+            lock (Lock) return PendingPieces.TryGetValue(key, out var p) && Adds(p.Item1);
+        }
+
         /// <summary>Is the piece waiting to be added (or re-added)?</summary>
         public static bool IsPendingAdd(EditorObject obj)
         {
@@ -863,6 +877,16 @@ namespace Orts.Viewer3D
                 var settings = Settings;
                 var sectionRows = new List<TdbRebuildResult>();
                 AddMissingSections(pieces, sectionRows);
+                // Track (road) lying exactly on track (road) of the database, often decoration: it stays out, told for information (Z still puts it in).
+                var doubles = new List<(TrackPiece Piece, List<PieceKey> Under)>();
+                foreach (var road in new[] { false, true })
+                {
+                    var inDb = road ? InRdb : InTdb;
+                    doubles.AddRange(TrackOverlays.FindDuplicates(
+                        pieces.Where(p => p.IsRoad == road && wanted.Contains(p.Key) && !inDb.Contains(p.Key) && !PendingPieces.ContainsKey(p.Key)),
+                        pieces.Where(p => p.IsRoad == road && wanted.Contains(p.Key) && inDb.Contains(p.Key)), Catalog));
+                }
+                wanted.ExceptWith(doubles.Select(d => d.Piece.Key));
                 foreach (var (model, road) in new[] { (Tdb, false), (Rdb, true) })
                 {
                     if (model == null) continue;
@@ -877,6 +901,9 @@ namespace Orts.Viewer3D
                         var added = pieces.Count(p => p.IsRoad == road && wanted.Contains(p.Key) && !(road ? InRdb : InTdb).Contains(p.Key));
                         result.Rows.Insert(0, new TdbReportRow { Kind = road ? "RDB" : "TDB", Text = added + " piece(s) from the .w files that were not in the " + (road ? "RDB" : "TDB") + " added (MSTS style)", IsProblem = false });
                     }
+                    foreach (var (piece, under) in doubles.Where(d => d.Piece.IsRoad == road))
+                        result.Add("Overlap (information)", piece + " lies exactly on " + string.Join(", ", under.Select(k => "UiD " + k.UiD)) + " and stays out of the " + (road ? "RDB" : "TDB"),
+                            new TrackPose(piece.Key.TileX, piece.Key.TileZ, piece.Position, 0, 0, 0), false);
                     var overlaysTaken = overlaysOut.Count(k => (road ? InRdb : InTdb).Contains(k)); // EXPERIMENTAL-SPIKESWITCH
                     if (overlaysTaken > 0)
                         result.Rows.Insert(0, new TdbReportRow { Kind = road ? "RDB" : "TDB", Text = overlaysTaken + " spike switch overlay piece(s) taken out (they only draw the switch)", IsProblem = false });
@@ -918,11 +945,11 @@ namespace Orts.Viewer3D
                 foreach (var (overlay, under) in TrackOverlays.Find(pieces, Catalog))
                 {
                     var db = overlay.IsRoad ? "RDB" : "TDB";
-                    list.RemoveAll(f => f.Database == db && f.Fix == TdbFix.Include && f.Pieces.Count == 1 && f.Pieces[0] == overlay.Key);
+                    list.RemoveAll(f => f.Database == db && (f.Fix == TdbFix.Include || f.Info) && f.Pieces.Count == 1 && f.Pieces[0] == overlay.Key);
                     var inDb = (overlay.IsRoad ? InRdb : InTdb).Contains(overlay.Key);
                     var f = new TdbFinding
                     {
-                        Database = db, Group = "Overlay", Fix = TdbFix.KeepOut,
+                        Database = db, Group = TdbCheck.OverlapGroup, Fix = TdbFix.KeepOut, Info = true,
                         Text = overlay + " (dynamic track) lies on " + string.Join(", ", under.Select(k => "UiD " + k.UiD)) + " over its whole length, so it only draws rails"
                             + (inDb ? "; it is in the " + db + " now" : ""),
                     };
@@ -935,7 +962,7 @@ namespace Orts.Viewer3D
             }
             foreach (var p in problems)
                 list.Add(new TdbFinding { Database = "", Group = ".w files", Text = p });
-            return list;
+            return list.OrderBy(f => f.Info).ToList();
         }
 
         /// <summary>.w track pieces read by the last Check (for its fixes).</summary>
