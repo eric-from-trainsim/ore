@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-27 02:34 UTC  Created (user). Beside: a second track along a spike path, left or right of it at the track spacing. Follow: the
 //                         spikes of a stored path go to where its track lies now (moved, graded or laid on the ground after it was built).
+//   2026-12-27 02:57 UTC  Follow turns the kept direction of a spike with its track.
 
 using System;
 using System.Collections.Generic;
@@ -137,7 +138,7 @@ namespace ORE.TrackDb
             if (left.Count == 0) return 0;
             var largest = 0f;
             // Where a place of the built path is now, as a move.
-            (Vector3 By, TrackPose Now) MoveOf(TrackPose place)
+            (Vector3 By, TrackPose Now, float Turn) MoveOf(TrackPose place)
             {
                 var near = Enumerable.Range(0, built.Count).Where(i => Usable(built[i].Layout)).Select(i => (Piece: i, On: Nearest(built[i].Layout, place))).OrderBy(x => x.On.Off).First();
                 var piece = near.Piece;
@@ -149,16 +150,16 @@ namespace ORE.TrackDb
                 }
                 var was = At(built[piece].Layout, on.Section, on.Along);
                 var isNow = At(now[piece], on.Section, on.Along);
-                return (TrackGeometry.Delta(was, isNow), isNow);
+                return (TrackGeometry.Delta(was, isNow), isNow, TrackGeometry.HeadingDifference(was.AY, isNow.AY));
             }
             for (var i = 0; i < spikes.Count; i++)
             {
                 var s = spikes[i];
-                var by = MoveOf(new TrackPose(s.TileX, s.TileZ, s.P, 0, 0, 0)).By;
-                if (by.Length() < 0.01f) continue;
+                var (by, _, turn) = MoveOf(new TrackPose(s.TileX, s.TileZ, s.P, 0, 0, 0));
+                if (by.Length() < 0.01f && Math.Abs(turn) < 1e-3f) continue;
                 largest = Math.Max(largest, by.Length());
                 var p = TrackGeometry.Normalize(new TrackPose(s.TileX, s.TileZ, s.P + by, 0, 0, 0));
-                spikes[i] = new Spike { TileX = p.TileX, TileZ = p.TileZ, P = p.P };
+                spikes[i] = new Spike { TileX = p.TileX, TileZ = p.TileZ, P = p.P, Heading = s.Heading + turn };
             }
             // The fixed ends keep their direction unless their own piece was turned.
             TrackPose? Fixed(TrackPose? pose, bool atEnd)

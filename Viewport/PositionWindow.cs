@@ -38,6 +38,9 @@
 //   2026-12-23 11:59 UTC  Latitude / longitude follow the route's grid origin.
 //   2026-12-23 19:00 UTC  Title and hint show the keys mapped now.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 03:27 UTC  User: the pointer rows stayed empty: they were only filled when the window had an owner, which it has not as a pane.
+//                         Tile = the tile the camera is over, always up to date; the pointer's tile has its own row (Ptr tile). Esc and Jump
+//                         give the keys back to the 3D view.
 
 using System;
 using System.Collections.Generic;
@@ -58,7 +61,7 @@ namespace ORE
     {
         readonly Viewer Viewer;
         readonly Timer RefreshTimer;
-        readonly TextBox PointerX, PointerY, PointerZ, PointerTile, Latitude, Longitude, Heading, Pitch, Snap;
+        readonly TextBox PointerX, PointerY, PointerZ, CameraTile, PointerTile, Latitude, Longitude, Heading, Pitch, Snap;
         readonly ComboBox GoToCombo, SavedCombo;
         readonly TextBox CoordinatesBox;
         readonly Button JumpButton, JumpSavedButton;
@@ -85,7 +88,7 @@ namespace ORE
                     e.Handled = true;
                     e.SuppressKeyPress = true;
                     Viewer.EditorSelection?.RequestClearSelection();
-                    Owner?.Activate();
+                    BackToView();
                 }
             };
 
@@ -94,7 +97,7 @@ namespace ORE
 
             // Pointer grid, captions above the boxes.
             // Four columns (label + three boxes); tile X, Z has its own row under the pointer (user: narrower window).
-            var grid = new TableLayoutPanel { ColumnCount = 4, RowCount = 6, AutoSize = true, Margin = new Padding(0) };
+            var grid = new TableLayoutPanel { ColumnCount = 4, RowCount = 7, AutoSize = true, Margin = new Padding(0) };
             for (var c = 0; c < 4; c++)
                 grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             grid.Controls.Add(Caption("x"), 1, 0);
@@ -108,17 +111,20 @@ namespace ORE
             PointerY = AddBox(grid, 2, 1, BoxWidth);
             PointerZ = AddBox(grid, 3, 1, BoxWidth);
             grid.Controls.Add(RowLabel("Tile"), 0, 2);
-            PointerTile = AddBox(grid, 1, 2, BoxWidth, 2);
-            grid.Controls.Add(Caption("lat"), 1, 3);
-            grid.Controls.Add(Caption("lon"), 2, 3);
-            grid.Controls.Add(RowLabel("Geo"), 0, 4);
-            Latitude = AddBox(grid, 1, 4, BoxWidth);
-            Longitude = AddBox(grid, 2, 4, BoxWidth);
-            grid.Controls.Add(RowLabel("View"), 0, 5);
-            Heading = AddBox(grid, 1, 5, BoxWidth);
-            Pitch = AddBox(grid, 2, 5, BoxWidth);
-            Snap = AddBox(grid, 3, 5, BoxWidth);
-            Tips.SetToolTip(PointerTile, "Tile X, Z of the ground point under the mouse pointer");
+            CameraTile = AddBox(grid, 1, 2, BoxWidth, 2);
+            grid.Controls.Add(RowLabel("Ptr tile"), 0, 3);
+            PointerTile = AddBox(grid, 1, 3, BoxWidth, 2);
+            grid.Controls.Add(Caption("lat"), 1, 4);
+            grid.Controls.Add(Caption("lon"), 2, 4);
+            grid.Controls.Add(RowLabel("Geo"), 0, 5);
+            Latitude = AddBox(grid, 1, 5, BoxWidth);
+            Longitude = AddBox(grid, 2, 5, BoxWidth);
+            grid.Controls.Add(RowLabel("View"), 0, 6);
+            Heading = AddBox(grid, 1, 6, BoxWidth);
+            Pitch = AddBox(grid, 2, 6, BoxWidth);
+            Snap = AddBox(grid, 3, 6, BoxWidth);
+            Tips.SetToolTip(CameraTile, "Tile X, Z that the camera is over");
+            Tips.SetToolTip(PointerTile, "Tile X, Z of the ground point under the mouse pointer: the pointer's x and z are in this tile");
             Tips.SetToolTip(Latitude, "Latitude of the ground point under the mouse pointer");
             Tips.SetToolTip(Longitude, "Longitude of the ground point under the mouse pointer");
             Tips.SetToolTip(Heading, "Camera heading, degrees clockwise from north");
@@ -309,7 +315,7 @@ namespace ORE
             var target = RouteMarkers.ParseCoordinates(CoordinatesBox.Text, out var problem);
             if (target == null) { Tips.Show(problem, CoordinatesBox, 0, CoordinatesBox.Height, 4000); return; }
             camera.JumpTo(target);
-            Owner?.Activate();
+            BackToView();
         }
 
         void OnSavedChanged()
@@ -395,6 +401,8 @@ namespace ORE
                 return;
             var inv = CultureInfo.InvariantCulture;
 
+            var tile = TileOf(camera.CameraWorldLocation);
+            SetText(CameraTile, tile.X.ToString(inv) + ", " + tile.Z.ToString(inv));
             var heading = camera.HeadingDegrees;
             SetText(Heading, heading.ToString("F1", inv) + " " + CompassPoint(heading));
             SetText(Pitch, camera.PitchDegrees.ToString("F1", inv));
@@ -403,11 +411,21 @@ namespace ORE
             UpdatePointer(inv);
         }
 
+        /// <summary>The tile a place is over; its x and z may be past the border of the tile it is given in.</summary>
+        internal static (int X, int Z) TileOf(ORTS.Common.WorldLocation at) =>
+            (at.TileX + (int)Math.Floor((at.Location.X + 1024) / 2048), at.TileZ + (int)Math.Floor((at.Location.Z + 1024) / 2048));
+
+        /// <summary>Back to the 3D view. As a pane this form has no owner.</summary>
+        void BackToView()
+        {
+            if (Host != null) EditorLayout.TakeFocusBack(); else Owner?.Activate();
+        }
+
         /// <summary>Pointer rows: the ground point under the mouse when it is over the 3D view.</summary>
         void UpdatePointer(CultureInfo inv)
         {
             var selection = Viewer.EditorSelection;
-            if (selection == null || !(Owner is Form gameForm))
+            if (selection == null)
                 return;
             var client = EditorLayout.ViewPointFromScreen(Control.MousePosition);
             var viewport = Viewer.DefaultViewport;

@@ -202,6 +202,7 @@
 //   2026-12-26 19:08 UTC  Leaving the route asks about a train path that is not saved (PlanPathTool).
 //   2026-12-27 02:36 UTC  User: any menu item that does not belong to spike paths cancels a spike path that is being edited.
 //   2026-12-27 02:48 UTC  User: Straighten track, next to Smooth curve and Smooth angle.
+//   2026-12-27 02:57 UTC  User: right-click Edit joined spike paths.
 
 using System;
 using System.Collections.Generic;
@@ -1128,6 +1129,16 @@ namespace Orts.Viewer3D.Processes
                 else
                     ShowSpikePanel(false);
             };
+            var editJoined = new System.Windows.Forms.ToolStripMenuItem("Edit &joined spike paths")
+            {
+                ToolTipText = "Open this path and the spike paths that join it end to end as one path, for example for a second track along all of them; Apply makes them one path (one undo step)"
+            };
+            editJoined.Click += (s, e) =>
+            {
+                var problem = Viewer.EditorSelection.BeginEditJoined(editSpline.Tag as ORE.SplineRecord, out var note);
+                Viewer.Simulator.Confirmer?.Message(problem != null ? ConfirmLevel.Warning : ConfirmLevel.Information, problem ?? note);
+                if (problem == null) ShowSpikePanel(false);
+            };
             var trackProfile = new System.Windows.Forms.ToolStripMenuItem("Track pro&file")
             {
                 ToolTipText = "Render the selected dynamic track with one of the route's track profiles (TrackProfiles folder); undoable, Ctrl+S saves"
@@ -1243,8 +1254,8 @@ namespace Orts.Viewer3D.Processes
             Group(properties, trackItems);
             Group(throwSwitch, signalAspect, crossing);
             Group(trackMenu);
-            SpikeMenuItems.UnionWith(new System.Windows.Forms.ToolStripItem[] { spikeStart, spikePause, spikeStop, spikeCancel, editSpline, createSwitch });
-            Group(spikeStart, spikePause, spikeStop, spikeCancel, editSpline, createSwitch, oneObject, trackProfile); // spike path and dynamic track together // EXPERIMENTAL-SPIKESWITCH: createSwitch, oneObject
+            SpikeMenuItems.UnionWith(new System.Windows.Forms.ToolStripItem[] { spikeStart, spikePause, spikeStop, spikeCancel, editSpline, editJoined, createSwitch });
+            Group(spikeStart, spikePause, spikeStop, spikeCancel, editSpline, editJoined, createSwitch, oneObject, trackProfile); // spike path and dynamic track together // EXPERIMENTAL-SPIKESWITCH: createSwitch, oneObject
             Group(align, rotate90, poseMenu, animate);
             Group(pick, favorite);
             Group(hereMenu);
@@ -1319,6 +1330,9 @@ namespace Orts.Viewer3D.Processes
                 var spline = selection.SplineOf(focus);
                 editSpline.Visible = spline != null;
                 editSpline.Tag = spline;
+                var joinedPaths = spline == null || ORE.SpikeTool.Running ? 0 : selection.JoinedPaths(spline).Count;
+                editJoined.Visible = joinedPaths > 1;
+                editJoined.Text = "Edit &joined spike paths (" + joinedPaths + ")";
                 var profileTargets = selection.ProfileTargets();
                 trackProfile.Visible = profileTargets.Count > 0;
                 trackProfile.DropDownItems.Clear();

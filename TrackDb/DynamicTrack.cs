@@ -34,6 +34,8 @@
 //                         numbers (Open Rails could not follow such track nodes; a crossing on one stopped the route from loading).
 //                         Reserve: new numbers go above numbers in use that the file does not have.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 02:59 UTC  Split: breaks. A spike path starts a new dynamic track at each spike: with the same grade on both sides one piece took both gaps and,
+//                         tilted as a whole, came out up to some centimetres beside the height of the next spike.
 //   2026-12-27 02:50 UTC  Split cuts a long section that touches three tiles instead of refusing the path (Straighten track, spike paths).
 
 using System;
@@ -388,11 +390,13 @@ namespace ORE.TrackDb
     {
         /// <summary>Split a run (sections with a rise per metre each) starting at start (facing along the run) into Dyntrack
         /// objects: at most 5 sections each, one grade each (a change of grade starts a new object), at most 2 tiles each.
-        /// Each object starts exactly where the previous one ends. Null with a reason when a single section can't be placed.</summary>
-        public static List<DynObjectPlan> Split(TrackPose start, IList<(DynSection Section, float Rise)> run, TsectionCatalog catalog, bool road, out string problem)
+        /// Each object starts exactly where the previous one ends. Null with a reason when a single section can't be placed.
+        /// breaks: sections that always start a new object.</summary>
+        public static List<DynObjectPlan> Split(TrackPose start, IList<(DynSection Section, float Rise)> run, TsectionCatalog catalog, bool road, out string problem, ICollection<int> breaks = null)
         {
             problem = null;
             run = run.ToList(); // sections may be cut below
+            var starts = Enumerable.Range(0, run.Count).Select(k => breaks != null && breaks.Contains(k)).ToList();
             var result = new List<DynObjectPlan>();
             var at = start;
             var i = 0;
@@ -401,7 +405,7 @@ namespace ORE.TrackDb
                 // Same grade sections from i on, up to the section limit (none = all of them).
                 var limit = 1;
                 var max = DynamicTrackBlocks.MaxSections > 0 ? DynamicTrackBlocks.MaxSections : int.MaxValue;
-                while (limit < max && i + limit < run.Count && Math.Abs(run[i + limit].Rise - run[i].Rise) <= 1e-6f) limit++;
+                while (limit < max && i + limit < run.Count && !starts[i + limit] && Math.Abs(run[i + limit].Rise - run[i].Rise) <= 1e-6f) limit++;
                 DynObjectPlan Try(int n)
                 {
                     var plan = Place(at, run.Skip(i).Take(n).Select(r => r.Section).ToList(), run[i].Rise, catalog, road);
@@ -437,6 +441,7 @@ namespace ORE.TrackDb
                     var half = whole.Curve ? DynSection.Arc(whole.A / 2, whole.R) : DynSection.Straight(whole.A / 2);
                     run[i] = (half, rise);
                     run.Insert(i, (half, rise));
+                    starts.Insert(i + 1, false);
                     continue;
                 }
                 if (best == null)

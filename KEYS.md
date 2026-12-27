@@ -216,6 +216,8 @@ Change history:
 - 2026-12-27 00:37 UTC  X and Shift+X look for the nearest open end in all three dimensions.
 - 2026-12-27 02:40 UTC  Spike path: tracks beside it (Left / Right, spacing), band edges visible through the ground, Edit spike path follows moved track, other keys and menu items cancel.
 - 2026-12-27 02:51 UTC  Straighten track (Tools, right-click > Track). Set grade of selected run: starting and ending elevation.
+- 2026-12-27 03:01 UTC  Edit joined spike paths. Spike path: a new dynamic track at every spike, so the track meets the height of each one.
+- 2026-12-27 03:28 UTC  Position pane: Tile = the tile the camera is over, always up to date; the pointer rows are filled again, its tile is in Ptr tile.
 
 ## Starting ORE
 
@@ -310,6 +312,8 @@ has a title strip whose small buttons dock it left, dock it right, float it in i
   shows at least three entries. All of it comes back when there is room.
 - **Properties (F2)** (Settings > General > Properties pane position) - on the same side it goes below the tool pane
 - **Position (F5)** (Settings > General > Position pane position) - floating by default
+  **Tile** is the tile the camera is over. **Pointer**, **Ptr tile** and **Geo** are for the ground under the mouse pointer and
+  keep their last values while the pointer is outside the 3D view.
 
 Panes on the same side are stacked; drag the bars between them to change heights, and the bar beside the 3D view to change
 the width. A side with no pane is 0 wide. Keys go
@@ -458,6 +462,11 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   60 degrees) are closed, and the message tells how many. Track lying side by side is refused. Its pieces become spikes in the Spike path pane with both ends fixed; adjust them if you like and press Stop.
   Smooth curve eases the curvature (and the grade within its limit), Smooth angle eases only the grade. The run is replaced
   by small dynamic track sections; pieces in the TDB are taken out (Z) automatically. One undo step.
+- **Right-click Edit joined spike paths (n)**: shown when the path joins other spike paths end to end. They open as one path, also when
+  one runs the other way: all spikes are there, and Another track Left / Right goes along all of them. The line stays as it is; the
+  direction at a joint is kept until you change that spike or one next to it. Apply replaces them by one path, one undo step; undo
+  gives the separate paths back. The maximum length counts once for each path. Only paths of the same kind and track profile that
+  still have the pieces they were built with; not runs from Smooth curve, Smooth angle or Straighten track, nor over a switch.
 - **Straighten track** (Tools menu, right-click > Track, below Smooth angle): the selected run, chosen as for Smooth curve, becomes
   one straight line between its two ends, on one even grade. One curve at each end turns from the direction of the track there into
   the line. Its radius is End curve radius in the Spike path pane (500 m; Settings > Track): larger is gentler and longer. Where

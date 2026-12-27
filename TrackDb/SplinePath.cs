@@ -28,6 +28,8 @@
 //   2026-12-24 21:26 UTC  Smooth curve / Smooth angle: grade changes are spread over the whole run (EaseGrades). The limit on each change let the
 //                         height fall behind the line, and the last piece made up all of it: grades of 15 % and more at the end.
 //   2026-12-27 02:48 UTC  User: Straighten: a straight line between two ends with one curve at each end.
+//   2026-12-27 02:57 UTC  User: consecutive spike paths as one: Together, and spikes that keep the direction of the track at a joint (Heading).
+//   2026-12-27 02:59 UTC  Breaks: a new dynamic track at every spike.
 
 using System;
 using System.Collections.Generic;
@@ -41,7 +43,12 @@ namespace ORE.TrackDb
         public int TileX, TileZ;
         /// <summary>Position in the tile; Y is the absolute height of the track there.</summary>
         public Vector3 P;
-        public Spike Copy() => new Spike { TileX = TileX, TileZ = TileZ, P = P };
+        /// <summary>The direction the track has at this spike (radians, along the path), kept as it was built: the joint between two paths that
+        /// are edited as one. It holds as long as this spike and its two neighbours (Before, After) stay where they are.</summary>
+        public float? Heading;
+        public Spike Before, After;
+        public Spike Copy() => new Spike { TileX = TileX, TileZ = TileZ, P = P, Heading = Heading, Before = Before, After = After };
+        public bool SameSpot(Spike o) => o != null && TileX == o.TileX && TileZ == o.TileZ && P == o.P;
         public override string ToString() => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} {1} {2:0.###} {3:0.###} {4:0.###}", TileX, TileZ, P.X, P.Y, P.Z);
     }
 
@@ -49,6 +56,8 @@ namespace ORE.TrackDb
     public sealed class SplineRun
     {
         public readonly List<(DynSection Section, float Rise)> Steps = new List<(DynSection, float)>();
+        /// <summary>Steps that begin at a spike.</summary>
+        public readonly List<int> Breaks = new List<int>();
         public TrackPose Start;
         /// <summary>Where the last step ends (horizontal pose, height from the grades).</summary>
         public TrackPose End;
@@ -144,7 +153,7 @@ namespace ORE.TrackDb
         /// With a catalog each span is laid from where the previous one really ends and re-aimed until it lands on its
         /// spike (grades bend the plan a little), so the spikes are met within a few mm.
         /// </summary>
-        public static SplineRun ThroughSpikes(int tileX, int tileZ, IList<Vector3> pts, float? startAY, float? endAY, out string problem, TsectionCatalog catalog = null, bool road = false, IList<float> headings = null)
+        public static SplineRun ThroughSpikes(int tileX, int tileZ, IList<Vector3> pts, float? startAY, float? endAY, out string problem, TsectionCatalog catalog = null, bool road = false, IList<float?> headings = null)
         {
             problem = null;
             var run = new SplineRun();
@@ -169,6 +178,7 @@ namespace ORE.TrackDb
                 var t = u[i - 1] * len[i] + u[i] * len[i - 1];
                 h[i] = t.LengthSquared() > 1e-10f ? Heading(t) : Heading(u[i]);
             }
+            if (headings != null) for (var i = 1; i + 1 < n; i++) h[i] = headings[i] ?? h[i];
             if (n == 2)
             {
                 if (startAY.HasValue && endAY.HasValue) { h[0] = startAY.Value; h[1] = endAY.Value; }
@@ -181,7 +191,7 @@ namespace ORE.TrackDb
                 h[0] = startAY ?? Heading(Mirror(Dir(h[1]), u[0]));
                 h[n - 1] = endAY ?? Heading(Mirror(Dir(h[n - 2]), u[n - 2]));
             }
-            if (headings != null) for (var i = 0; i < n; i++) h[i] = headings[i];
+            if (headings != null) { h[0] = headings[0] ?? h[0]; h[n - 1] = headings[n - 1] ?? h[n - 1]; }
             float? lastRise = null;
             run.Start = new TrackPose(tileX, tileZ, pts[0], 0, h[0], 0);
             var at = run.Start;
@@ -215,6 +225,7 @@ namespace ORE.TrackDb
                 }
                 if (catalog == null)
                     at = new TrackPose(tileX, tileZ, pts[i + 1], 0, h[i + 1], 0);
+                run.Breaks.Add(run.Steps.Count);
                 foreach (var scaled in chosen)
                 {
                     run.Steps.Add((scaled, rise));
@@ -228,6 +239,53 @@ namespace ORE.TrackDb
             run.Start.AX = TrackGrade.AxOfRise(run.Steps.Count > 0 ? run.Steps[0].Rise : 0);
             run.End = at;
             return run;
+        }
+
+        /// <summary>From now on the kept directions depend on the neighbours the spikes have now.</summary>
+        public static void KeepHeadings(IList<Spike> spikes)
+        {
+            for (var i = 1; i + 1 < spikes.Count; i++)
+                if (spikes[i].Heading.HasValue) { spikes[i].Before = spikes[i - 1].Copy(); spikes[i].After = spikes[i + 1].Copy(); }
+        }
+
+        /// <summary>The kept directions that still hold, null for the other spikes.</summary>
+        public static float?[] Headings(IList<Spike> spikes)
+        {
+            var result = new float?[spikes.Count];
+            for (var i = 1; i + 1 < spikes.Count; i++)
+                if (spikes[i].Heading.HasValue && (spikes[i].Before == null || spikes[i].Before.SameSpot(spikes[i - 1])) && (spikes[i].After == null || spikes[i].After.SameSpot(spikes[i + 1])))
+                    result[i] = spikes[i].Heading;
+            return result;
+        }
+
+        /// <summary>
+        /// Paths that join end to end, as one (user). Each has its spikes, its fixed ends and the places where its track starts and ends now
+        /// (all facing along it), and Reversed when it runs the other way. The spike at a joint keeps the direction of the track there, so
+        /// the line stays as it is until a spike near it is changed.
+        /// </summary>
+        public static (List<Spike> Spikes, TrackPose? Start, TrackPose? End) Together(IList<(IList<Spike> Spikes, TrackPose? Start, TrackPose? End, TrackPose From, TrackPose To, bool Reversed)> paths)
+        {
+            var spikes = new List<Spike>();
+            TrackPose? start = null, end = null;
+            TrackPose? Turned(TrackPose? pose) => pose.HasValue ? TrackGeometry.Reverse(pose.Value) : (TrackPose?)null;
+            var joint = default(TrackPose);
+            for (var i = 0; i < paths.Count; i++)
+            {
+                var path = paths[i];
+                var own = path.Spikes.Select(s => { var c = s.Copy(); c.Before = c.After = null; if (path.Reversed && c.Heading.HasValue) c.Heading = MathHelper.WrapAngle(c.Heading.Value + MathHelper.Pi); return c; });
+                if (path.Reversed) own = own.Reverse();
+                if (i == 0) start = path.Reversed ? Turned(path.End) : path.Start;
+                else
+                {
+                    spikes[spikes.Count - 1] = new Spike { TileX = joint.TileX, TileZ = joint.TileZ, P = joint.P, Heading = joint.AY };
+                    own = own.Skip(1);
+                }
+                spikes.AddRange(own);
+                end = path.Reversed ? Turned(path.Start) : path.End;
+                joint = path.Reversed ? TrackGeometry.Reverse(path.From) : path.To;
+            }
+            KeepHeadings(spikes);
+            return (spikes, start, end);
         }
 
         /// <summary>
@@ -273,7 +331,7 @@ namespace ORE.TrackDb
                 if (steady && Math.Abs(first.Turn) < 1.6f && Math.Abs(last.Turn) < 1.6f && Vector2.Dot(straight, way) > 0 && length >= total / 3)
                 {
                     var points = new List<Vector3> { start };
-                    var headings = new List<float> { startAY ?? heading };
+                    var headings = new List<float?> { startAY ?? heading };
                     Vector3 On(Vector2 off, float along) => new Vector3(start.X + off.X, start.Y + (end.Y - start.Y) * along / total, start.Z + off.Y);
                     if (first.Turn != 0) { points.Add(On(first.Across, first.Length)); headings.Add(heading); }
                     if (last.Turn != 0) { points.Add(On(first.Across + straight, first.Length + length)); headings.Add(heading); }

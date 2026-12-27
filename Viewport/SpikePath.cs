@@ -69,6 +69,8 @@
 //                         / or right as the camera sees it, with a track spacing; one path, one undo step. Keys of other commands and other menu items cancel a path.
 //   2026-12-27 02:48 UTC  User: Straighten track, as Smooth curve / Smooth angle: the selected run becomes a straight line from end to end, with one
 //                         curve of EndRadius at each end (SplinePath.Straighten).
+//   2026-12-27 02:57 UTC  User: consecutive spike paths edited as one (JoinedPaths, BeginEditJoined): one path after Apply, its line unchanged where no spike was
+//                         changed (the spike at a joint keeps its direction).
 
 using System;
 using System.Collections.Generic;
@@ -206,7 +208,9 @@ namespace ORE
 
         public static float StepLength => Math.Max(0.5f, EditorSettings.Current.GetFloat("splineStepLength", 5f));
         public static float MaxTurnChangeDeg => Math.Max(0.01f, EditorSettings.Current.GetFloat("splineMaxCurvatureChange", 1f));
-        public static float MaxLength => Math.Max(10f, EditorSettings.Current.GetFloat("splineMaxLength", 2000f));
+        /// <summary>How many paths the edited one was made of: it may be that many times as long.</summary>
+        public static volatile int Joined = 1;
+        public static float MaxLength => Math.Max(1, Joined) * Math.Max(10f, EditorSettings.Current.GetFloat("splineMaxLength", 2000f));
         public static float MinRadius => Math.Max(1f, EditorSettings.Current.GetFloat("flexMinRadius", 150f));
 
         public static void LoadDefaults(ICollection<string> changed = null)
@@ -276,6 +280,8 @@ namespace ORE
         public float TrackSpacing;
         /// <summary>Straighten track: radius of the curves at the ends; 0 = not stored.</summary>
         public float EndRadius;
+        /// <summary>How many paths were put together in this one.</summary>
+        public int Joined = 1;
         public TrackPose? Start, End;
         public readonly List<Spike> Spikes = new List<Spike>();
         /// <summary>Built objects as read from the file (tile, UiD), resolved to EditorObjects on use.</summary>
@@ -352,12 +358,14 @@ namespace Orts.Viewer3D
         // ------------------------------------------------------------------ UI thread: starting
 
         /// <summary>UI thread: begin a spike edit with given spikes (Smooth, Edit spike path).</summary>
-        public void BeginSpikeEdit(IList<Spike> spikes, TrackPose? start, TrackPose? end, List<EditorObject> replace, SplineRecord record, SpikeKind kind, SpikeMode mode)
+        public void BeginSpikeEdit(IList<Spike> spikes, TrackPose? start, TrackPose? end, List<EditorObject> replace, SplineRecord record, SpikeKind kind, SpikeMode mode, int joined = 1)
         {
+            SpikeTool.Joined = joined;
             lock (Lock)
             {
                 Spikes.Clear();
                 Spikes.AddRange(spikes.Select(s => s.Copy()));
+                SplinePath.KeepHeadings(Spikes);
                 SpikeStart = start;
                 SpikeEnd = end;
                 SpikeReplace = replace ?? new List<EditorObject>();
@@ -838,8 +846,9 @@ namespace Orts.Viewer3D
 
         static float HeadingOf(Vector3 dir) => (float)Math.Atan2(dir.X, dir.Z);   // 0 = north, clockwise
 
-        /// <summary>The path for these spikes: Dyntracks (track / road) or object places, plus what is wrong with it.</summary>
-        SpikePlan PlanSpikes(List<Spike> spikes, TrackPose? fixedStart, TrackPose? fixedEnd)
+        /// <summary>The path for these spikes: Dyntracks (track / road) or object places, plus what is wrong with it.
+        /// upTo114: cut into pieces as builds up to 114 did, to know the pieces of a path they built.</summary>
+        SpikePlan PlanSpikes(List<Spike> spikes, TrackPose? fixedStart, TrackPose? fixedEnd, bool upTo114 = false)
         {
             var plan = new SpikePlan();
             if (spikes.Count < 2) return plan;
@@ -921,7 +930,7 @@ namespace Orts.Viewer3D
                 var through = new List<Vector3>(pts);
                 if (fixedStart.HasValue) through[0] = SplinePath.Rel(fixedStart.Value.TileX, fixedStart.Value.TileZ, fixedStart.Value.P, o.TileX, o.TileZ);
                 if (fixedEnd.HasValue) through[through.Count - 1] = SplinePath.Rel(fixedEnd.Value.TileX, fixedEnd.Value.TileZ, fixedEnd.Value.P, o.TileX, o.TileZ);
-                run = SplinePath.ThroughSpikes(o.TileX, o.TileZ, through, fixedStart?.AY, fixedEnd?.AY, out var throughProblem, catalog, kind == SpikeKind.Road);
+                run = SplinePath.ThroughSpikes(o.TileX, o.TileZ, through, fixedStart?.AY, fixedEnd?.AY, out var throughProblem, catalog, kind == SpikeKind.Road, SplinePath.Headings(spikes));
                 if (run == null)
                 {
                     plan.Problem = plan.Problem ?? throughProblem;
@@ -970,7 +979,7 @@ namespace Orts.Viewer3D
                 plan.Problem = plan.Problem ?? "the path is too short";
                 return plan;
             }
-            plan.Dyn = DynamicTrackPlan.Split(start, run.Steps, catalog, kind == SpikeKind.Road, out var splitProblem);
+            plan.Dyn = DynamicTrackPlan.Split(start, run.Steps, catalog, kind == SpikeKind.Road, out var splitProblem, upTo114 ? null : run.Breaks);
             if (plan.Dyn == null)
                 plan.Problem = plan.Problem ?? splitProblem ?? "the path can't be cut into dynamic tracks";
             else
@@ -1405,6 +1414,10 @@ namespace Orts.Viewer3D
                 Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, "Not built: a path needs at least two spikes (Cancel leaves without building)");
                 return false;
             }
+            // Stored with the directions that still hold.
+            var headings = SplinePath.Headings(spikes);
+            for (var i = 0; i < spikes.Count; i++) { spikes[i].Heading = headings[i]; spikes[i].Before = spikes[i].After = null; }
+            var joined = SpikeTool.Joined;
             var plan = PlanSpikes(spikes, start, end);
             if (plan.Problem != null)
             {
@@ -1493,6 +1506,7 @@ namespace Orts.Viewer3D
                 r.TracksRight = tracksRight;
                 r.TrackSpacing = trackSpacing;
                 r.EndRadius = mode == SpikeMode.Straighten ? endRadius : 0;
+                r.Joined = joined;
                 r.Start = start;
                 r.End = end;
                 r.Spikes.Clear();
@@ -1665,17 +1679,145 @@ namespace Orts.Viewer3D
                 {
                     Trace.TraceWarning("ORE spike path: the spikes stay where they were set: {0}", error);
                 }
-            BeginSpikeEdit(spikes, start, end, objects, record, record.Kind, record.Mode);
+            BeginSpikeEdit(spikes, start, end, objects, record, record.Kind, record.Mode, record.Joined);
             return null;
         }
 
+        // ------------------------------------------------------------------ joined paths as one (user)
+
+        /// <summary>Paths through spikes, on track or road. Smoothed and straightened runs make their line another way.</summary>
+        static bool CanJoin(SplineRecord r) => r != null && r.Kind != SpikeKind.Objects && r.Mode == SpikeMode.Path && r.Spikes.Count >= 2;
+
+        /// <summary>Where a path's own track (not the tracks beside it) starts and ends now, facing along it; null when an end is gone.</summary>
+        (TrackPose From, TrackPose To)? PathEnds(SplineRecord record)
+        {
+            var now = SplineLayouts(record);
+            bool Usable(PieceLayout l) => l != null && l.Problem == null && l.Paths.Count == 1 && l.Paths[0].Count > 0;
+            if (now.Count == 0 || !Usable(now[0]) || !Usable(now[now.Count - 1])) return null;
+            var from = now[0].Paths[0][0].Start;
+            TrackPose EndOf(PieceLayout l) => l.Paths[0][l.Paths[0].Count - 1].End;
+            if (record.TracksLeft + record.TracksRight == 0) return (from, EndOf(now[now.Count - 1]));
+            // With tracks beside it, its last piece is the one that ends nearest to its last spike.
+            var a = record.Spikes[0];
+            var b = record.Spikes[record.Spikes.Count - 1];
+            var aim = from;
+            aim.P += TrackGeometry.Delta(a.TileX, a.TileZ, a.P, b.TileX, b.TileZ, b.P);
+            return (from, now.Where(Usable).Select(EndOf).OrderBy(e => Flat(aim, e)).First());
+        }
+
+        /// <summary>The spike paths that join this one end to end, itself among them, in order along its direction. Reversed = it runs the other way.</summary>
+        public List<(SplineRecord Record, bool Reversed)> JoinedPaths(SplineRecord record)
+        {
+            var chain = new List<(SplineRecord Record, bool Reversed)> { (record, false) };
+            if (TdbSession.Catalog == null || !CanJoin(record)) return chain;
+            List<SplineRecord> others;
+            lock (SplineRecords)
+                others = SplineRecords.Where(r => r != record && CanJoin(r) && r.Kind == record.Kind && string.Equals(r.Profile ?? "", record.Profile ?? "", StringComparison.OrdinalIgnoreCase)).ToList();
+            var known = new Dictionary<SplineRecord, (TrackPose From, TrackPose To)?>();
+            (TrackPose From, TrackPose To)? Ends(SplineRecord r) => known.TryGetValue(r, out var e) ? e : known[r] = PathEnds(r);
+            if (!(Ends(record) is var (ownFrom, ownTo))) return chain;
+            bool Meets(TrackPose a, TrackPose b) => TrackGeometry.Distance(a, b) <= 0.25f && Math.Abs(TrackGeometry.HeadingDifference(a.AY, b.AY)) < 0.02f;
+            foreach (var forward in new[] { true, false })
+            {
+                var at = forward ? ownTo : TrackGeometry.Reverse(ownFrom);   // facing away from the paths found so far
+                while (true)
+                {
+                    // Only paths with a spike near by are looked at closely (the track may have been moved since).
+                    bool Near(Spike s) => Flat(at, new TrackPose(s.TileX, s.TileZ, s.P, 0, 0, 0)) < 300;
+                    (SplineRecord Record, bool Turned, TrackPose Next)? found = null;
+                    foreach (var r in others.Where(r => chain.All(c => c.Record != r) && (Near(r.Spikes[0]) || Near(r.Spikes[r.Spikes.Count - 1]))))
+                    {
+                        if (!(Ends(r) is var (from, to))) continue;
+                        if (Meets(at, from)) found = (r, false, to);
+                        else if (Meets(at, TrackGeometry.Reverse(to))) found = (r, true, TrackGeometry.Reverse(from));
+                        if (found.HasValue) break;
+                    }
+                    if (!found.HasValue) break;
+                    at = found.Value.Next;
+                    if (forward) chain.Add((found.Value.Record, found.Value.Turned));
+                    else chain.Insert(0, (found.Value.Record, !found.Value.Turned));
+                }
+            }
+            return chain;
+        }
+
+        /// <summary>Right-click Edit joined spike paths (user): the paths that join end to end are opened as one path. The line stays as it is until a
+        /// spike is changed; tracks beside it run along all of them. Apply replaces them all by one path, one undo step.</summary>
+        public string BeginEditJoined(SplineRecord record, out string note)
+        {
+            note = null;
+            if (record == null) return "This object was not built by a spike path.";
+            if (SpikeTool.Running) return "A spike path is being edited: Stop or Cancel it first.";
+            var chain = JoinedPaths(record);
+            var parts = new List<(IList<Spike> Spikes, TrackPose? Start, TrackPose? End, TrackPose From, TrackPose To, bool Reversed)>();
+            var whole = new List<bool>();
+            foreach (var (r, reversed) in chain)
+            {
+                var spikes = r.Spikes.Select(s => s.Copy()).ToList();
+                var start = r.Start;
+                var end = r.End;
+                if (r.TracksLeft + r.TracksRight > 0) SpikeTool.TrackSpacing = r.TrackSpacing;
+                SpikeTool.SetPathSides(r.TracksLeft > 0, r.TracksRight > 0, true);
+                FollowTrack(r, spikes, ref start, ref end, out var same);
+                var (from, to) = PathEnds(r).Value;
+                bool On(TrackPose pose, Spike s) => TrackGeometry.Distance(pose, new TrackPose(s.TileX, s.TileZ, s.P, 0, 0, 0)) < 0.3f;
+                whole.Add(same && On(from, spikes[0]) && On(to, spikes[spikes.Count - 1]));
+                parts.Add((spikes, start, end, from, to, reversed));
+            }
+            // One that was cut by a switch or changed in another way ends the row; what is on this side of it is taken together.
+            var here = chain.FindIndex(c => c.Record == record);
+            var first = here;
+            var last = here;
+            while (whole[here] && first > 0 && whole[first - 1]) first--;
+            while (whole[here] && last + 1 < chain.Count && whole[last + 1]) last++;
+            var used = chain.GetRange(first, last - first + 1);
+            parts = parts.GetRange(first, used.Count);
+            var left = chain.Count - used.Count;
+            if (parts.Count < 2) return BeginEditSpline(record) ?? Told("Opened alone: the paths joined to it were changed since they were built (a switch, or pieces replaced)", ref note);
+            var (all, begin, finish) = SplinePath.Together(parts);
+            // Tracks beside any of them are for the whole path.
+            bool Side(bool right) => used.Any(c => (right != c.Reversed ? c.Record.TracksRight : c.Record.TracksLeft) > 0);
+            var spaced = record.TracksLeft + record.TracksRight > 0 ? record : used.Select(c => c.Record).FirstOrDefault(r => r.TracksLeft + r.TracksRight > 0);
+            if (spaced != null) SpikeTool.TrackSpacing = spaced.TrackSpacing;
+            SpikeTool.SetPathSides(Side(false), Side(true), true);
+            SpikeTool.Profile = record.Profile;
+            BeginSpikeEdit(all, begin, finish, used.SelectMany(c => ResolveSplineObjects(c.Record)).Distinct().ToList(), null, record.Kind, SpikeMode.Path, used.Sum(c => Math.Max(1, c.Record.Joined)));
+            note = used.Count + " spike paths opened as one; Apply makes them one path" + (left > 0 ? ". " + left + " more left out: changed since they were built" : "");
+            OreLog.Step("Edit joined spike paths " + string.Join(", ", used.Select(c => c.Record.Id)) + ": " + note);
+            return null;
+        }
+
+        static string Told(string text, ref string note) { note = text; return null; }
+
         /// <summary>User: the ribbon of a path opened again was not to be seen: the track had been moved, graded or laid on the ground since
         /// it was built, and the spikes were still at the old place, under the ground. They go to where the track is now.</summary>
-        float FollowTrack(SplineRecord record, List<Spike> spikes, ref TrackPose? start, ref TrackPose? end)
+        float FollowTrack(SplineRecord record, List<Spike> spikes, ref TrackPose? start, ref TrackPose? end) => FollowTrack(record, spikes, ref start, ref end, out _);
+
+        /// <summary>same: the path still consists of the pieces it was built with (some may be deleted).</summary>
+        float FollowTrack(SplineRecord record, List<Spike> spikes, ref TrackPose? start, ref TrackPose? end, out bool same)
+        {
+            same = false;
+            if (TdbSession.Catalog == null) return 0;
+            var now = SplineLayouts(record);
+            SpikeTool.Kind = record.Kind;
+            SpikeTool.Mode = record.Mode;
+            // Each piece is known by its place in the order, as long as the path still gives the same pieces.
+            bool Same(SpikePlan p) => p.Dyn != null && p.Dyn.Count + p.Beside.Count == now.Count
+                && Enumerable.Range(0, p.Dyn.Count).All(i => now[i] == null || now[i].Problem == null && now[i].Paths.Count > 0 && Math.Abs(now[i].Paths[0].Sum(s => s.Length) - p.Dyn[i].Length) < 0.5f);
+            var plan = PlanSpikes(spikes, start, end);
+            same = Same(plan);
+            if (!same)
+            {
+                plan = PlanSpikes(spikes, start, end, true);
+                same = Same(plan);
+            }
+            return same ? SpikeTracks.Follow(plan.Dyn, now.Take(plan.Dyn.Count).ToList(), spikes, ref start, ref end) : SpikeTracks.FollowNearest(now, spikes, 25);
+        }
+
+        /// <summary>The pieces of a path in the order they were built, as they lie now; null where one is gone.</summary>
+        List<PieceLayout> SplineLayouts(SplineRecord record)
         {
             var catalog = TdbSession.Catalog;
-            if (catalog == null) return 0;
-            // The pieces in the order they were built, null where one is gone.
             var pieces = record.Objects.Select(o => o.Deleted ? null : o).ToList();
             foreach (var key in record.Keys)
             {
@@ -1683,14 +1825,7 @@ namespace Orts.Viewer3D
                 if (obj == null || !pieces.Contains(obj)) pieces.Add(obj);
             }
             PieceLayout LayoutOf(EditorObject obj) => obj != null && TdbSession.PieceOf(obj) is TrackPiece piece ? TrackPieces.Layout(piece, catalog) : null;
-            var now = pieces.Select(LayoutOf).ToList();
-            SpikeTool.Kind = record.Kind;
-            SpikeTool.Mode = record.Mode;
-            var plan = PlanSpikes(spikes, start, end);
-            // Each piece is known by its place in the order, as long as the path still gives the same pieces.
-            var same = plan.Dyn != null && plan.Dyn.Count + plan.Beside.Count == now.Count
-                && Enumerable.Range(0, plan.Dyn.Count).All(i => now[i] == null || now[i].Problem == null && now[i].Paths.Count > 0 && Math.Abs(now[i].Paths[0].Sum(s => s.Length) - plan.Dyn[i].Length) < 0.5f);
-            return same ? SpikeTracks.Follow(plan.Dyn, now.Take(plan.Dyn.Count).ToList(), spikes, ref start, ref end) : SpikeTracks.FollowNearest(now, spikes, 25);
+            return pieces.Select(LayoutOf).ToList();
         }
 
         List<EditorObject> ResolveSplineObjects(SplineRecord record)
@@ -1826,10 +1961,11 @@ namespace Orts.Viewer3D
                         case "object" when current != null: current.ObjectFile = parts.Count > 1 ? parts[1] : null; break;
                         case "spacing" when current != null: current.Spacing = F(1); current.SideOffset = parts.Count > 2 ? F(2) : 0; break;
                         case "endradius" when current != null: current.EndRadius = F(1); break;
+                        case "joined" when current != null: current.Joined = Math.Max(1, I(1)); break;
                         case "tracks" when current != null: current.TracksLeft = I(1); current.TracksRight = I(2); current.TrackSpacing = F(3); break;
                         case "start" when current != null: current.Start = new TrackPose(I(1), I(2), new Vector3(F(3), F(4), F(5)), F(7), F(6), 0); break;
                         case "end" when current != null: current.End = new TrackPose(I(1), I(2), new Vector3(F(3), F(4), F(5)), F(7), F(6), 0); break;
-                        case "spike" when current != null: current.Spikes.Add(new Spike { TileX = I(1), TileZ = I(2), P = new Vector3(F(3), F(4), F(5)) }); break;
+                        case "spike" when current != null: current.Spikes.Add(new Spike { TileX = I(1), TileZ = I(2), P = new Vector3(F(3), F(4), F(5)), Heading = parts.Count > 6 ? F(6) : (float?)null }); break;
                         case "built" when current != null: current.Keys.Add((I(1), I(2), uint.Parse(parts[3], Inv))); break;
                     }
                 }
@@ -1897,11 +2033,12 @@ namespace Orts.Viewer3D
                         text.AppendLine("  object \"" + (r.ObjectFile ?? "") + "\"");
                         text.AppendLine(string.Format(Inv, "  spacing {0:0.###} {1:0.###}", r.Spacing, r.SideOffset));
                     }
+                    if (r.Joined > 1) text.AppendLine("  joined " + r.Joined.ToString(Inv));
                     if (r.EndRadius > 0) text.AppendLine(string.Format(Inv, "  endradius {0:0.###}", r.EndRadius));
                     if (r.TracksLeft + r.TracksRight > 0) text.AppendLine(string.Format(Inv, "  tracks {0} {1} {2:0.###}", r.TracksLeft, r.TracksRight, r.TrackSpacing));
                     if (r.Start.HasValue) text.AppendLine("  start " + PoseText(r.Start.Value));
                     if (r.End.HasValue) text.AppendLine("  end " + PoseText(r.End.Value));
-                    foreach (var s in r.Spikes) text.AppendLine("  spike " + s);
+                    foreach (var s in r.Spikes) text.AppendLine("  spike " + s + (s.Heading.HasValue ? " " + s.Heading.Value.ToString("0.######", Inv) : ""));
                     foreach (var k in keys) text.AppendLine(string.Format(Inv, "  built {0} {1} {2}", k.Item1, k.Item2, k.Item3));
                 }
             }
