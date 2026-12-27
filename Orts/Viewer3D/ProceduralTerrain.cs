@@ -7,6 +7,7 @@
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-22 20:47 UTC  EditorPaint: painted texels and new layers go into a tile on screen (live painting).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 14:02 UTC  ORE: the live copy of a material map is never read while it is being written.
 
 // Licensed under the GNU General Public License, version 3 or later.
 
@@ -99,7 +100,8 @@ namespace Orts.Viewer3D
                 if (!mapPath.StartsWith(directoryPrefix, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Procedural terrain map is outside the tile directory");
 
-                var nativeMap = new TerrainMaterialMapFile(mapPath);
+                TerrainMaterialMapFile nativeMap;
+                lock (TileManager.EditorTileFiles) nativeMap = new TerrainMaterialMapFile(mapPath);
 
                 int maximumMapSide = MaximumRuntimeMapSide(viewer);
                 var map = nativeMap.WithMaximumSide(maximumMapSide);

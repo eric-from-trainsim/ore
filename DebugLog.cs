@@ -8,6 +8,7 @@
 //                         each hook costs one check of On. Topics: settings, key, menu, edit, select, tdb, dialog, message,
 //                         file, slow, state, exception.
 //   2026-12-27 02:36 UTC  Chosen: told of every menu item that is clicked (leaves a spike path).
+//   2026-12-27 14:03 UTC  Memory: also the memory reserved by the program, which includes the graphics driver's part that Windows moved to disk.
 
 using System;
 using System.Collections.Generic;
@@ -128,8 +129,8 @@ namespace ORE
         public static string Memory()
         {
             using (var p = Process.GetCurrentProcess())
-                return string.Format(CultureInfo.InvariantCulture, "memory {0} MB (.NET {1} MB), handles {2}, threads {3}, collections {4}/{5}/{6}",
-                    p.WorkingSet64 >> 20, GC.GetTotalMemory(false) >> 20, p.HandleCount, p.Threads.Count, GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
+                return string.Format(CultureInfo.InvariantCulture, "memory {0} MB (.NET {1} MB, reserved {7} MB), handles {2}, threads {3}, collections {4}/{5}/{6}",
+                    p.WorkingSet64 >> 20, GC.GetTotalMemory(false) >> 20, p.HandleCount, p.Threads.Count, GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), p.PrivateMemorySize64 >> 20);
         }
     }
 }

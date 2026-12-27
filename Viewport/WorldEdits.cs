@@ -23,6 +23,7 @@
 //   2026-12-24 21:55 UTC  An object can take over the UiD of another one that is renumbered (AddReplacing, TakeSlot, PutSlot; TileMove.cs).
 //   2026-12-26 23:04 UTC  FixTrackObjFlags covers forests and speed posts too: their flags were written back wrong (00100000 as 000186a0) when
 //                         one with flags was moved or edited.
+//   2026-12-27 14:16 UTC  Undo (or redo) after a save brings back an object the save took out of the .w file: its block is kept, or the whole tile was refused at the next save.
 using System.Collections.Generic;
 using System.Linq;
 using Orts.Formats.Msts;
@@ -72,7 +73,13 @@ namespace Orts.Viewer3D
             public string BlockText;
             /// <summary>The .w file still has another object under this UiD (renumbered by TileMove): Save takes that block out.</summary>
             public bool Replaces;
+            /// <summary>It was in the .w file, a save took it out, and undo brought it back.</summary>
+            public bool Returned;
         }
+
+        /// <summary>The blocks of objects that a save took out of their .w file in this session, for undo.</summary>
+        static readonly Dictionary<(int, int, uint), string> TakenOut = new Dictionary<(int, int, uint), string>();
+        public static void KeepTakenOut(int tileX, int tileZ, uint uid, string blockText) { lock (Lock) TakenOut[(tileX, tileZ, uid)] = blockText; }
 
         /// <summary>Everything kept for one UiD of a tile, taken out while another object has the number.</summary>
         public sealed class Slot
@@ -227,6 +234,12 @@ namespace Orts.Viewer3D
             lock (Lock)
             {
                 var key = (tileX, tileZ, source.UID);
+                Added.TryGetValue((tileX, tileZ), out var addedHere);
+                if (!deleted && TakenOut.TryGetValue(key, out var block) && before?.Deleted == true && addedHere?.ContainsKey(source.UID) != true)
+                {
+                    AddObject(tileX, tileZ, source, block);
+                    Added[(tileX, tileZ)][source.UID].Returned = true;
+                }
                 if (!Originals.TryGetValue(key, out var original))
                     Originals.Add(key, original = before);
                 if (!Edits.TryGetValue((tileX, tileZ), out var tile))
@@ -236,6 +249,7 @@ namespace Orts.Viewer3D
                     // Back to the saved state: nothing to save for this object.
                     tile.Remove(source.UID);
                     Originals.Remove(key);
+                    if (deleted && addedHere != null && addedHere.TryGetValue(source.UID, out var back) && back.Returned) addedHere.Remove(source.UID);
                 }
                 else
                     tile[source.UID] = edit;
@@ -364,6 +378,7 @@ namespace Orts.Viewer3D
                 foreach (var entry in saved)
                 {
                     // Saved (or dropped, when deleted) pasted objects are now ordinary objects of the file.
+                    if (added != null && added.TryGetValue(entry.Key, out var was) && entry.Value.Deleted && !was.Replaces) TakenOut[(tileX, tileZ, entry.Key)] = was.BlockText;
                     added?.Remove(entry.Key);
                     if (tile.TryGetValue(entry.Key, out var current) && ReferenceEquals(current, entry.Value))
                     {

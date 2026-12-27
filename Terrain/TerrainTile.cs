@@ -21,6 +21,7 @@
 //   2026-12-23 18:42 UTC  TryParseName also reads the names of 4 km tiles (quad tree).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-27 04:39 UTC  WriteWhole: every file of the tile is written by the next save (undo of a removed tile whose files are gone).
+//   2026-12-27 14:03 UTC  User: undo data on disk instead of in memory. Kept: the content of a tile for undo, through UndoStore.
 
 using System;
 using System.Collections.Generic;
@@ -587,6 +588,44 @@ namespace ORE.Terrain
             TFile = new SimisFile { Header = from.TFile.Header.ToArray() };
             TFile.Blocks.AddRange(from.TFile.Blocks.Select(b => b.Clone()));
             TDirty = YDirty = FDirty = true;
+        }
+
+        /// <summary>The content of a tile at one moment, for undo: on disk, not in memory (UndoStore).</summary>
+        public sealed class Kept
+        {
+            readonly UndoStore.Content raw, flags, map, t;
+            readonly int mapSide;
+            readonly Dictionary<byte, uint> uids;
+            readonly bool loaded;
+
+            public Kept(TerrainTile tile)
+            {
+                raw = UndoStore.Keep(tile.Raw);
+                flags = UndoStore.Keep(tile.Flags);
+                map = UndoStore.Keep(tile.PmapIds);
+                t = UndoStore.Keep(tile.TFile.ToBytes());
+                mapSide = tile.PmapSide;
+                uids = tile.pmapUids == null ? null : new Dictionary<byte, uint>(tile.pmapUids);
+                loaded = tile.materialsLoaded;
+            }
+
+            /// <summary>Puts the content back into the tile; the next save writes all of it.</summary>
+            public void Restore(TerrainTile tile)
+            {
+                // Read everything first: a file that can't be read must not leave half a tile.
+                var heights = raw.Bytes(); var holes = flags?.Bytes(); var ids = map?.Bytes();
+                var file = SimisFile.Parse(t.Bytes(), Containers);
+                tile.Raw = new ushort[heights.Length / 2];
+                Buffer.BlockCopy(heights, 0, tile.Raw, 0, heights.Length);
+                tile.Flags = holes?.ToArray();
+                tile.PmapIds = ids?.ToArray();
+                tile.PmapSide = mapSide;
+                tile.pmapUids = uids == null ? null : new Dictionary<byte, uint>(uids);
+                tile.materialsLoaded = loaded;
+                tile.PDirty = ids != null;
+                tile.TFile = file;
+                tile.TDirty = tile.YDirty = tile.FDirty = true;
+            }
         }
 
         /// <summary>Changes the sample grid (resample): count and spacing in the .t, new height and flag buffers.</summary>

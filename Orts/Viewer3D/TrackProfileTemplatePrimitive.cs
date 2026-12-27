@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-15 18:30 UTC  Copied unmodified from the Open Rails unstable source.
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
+//   2026-12-27 14:01 UTC  ORE: the buffers are freed when the track is built again or leaves the view (GraphicsLeftovers).
 
 // COPYRIGHT 2026 by the Open Rails project.
 //
@@ -285,10 +286,10 @@ namespace Orts.Viewer3D
             var indexBuffer = new IndexBuffer(viewer.GraphicsDevice,
                 typeof(short), indices.Count, BufferUsage.WriteOnly);
             indexBuffer.SetData(indices.ToArray());
-            var primitive = new ShapePrimitive(lodItem.LODMaterial,
-                new SharedShape.VertexBufferSet(vertices.ToArray(),
-                    viewer.GraphicsDevice), indexBuffer,
+            var vertexBuffers = new SharedShape.VertexBufferSet(vertices.ToArray(), viewer.GraphicsDevice);
+            var primitive = new ShapePrimitive(lodItem.LODMaterial, vertexBuffers, indexBuffer,
                 indices.Count / 3, new[] { -1 }, 0);
+            GraphicsLeftovers.Own(primitive, vertexBuffers.Buffer, indexBuffer);
             return new TrackProfileBuiltPrimitive
             {
                 Primitive = primitive,

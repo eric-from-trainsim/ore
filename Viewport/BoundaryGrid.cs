@@ -9,6 +9,7 @@
 //   2026-12-23 18:49 UTC  WideLineMaterial is also used for the boxes round selected objects.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-27 02:34 UTC  WideLineMaterial can draw over everything (edges of the spike path ribbon).
+//   2026-12-27 14:01 UTC  User: memory grows while editing. The old line buffers are freed when the lines are built again (GraphicsLeftovers).
 
 using System;
 using System.Collections.Generic;
@@ -203,6 +204,7 @@ namespace Orts.Viewer3D
                 {
                     Buffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionColor), Count, BufferUsage.WriteOnly);
                     Buffer.SetData(Vertices);
+                    GraphicsLeftovers.Own(this, Buffer);
                     Vertices = null;
                 }
                 graphicsDevice.SetVertexBuffer(Buffer);

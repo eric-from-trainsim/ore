@@ -11,6 +11,7 @@
 //   2026-12-23 11:32 UTC  T4 (user): Check route objects lists objects far below the ground (Settings > Route Files > Deep object depth).
 //   2026-12-25 22:17 UTC  User: menu items handed out one by one for the regrouped menus.
 //   2026-12-27 02:48 UTC  User: Set grade of selected run asks for a starting and an ending elevation; the grade is the third value.
+//   2026-12-27 13:41 UTC  User: Set grade takes grades as 1 in X.
 
 using System;
 using System.Collections.Generic;
@@ -227,7 +228,7 @@ namespace Orts.Viewer3D.Processes
                     UnitBox Height(string label) => form.Row(UnitBox.Follow(new Label { Text = label }), new UnitBox { Minimum = -100000, Maximum = 100000, DecimalPlaces = 3, Increment = 0.1m, Width = 100 });
                     var startHeight = Height("Starting elevation (m)");
                     var endHeight = Height("Ending elevation (m)");
-                    var grade = form.Number("Grade from the start (" + GradeUnits.Label + ", + is up)", 0, -1000, 1000, 2);
+                    var grade = form.Row(new Label { Text = "Grade from the start (" + GradeUnits.Label + (GradeUnits.IsOneIn ? ", - is down, 0 = level)" : ", + is up)") }, new GradeBox());
                     var carry = form.Wide(new CheckBox { Text = "Move the connected track before and after the run along (same amount up or down)", AutoSize = true, Checked = true });
                     var result = form.Note("");
                     result.MinimumSize = new Size(440, 75);
@@ -257,11 +258,11 @@ namespace Orts.Viewer3D.Processes
                         var start = (float)startHeight.Value;
                         var lift = Math.Abs(start - Now()) < 0.002f ? 0 : start - Now();
                         string problem = null;
-                        if (byGrade) rise = GradeUnits.ToRise((float)grade.Value);
+                        if (byGrade) rise = grade.Rise;
                         else
                         {
                             var found = selection.RiseTo(run, ends[from.SelectedIndex], lift, (float)endHeight.Value, out problem);
-                            if (found.HasValue) { rise = found.Value; Put(grade, GradeUnits.FromRise(rise)); }
+                            if (found.HasValue) { rise = found.Value; grade.Rise = rise; }
                         }
                         plan = selection.PlanGradeRun(run, ends[from.SelectedIndex], rise, carry.Checked, lift);
                         plan.Problem = problem ?? plan.Problem;

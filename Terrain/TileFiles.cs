@@ -7,6 +7,7 @@
 //                         TileFiles finds the files that belong to one tile and puts ground texture back where a map picture was.
 //                         TileFileList keeps the files that go at the next save: until then undo keeps them. No backups are
 //                         made of them (user: the point is to use less space), and the .w file of a tile stays (user).
+//   2026-12-27 14:03 UTC  A save with many cleared or removed tiles stood still for minutes: the pictures still in use are looked up once (UsedPictures), not for every file.
 
 using System;
 using System.Collections.Generic;

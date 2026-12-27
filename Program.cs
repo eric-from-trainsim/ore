@@ -16,6 +16,7 @@
 //   2026-12-23 11:16 UTC  Old logs are deleted in the background (LogCleanup).
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
 //   2026-12-23 22:36 UTC  User: the empty AppData\Roaming folder the Open Rails libraries make is removed at the end.
+//   2026-12-27 16:01 UTC  ORE-Downloads.exe starts the same library and gets the download program (DownloadProgram).
 
 using System;
 using System.Diagnostics;
@@ -32,6 +33,11 @@ namespace ORE
             Application.SetHighDpiMode(HighDpiMode.SystemAware);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            if (ORE.Downloads.DownloadProgram.IsThis)
+            {
+                ORE.Downloads.DownloadProgram.Run(args);
+                return;
+            }
             OreLog.Start();
             DebugLog.Refresh();
             LogCleanup.Start();

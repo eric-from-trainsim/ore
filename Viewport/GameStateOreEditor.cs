@@ -206,6 +206,9 @@
 //   2026-12-27 04:37 UTC  Tile jobs of the plan view: connected to the Height and Map tabs; leaving
 //                         the route asks when tiles are still waiting.
 //   2026-12-27 05:09 UTC  EXPERIMENTAL-OSM: the map file is closed with the route.
+//   2026-12-27 13:52 UTC  User: camera height lock as a setting; the . key keeps it and says on or off.
+//   2026-12-27 14:30 UTC  User: icon bar under the menu shows the tool the pointer has, a click changes it (ToolIconBar.cs, ChooseTool); View > Tool icons.
+//   2026-12-27 16:01 UTC  Leaving with tiles in the plan view's queue: they can go on in the download program (ORE-Downloads.exe), and are taken back when the route is opened.
 
 using System;
 using System.Collections.Generic;
@@ -817,6 +820,16 @@ namespace Orts.Viewer3D.Processes
             };
             view.DropDownItems.Add(OverlapItem);
             view.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
+            ToolIconsItem = new System.Windows.Forms.ToolStripMenuItem("Tool &icons") { CheckOnClick = true, Checked = ORE.EditorSettings.Current.GetBool("showToolIcons", true), ToolTipText = "The icon bar under the menu: the lit icon is the tool the pointer has, a click changes it" };
+            ToolIconsItem.CheckedChanged += (s, e) =>
+            {
+                if (ToolIcons != null) ToolIcons.Visible = ToolIconsItem.Checked;
+                KeepSetting("showToolIcons", ToolIconsItem.Checked ? "true" : "false");
+                ORE.EditorLayout.KeepViewLast();
+                Game.RenderProcess.EditorResizeRequested = true;
+            };
+            view.DropDownItems.Add(ToolIconsItem);
+            view.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
             // User (12-22): the pink flags apart from the track items; the choice is remembered.
             var locationFlags = new System.Windows.Forms.ToolStripMenuItem("Show location &flags (pink)") { CheckOnClick = true, Checked = ORE.EditorSettings.Current.GetBool("showLocationFlags", true), ToolTipText = "Named flags at the places of the route's .mkr and .kml files" };
             locationFlags.CheckedChanged += (s, e) =>
@@ -1412,6 +1425,7 @@ namespace Orts.Viewer3D.Processes
             ORE.TileJobs.ImagerySettings = ToolPane.ImageryChoice;
             ORE.TileJobs.TabsBusy = () => ToolPane.Working;
             ORE.TileJobs.Tell = Tell;
+            ORE.TileJobs.TakeBack(Start.RoutePath);
             ORE.OsmTool.Reset(); ORE.OsmTool.Tell = Tell; // EXPERIMENTAL-OSM
             LibraryHost = new ORE.EditorLayout.DockHost(ToolPane, "Tools", "Library", 0, "dockSide") { DefaultFloatSize = new System.Drawing.Size(500, 700) };
             LibraryHost.VisibleChanged += visible => ToolPane.PaneShown(visible);
@@ -1945,9 +1959,10 @@ namespace Orts.Viewer3D.Processes
         public bool Save(bool offerReopen)
         {
             // Tiles of the plan view's queue are laid after the save, not in the middle of it.
+            var held = ORE.TileJobs.Hold;
             ORE.TileJobs.Hold = true;
             try { return SaveAll(offerReopen); }
-            finally { ORE.TileJobs.Hold = false; }
+            finally { ORE.TileJobs.Hold = held; }
         }
 
         bool SaveAll(bool offerReopen)
@@ -2816,19 +2831,32 @@ namespace Orts.Viewer3D.Processes
         {
             if (ExitConfirmed)
                 return;
+            // No tile is laid while the questions are open: it would be a change nobody was asked about.
+            ORE.TileJobs.Hold = true;
+            try { Leave(action); }
+            finally { if (!ExitConfirmed) ORE.TileJobs.Hold = false; }
+        }
+
+        void Leave(ORE.ViewportExit action)
+        {
             if (PlanView?.PathTool.Unsaved == true)
             {
                 var leave = false;
                 AskModal(() => { leave = PlanView.PathTool.Leave(); return System.Windows.Forms.DialogResult.OK; });
                 if (!leave) return;
             }
-            var jobs = ORE.TileJobs.Count;
-            if (jobs > 0)
+            // Reopen: the queue simply goes on in the reopened route.
+            var keepJobs = ORE.TileJobs.Count > 0;
+            var download = ORE.TileJobs.ToDownload;
+            if (keepJobs && action != ORE.ViewportExit.Reopen)
             {
-                var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, jobs == 1 ? "A tile is still in the plan view's queue. Leave and drop it?" : string.Format("{0} tiles are still in the plan view's queue. Leave and drop them?", jobs), "ORE",
-                    System.Windows.Forms.MessageBoxButtons.OKCancel, System.Windows.Forms.MessageBoxIcon.Question));
-                if (answer != System.Windows.Forms.DialogResult.OK) return;
-                ORE.TileJobs.Reset();
+                var jobs = ORE.TileJobs.Count;
+                var text = (jobs == 1 ? "A tile is" : jobs + " tiles are") + " still in the plan view's queue.\n\n" + (download > 0
+                    ? "Go on downloading after ORE has closed? A small program of its own does that. The tiles are laid on the terrain when you open this route again.\n\nYes = go on downloading\nNo = drop the queue"
+                    : "Keep the queue for the next time you open this route?\n\nYes = keep it\nNo = drop it");
+                var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, text, "ORE", System.Windows.Forms.MessageBoxButtons.YesNoCancel, System.Windows.Forms.MessageBoxIcon.Question));
+                if (answer == System.Windows.Forms.DialogResult.Cancel) return;
+                keepJobs = answer == System.Windows.Forms.DialogResult.Yes;
             }
             var count = UnsavedCount;
             if (count > 0)
@@ -2856,6 +2884,18 @@ namespace Orts.Viewer3D.Processes
                     if (answer == System.Windows.Forms.DialogResult.Yes && !Save(false))
                         return;
                 }
+            }
+            if (keepJobs)
+            {
+                string problem = null;
+                try { ORE.TileJobs.KeepForLater(Start.RoutePath); }
+                catch (Exception error) { problem = "The queue could not be kept: " + error.Message; }
+                if (problem != null)
+                {
+                    if (AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, problem + "\n\nLeave and drop it?", "ORE", System.Windows.Forms.MessageBoxButtons.OKCancel, System.Windows.Forms.MessageBoxIcon.Warning)) != System.Windows.Forms.DialogResult.OK) return;
+                }
+                else if (action != ORE.ViewportExit.Reopen && download > 0 && (problem = ORE.Downloads.DownloadQueue.Start()) != null)
+                    AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, "The download program did not start: " + problem + "\n\nThe queue is kept and goes on when you open this route again.", "ORE", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Warning));
             }
             SaveLastCamera();
             ORE.LayoutManager.SaveAtClose(Start.RoutePath);
@@ -2946,6 +2986,7 @@ namespace Orts.Viewer3D.Processes
                 ORE.DebugLog.Chosen += MenuItemChosen;
                 ORE.DebugLog.Refresh(); // the route may have its own value
                 CreatePlacementPanel();
+                ToolIcons = new ORE.ToolIconBar(GameForm, ChooseTool, RunCommand, () => ORE.Formats.RouteAccess.ReadOnly ? 0 : UnsavedCount) { Visible = ToolIconsItem.Checked };
                 SaveReminder = new ORE.SaveReminderBar(GameForm, () => ORE.Formats.RouteAccess.ReadOnly ? 0 : UnsavedCount, () => Save());
                 StartBackupCleanup(30);
                 CloseHook = new CloseInterceptor(this, GameForm.Handle);
@@ -2981,6 +3022,13 @@ namespace Orts.Viewer3D.Processes
                 else
                     WarningsWindow.ShowDocked();
             }
+            if (Viewer.EditorCamera != null && Viewer.EditorCamera.LockHeightChanged)
+            {
+                Viewer.EditorCamera.LockHeightChanged = false;
+                var locked = Viewer.EditorCamera.LockHeight;
+                KeepSetting("cameraHeightLock", locked ? "true" : "false");
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Camera height lock " + (locked ? "on" : "off"));
+            }
             if (Viewer.EditorCamera != null && Viewer.EditorCamera.TogglePlanViewRequested)
             {
                 Viewer.EditorCamera.TogglePlanViewRequested = false;
@@ -2997,6 +3045,7 @@ namespace Orts.Viewer3D.Processes
             }
             TdbSession.FlushHistory();
             SaveReminder?.Update();
+            ToolIcons?.Update();
             DebugFrame();
             if (Viewer.EditorCamera != null && Viewer.EditorCamera.ToggleTdbRequested)
             {
@@ -3042,6 +3091,77 @@ namespace Orts.Viewer3D.Processes
         internal override void EndRender(RenderFrame frame)
         {
             Viewer.EndRender(frame);
+        }
+
+        /// <summary>Icon bar under the menu: the tool the pointer has.</summary>
+        ORE.ToolIconBar ToolIcons;
+        System.Windows.Forms.ToolStripMenuItem ToolIconsItem;
+
+        /// <summary>UI thread: Open, Save, Undo, Redo and Settings on the icon bar, the same as in the menus.</summary>
+        void RunCommand(ORE.BarCommand command)
+        {
+            if (ORE.SpikeTool.Running && !ORE.SpikeTool.Paused) Viewer.EditorSelection?.CancelSpikePath();
+            switch (command)
+            {
+                case ORE.BarCommand.Open: RequestExit(ORE.ViewportExit.Launcher); break;
+                case ORE.BarCommand.Save: Save(); break;
+                case ORE.BarCommand.Undo: Undo(); break;
+                case ORE.BarCommand.Redo: Redo(); break;
+                case ORE.BarCommand.Settings: ShowSettings(); break;
+            }
+        }
+
+        /// <summary>UI thread: a click on an icon. The lit one goes back to Select; any other leaves what was going on, as its key does.</summary>
+        void ChooseTool(ORE.PointerTool tool)
+        {
+            var now = ORE.PointerTools.Now;
+            // A spike path is never lost by a second click on its own icon.
+            if (tool == now && tool == ORE.PointerTool.Spike) { ShowSpikePanel(false); return; }
+            if (tool == now) tool = ORE.PointerTool.Select;
+            var selection = Viewer.EditorSelection;
+            if (selection == null) return;
+            if (ORE.ConsistTool.PlaceArmed) selection.ClearSelection();
+            if (tool != ORE.PointerTool.Spike && ORE.SpikeTool.Running && !ORE.SpikeTool.Paused) selection.CancelSpikePath();
+
+            var brush = ORE.PointerTools.Terrain(tool);
+            if (brush.HasValue)
+            {
+                ORE.TerrainSession.Tool = brush.Value;
+                if (!ORE.TerrainSession.Active) { ToggleBrush(); return; }
+                ShowTools(ORE.ToolPage.Terrain);
+                ORE.TerrainSession.NotifyChanged();
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Terrain tool: " + brush.Value);
+                return;
+            }
+            if (ORE.TerrainSession.Active) ToggleBrush();
+            var mode = tool == ORE.PointerTool.Place ? ORE.ToolMode.Place : tool == ORE.PointerTool.AutoPlace ? ORE.ToolMode.AutoPlace : tool == ORE.PointerTool.Rotate ? ORE.ToolMode.RotateDrag : ORE.ToolMode.Select;
+            if (mode == ORE.ToolMode.Place || mode == ORE.ToolMode.AutoPlace)
+            {
+                if (mode == ORE.ToolMode.Place && selection.StartSpikeEntry()) return;
+                if (ORE.PlaceTool.Entry?.Placeable != true)
+                {
+                    mode = ORE.ToolMode.Select;
+                    ShowTools(ORE.ToolPage.Objects);
+                    Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, "Choose an entry on the Objects page first");
+                }
+            }
+            ORE.PlaceTool.Repeat = false;
+            ORE.PlaceTool.Mode = mode;
+            ORE.PlaceTool.NotifyChanged();
+            if (tool == ORE.PointerTool.Spike)
+            {
+                ShowSpikePanel(false);
+                if (!ORE.SpikeTool.Running) selection.BeginSpikePath(ORE.SpikeTool.Kind);
+                else if (ORE.SpikeTool.Paused) { ORE.SpikeTool.Paused = false; ORE.SpikeTool.NotifyChanged(); }
+            }
+            else if (tool == ORE.PointerTool.Consist)
+            {
+                ShowConsist(false);
+                if (ORE.ConsistTool.Pending != null) selection.ConsistBegin(ORE.ConsistTool.Pending.FilePath, false);
+                else Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Choose a consist in the Consist on track pane, then Place");
+            }
+            else if (mode != ORE.ToolMode.Select || tool == ORE.PointerTool.Select)
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, ORE.PlaceTool.ModeText);
         }
 
         /// <summary>Bottom bar: reminds the user to save.</summary>

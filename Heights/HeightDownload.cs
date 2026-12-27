@@ -21,6 +21,8 @@
 //                         per-tile files made with an offset carry it in their name.
 //   2026-12-23 22:15 UTC  User: Canadian HRDEM heights (Natural Resources Canada, WCS): HRDEM\hrdem_<tileX>_<tileZ>.tif, 1 m,
 //                         one file per route tile; tiles the mosaic does not cover are found first with a coarse request.
+//   2026-12-27 15:25 UTC  User: the services' addresses are settings (Settings > Services, ServiceAddresses.cs), with the keywords of the imagery services.
+//   2026-12-27 15:36 UTC  User: Canadian HRDEM heights from the files that replace the coverage service (it refuses requests and closes on 2027-04-01): the search service names the file for a tile, CloudTiff.cs reads the tile's part of it.
 
 using System;
 using System.Collections.Generic;
@@ -47,6 +49,8 @@ namespace ORE.Heights
         public long Bytes;          // known or estimated size
         public bool Estimated;
         public string Description = "";
+        /// <summary>Canadian HRDEM only: the mosaic files round the tile.</summary>
+        internal List<CloudTiff> Mosaics;
         // LIDAR (EPT) only
         public string EptBase = "";
         public List<string> EptNodes = new List<string>();
@@ -60,14 +64,8 @@ namespace ORE.Heights
 
     public sealed class HeightDownloader : IDisposable
     {
-        public const string SrtmUrl = "https://s3.amazonaws.com/elevation-tiles-prod/skadi/{0}/{1}.gz";
-        public const string TerrainTileUrl = "https://s3.amazonaws.com/elevation-tiles-prod/geotiff/{0}/{1}/{2}.tif";
-        public const string Dep3Url = "https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage";
-        /// <summary>Natural Resources Canada, HRDEM mosaic, WCS 1.1.1: bare-ground heights in metres as a GeoTIFF.</summary>
-        public const string HrdemUrl = "https://datacube.services.geo.ca/ows/elevation";
         /// <summary>Box around Canada: outside it the service is not asked.</summary>
         static readonly GeoBox Canada = new GeoBox(41.6, -141.1, 83.6, -52.3);
-        public const string LidarIndexUrl = "https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson";
         public const int TerrainTileZoom = 14;
         /// <summary>Compressed bytes per EPT point (measured on USGS 3DEP EPT nodes).</summary>
         public static double EptBytesPerPoint = 3.6;
@@ -110,7 +108,7 @@ namespace ORE.Heights
                     {
                         string name = HgtSource.NameFor(cell.Lat, cell.Lon);
                         if (have != null && have.HasFile(name)) continue;
-                        string url = string.Format(SrtmUrl, name.Substring(0, 3), name);
+                        string url = ServiceAddresses.Fill(ServiceAddresses.Get(ServiceAddresses.Srtm), ("{band}", name.Substring(0, 3)), ("{cell}", Path.GetFileNameWithoutExtension(name)));
                         items.Add(new DownloadItem { Kind = kind, Url = url, Target = Path.Combine(Folder, "SRTM", name), Description = name, Bytes = HeadSize(url, 12_000_000, out bool est), Estimated = est });
                     }
                     break;
@@ -119,7 +117,7 @@ namespace ORE.Heights
                     {
                         string target = Path.Combine(Folder, "Tiles", TerrainTileZoom.ToString(), x.ToString(), y + ".tif");
                         if (File.Exists(target)) continue;
-                        items.Add(new DownloadItem { Kind = kind, Url = string.Format(TerrainTileUrl, TerrainTileZoom, x, y), Target = target, Description = $"terrain tile {TerrainTileZoom}/{x}/{y}", Bytes = 400_000, Estimated = true });
+                        items.Add(new DownloadItem { Kind = kind, Url = ServiceAddresses.Fill(ServiceAddresses.Get(ServiceAddresses.TerrainTiles), ("{z}", TerrainTileZoom.ToString(CultureInfo.InvariantCulture)), ("{x}", x.ToString(CultureInfo.InvariantCulture)), ("{y}", y.ToString(CultureInfo.InvariantCulture))), Target = target, Description = $"terrain tile {TerrainTileZoom}/{x}/{y}", Bytes = 400_000, Estimated = true });
                     }
                     break;
                 case DownloadKind.Dep3:
@@ -180,61 +178,129 @@ namespace ORE.Heights
             wm.Forward(b.North, b.East, out double x1, out double y1);
             double cos = Math.Cos((b.North + b.South) / 2 * Math.PI / 180);
             int w = (int)Math.Ceiling((x1 - x0) * cos / metres), h = (int)Math.Ceiling((y1 - y0) * cos / metres);
-            string url = string.Format(CultureInfo.InvariantCulture,
-                "{0}?bbox={1:0.###},{2:0.###},{3:0.###},{4:0.###}&bboxSR=3857&imageSR=3857&size={5},{6}&format=tiff&pixelType=F32&noData=-999999&noDataInterpretation=esriNoDataMatchAny&interpolation=RSP_BilinearInterpolation&f=image",
-                Dep3Url, x0, y0, x1, y1, w, h);
+            string url = Boxed(ServiceAddresses.Dep3, x0, y0, x1, y1, w, h);
             return (url, w, h);
         }
 
-        // ------------------------------------------------------------------ Canadian HRDEM (WCS)
+        /// <summary>A service's address with the area (Web Mercator metres), and size filled in.</summary>
+        static string Boxed(string key, double x0, double y0, double x1, double y1, int w, int h) => ServiceAddresses.Fill(ServiceAddresses.Get(key),
+            ("{xmin}", ServiceAddresses.Number(x0)), ("{ymin}", ServiceAddresses.Number(y0)), ("{xmax}", ServiceAddresses.Number(x1)), ("{ymax}", ServiceAddresses.Number(y1)),
+            ("{width}", w.ToString(CultureInfo.InvariantCulture)), ("{height}", h.ToString(CultureInfo.InvariantCulture)));
 
-        /// <summary>GetCoverage request for one route tile (Web Mercator, 60 m margin) at the given ground spacing.</summary>
-        public static (string Url, int W, int H) HrdemRequest(int tileX, int tileZ, double metres)
+        // ------------------------------------------------------------------ Canadian HRDEM (files read in parts)
+
+        /// <summary>Files opened before stay known: their tables serve all tiles.</summary>
+        readonly Dictionary<string, CloudTiff> mosaics = new Dictionary<string, CloudTiff>(StringComparer.Ordinal);
+
+        /// <summary>Address of the search for the mosaic files that touch a box.</summary>
+        public static string HrdemSearch(GeoBox b) => ServiceAddresses.Fill(ServiceAddresses.Get(ServiceAddresses.Hrdem),
+            ("{minlat}", ServiceAddresses.Number(b.South, "0.######")), ("{minlon}", ServiceAddresses.Number(b.West, "0.######")), ("{minlong}", ServiceAddresses.Number(b.West, "0.######")),
+            ("{maxlat}", ServiceAddresses.Number(b.North, "0.######")), ("{maxlon}", ServiceAddresses.Number(b.East, "0.######")), ("{maxlong}", ServiceAddresses.Number(b.East, "0.######")));
+
+        /// <summary>Bare-ground files in the answer of the search (STAC, GeoJSON), with the box each covers.</summary>
+        public static List<(string Url, GeoBox Box)> HrdemFiles(byte[] answer)
         {
-            var b = TileBox(tileX, tileZ, 60);
-            var wm = new WebMercator();
-            wm.Forward(b.South, b.West, out double x0, out double y0);
-            wm.Forward(b.North, b.East, out double x1, out double y1);
-            double step = metres / Math.Cos((b.North + b.South) / 2 * Math.PI / 180);
-            int w = (int)Math.Ceiling((x1 - x0) / step), h = (int)Math.Ceiling((y1 - y0) / step);
-            string url = string.Format(CultureInfo.InvariantCulture,
-                "{0}?SERVICE=WCS&VERSION=1.1.1&REQUEST=GetCoverage&IDENTIFIER=dtm&BOUNDINGBOX={1:0.###},{2:0.###},{3:0.###},{4:0.###},urn:ogc:def:crs:EPSG::3857&GRIDBASECRS=urn:ogc:def:crs:EPSG::3857&GRIDOFFSETS={5:0.######},-{5:0.######}&FORMAT=image/geotiff&RANGESUBSET=contents:bilinear",
-                HrdemUrl, x0, y0, x0 + w * step, y0 + h * step, step);
-            return (url, w, h);
+            var list = new List<(string, GeoBox)>();
+            using (var doc = JsonDocument.Parse(answer))
+            {
+                if (!doc.RootElement.TryGetProperty("features", out var features)) throw new InvalidDataException("the search service sent something else than a list of files");
+                foreach (var f in features.EnumerateArray())
+                {
+                    if (!f.TryGetProperty("assets", out var assets) || !assets.TryGetProperty("dtm", out var dtm) || !dtm.TryGetProperty("href", out var href)) continue;
+                    if (!f.TryGetProperty("bbox", out var bbox) || !ServiceAddresses.IsWeb(href.GetString())) continue;
+                    var b = bbox.EnumerateArray().Select(v => v.GetDouble()).ToArray();
+                    if (b.Length == 4) list.Add((href.GetString(), new GeoBox(b[1], b[0], b[3], b[2]))); else if (b.Length == 6) list.Add((href.GetString(), new GeoBox(b[1], b[0], b[4], b[3])));
+                }
+            }
+            return list.OrderBy(f => f.Item1, StringComparer.Ordinal).ToList();
         }
 
-        /// <summary>The mosaic has gaps and ends at the border, so each tile is first asked for on a coarse grid (a few KB); only
+        CloudTiff Mosaic(string url, CancellationToken ct)
+        {
+            lock (mosaics)
+            {
+                if (!mosaics.TryGetValue(url, out var file)) mosaics[url] = file = new CloudTiff(url, (from, length) => FetchPart(url, from, length, ct));
+                return file;
+            }
+        }
+
+        /// <summary>The heights round a tile out of all files that have some; the first file gives the grid. Null when there are none.</summary>
+        static float[] Cut(List<CloudTiff> files, GeoBox box, double coarse, out CloudTiff.Window window, Action<long> got = null)
+        {
+            var grid = files[0]; window = grid.Around(box, coarse);
+            var cells = new float[window.W * window.H];
+            Array.Fill(cells, grid.NoData);
+            foreach (var file in files)
+            {
+                var w = file.Around(box, coarse);
+                // The files of the mosaic are parts of one grid: the same cells, whichever file they come from.
+                if (w.W != window.W || w.H != window.H) { if (file != grid) continue; }
+                file.Fill(w, cells, got);
+            }
+            return Array.Exists(cells, h => h != grid.NoData) ? cells : null;
+        }
+
+        /// <summary>The mosaic has gaps and ends at the border, so each tile is first looked at in the files' coarse copies (a few KB); only
         /// tiles with heights are listed.</summary>
         IEnumerable<DownloadItem> PlanHrdem(List<(int X, int Z)> tiles, CancellationToken ct)
         {
             string Target((int X, int Z) t) => Path.Combine(Folder, "HRDEM", $"hrdem_{t.X}_{t.Z}{ImageryOffset.FileTag}.tif");
             var ask = tiles.Where(t => Canada.Intersects(TileBox(t.X, t.Z)) && !File.Exists(Target(t))).ToList();
-            var found = new bool[ask.Count];
+            if (ask.Count == 0) yield break;
+            var all = GeoBox.Empty;
+            foreach (var t in ask) { var b = TileBox(t.X, t.Z, 60); all = all.Add(new LatLon(b.South, b.West)).Add(new LatLon(b.North, b.East)); }
+            List<(string Url, GeoBox Box)> files;
+            try { files = HrdemFiles(Fetch(HrdemSearch(all), null, ct)); }
+            catch (Exception ex) when (!(ex is OperationCanceledException)) { throw new IOException("Canadian HRDEM: the search for files failed: " + ex.Message); }
+            var found = new DownloadItem[ask.Count];
             int empty = 0, failed = 0, done = 0; string why = null;
             System.Threading.Tasks.Parallel.For(0, ask.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, i =>
             {
-                try { found[i] = HasHeights(Fetch(HrdemRequest(ask[i].X, ask[i].Z, 40).Url, null, ct)); if (!found[i]) Interlocked.Increment(ref empty); }
+                var t = ask[i];
+                try
+                {
+                    var box = TileBox(t.X, t.Z, 60);
+                    var here = files.Where(f => f.Box.Intersects(box)).Select(f => Mosaic(f.Url, ct)).Where(m => Cut(new List<CloudTiff> { m }, box, 30, out _) != null).ToList();
+                    if (here.Count == 0) Interlocked.Increment(ref empty);
+                    else found[i] = new DownloadItem { Kind = DownloadKind.Hrdem, Url = here[0].Url, Mosaics = here, Target = Target(t), Description = $"Canadian HRDEM {here[0].CellX:0.#} m GeoTIFF for tile {t.X} {t.Z}", Bytes = here.Sum(m => m.Bytes(m.Around(box))), TileX = t.X, TileZ = t.Z };
+                }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception ex) { why = ex.Message; Interlocked.Increment(ref failed); }
                 Log($"Canadian HRDEM: {Interlocked.Increment(ref done)} of {ask.Count} tile(s) checked");
             });
             if (failed > 0) throw new IOException($"Canadian HRDEM did not answer for {failed} of {ask.Count} tile(s): {why}");
-            if (DebugLog.On) DebugLog.Write("heights", $"HRDEM: {ask.Count} tiles asked, {empty} without heights");
-            for (int i = 0; i < ask.Count; i++)
-            {
-                if (!found[i]) continue;
-                var t = ask[i];
-                var (url, w, h) = HrdemRequest(t.X, t.Z, 1.0);
-                yield return new DownloadItem { Kind = DownloadKind.Hrdem, Url = url, Target = Target(t), Description = $"Canadian HRDEM 1 m GeoTIFF for tile {t.X} {t.Z}", Bytes = (long)w * h * 4, Estimated = true, TileX = t.X, TileZ = t.Z };
-            }
+            if (DebugLog.On) DebugLog.Write("heights", $"HRDEM: {files.Count} files, {ask.Count} tiles asked, {empty} without heights");
+            foreach (var item in found) if (item != null) yield return item;
         }
 
-        static bool HasHeights(byte[] tiff)
+        void RunHrdem(DownloadItem item, Action<double> progress, CancellationToken ct)
         {
-            CheckTiff(tiff);
-            string file = Path.GetTempFileName();
-            try { File.WriteAllBytes(file, tiff); using (var s = new GeoTiffSource(file)) return s.AnyHeight(); }
-            finally { try { File.Delete(file); } catch (IOException) { } }
+            // Opened again, so that Stop and the requests belong to this run.
+            var files = item.Mosaics.Select(m => new CloudTiff(m.Url, (from, length) => FetchPart(m.Url, from, length, ct))).ToList();
+            long got = 0;
+            var cells = Cut(files, TileBox(item.TileX, item.TileZ, 60), 0, out var window, n => { got += n; progress?.Invoke(Math.Min(1, got / (double)Math.Max(1, item.Bytes))); });
+            if (cells == null) throw new InvalidDataException("no heights here");
+            files[0].Save(item.Target + ".tmp", window, cells);
+            Replace(item.Target);
+        }
+
+        /// <summary>Part of a file. A server that would send the whole file is refused: these have hundreds of GB.</summary>
+        byte[] FetchPart(string url, long from, int length, CancellationToken ct)
+        {
+            for (var again = 0; ; again++)
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+                    {
+                        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, from + length - 1);
+                        using (var resp = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).GetAwaiter().GetResult())
+                        {
+                            if (resp.StatusCode != System.Net.HttpStatusCode.PartialContent) throw new InvalidDataException(resp.IsSuccessStatusCode ? "the server does not send parts of " + url : $"{(int)resp.StatusCode} {resp.ReasonPhrase} for {url}");
+                            return resp.Content.ReadAsByteArrayAsync(ct).GetAwaiter().GetResult();
+                        }
+                    }
+                }
+                catch (Exception ex) when (again < 2 && !ct.IsCancellationRequested && (ex is HttpRequestException || ex is IOException && !(ex is InvalidDataException))) { Thread.Sleep(1000 * (again + 1)); }
         }
 
         static void CheckTiff(byte[] data)
@@ -256,7 +322,7 @@ namespace ORE.Heights
             {
                 Log("Downloading the USGS LIDAR project index");
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                try { File.WriteAllBytes(path + ".tmp", http.GetByteArrayAsync(LidarIndexUrl).GetAwaiter().GetResult()); File.Copy(path + ".tmp", path, true); File.Delete(path + ".tmp"); }
+                try { File.WriteAllBytes(path + ".tmp", http.GetByteArrayAsync(ServiceAddresses.Get(ServiceAddresses.Lidar)).GetAwaiter().GetResult()); File.Copy(path + ".tmp", path, true); File.Delete(path + ".tmp"); }
                 catch (Exception ex) { if (!File.Exists(path)) throw new IOException("LIDAR project index not available: " + ex.Message); }
             }
             var list = new List<LidarProject>();
@@ -408,7 +474,6 @@ namespace ORE.Heights
                         }
                     case DownloadKind.TerrainTiles:
                     case DownloadKind.Dep3:
-                    case DownloadKind.Hrdem:
                         {
                             var data = Fetch(item.Url, progress, ct);
                             CheckTiff(data);
@@ -416,6 +481,9 @@ namespace ORE.Heights
                             Replace(item.Target);
                             break;
                         }
+                    case DownloadKind.Hrdem:
+                        RunHrdem(item, progress, ct);
+                        break;
                     case DownloadKind.Lidar:
                         RunLidar(item, progress, ct);
                         break;

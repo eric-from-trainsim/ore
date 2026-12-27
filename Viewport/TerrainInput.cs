@@ -30,6 +30,7 @@
 //                         in the Terrain pane still show it first.
 //   2026-12-26 03:27 UTC  User: water did not show. Turning water on in a tile without a water level gives it one that shows (same undo step), and a
 //                         message says when the water lies under the ground.
+//   2026-12-27 14:03 UTC  An edit the 3D view can't show is said once, and tried again.
 
 using System;
 using System.Collections.Generic;
@@ -86,6 +87,8 @@ namespace Orts.Viewer3D
         {
             var store = TerrainSession.Store;
             if (store == null) return false;
+            TerrainSession.RetryFailed();
+            TerrainViewer.EditorProblem ??= problem => TerrainMessage("The 3D view can't show the last terrain edit, ORE keeps trying. The edit itself is kept. (" + problem + ")", true);
             HandleCutFillKeys();
             if (ORE.EditorKeys.Pressed("BrushToggle")) BrushToggleRequested = true;
             if (TerrainSession.Wireframe && !TerrainSession.Active) UpdateTerrainPointer();

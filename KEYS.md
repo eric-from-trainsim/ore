@@ -221,6 +221,14 @@ Change history:
 - 2026-12-27 04:08 UTC  OpenRailwayMap lines are 1 m wide on the ground; OpenRailwayMap tick in the plan view. No new keys.
 - 2026-12-27 04:44 UTC  Plan view: right-click a tile to download its heights and imagery, clear its imagery, or remove it; the tiles queue up and run in the background. No new keys.
 - 2026-12-27 05:17 UTC  EXPERIMENTAL: plan view, right-click > OpenStreetMap: spike paths, dynamic switches and forests from an .osm file. No new keys.
+- 2026-12-27 13:49 UTC  Grade unit 1 in X. Plan view: Ctrl + click and Shift + box select tiles, right-click on them acts on all. Library list without the Class column, picture beside it.
+- 2026-12-27 13:52 UTC  Settings > General > Camera height lock: the . key as a tick, now remembered.
+- 2026-12-27 14:22 UTC  Terrain editing: graphics memory is freed, undo data is on disk. OpenStreetMap: menu shows all entries, export page, 25 m from existing track.
+- 2026-12-27 14:34 UTC  Icon bar under the menu: Open, Save, Undo, Redo, the pointer's tool, Settings.
+- 2026-12-27 15:00 UTC  Patch and Materials tabs: the picture and the buttons are right of the list.
+- 2026-12-27 15:30 UTC  Settings > Services: the addresses of all internet services. Plan view > OpenStreetMap > Download map data.
+- 2026-12-27 15:38 UTC  Canadian HRDEM heights come from Canada's new height files; the old service is closing.
+- 2026-12-27 16:05 UTC  Tile jobs of the plan view: the downloads can go on in a program of their own (ORE-Downloads.exe) after ORE is closed.
 
 ## Starting ORE
 
@@ -256,7 +264,7 @@ Change history:
 | Ctrl (held) | Slow (speed 1, Settings > Viewport) |
 | Mouse wheel | Move forward / back (2.5 x speed m per notch; Ctrl = a tenth, Shift = 5 times, also for raising / lowering). With objects selected: raise / lower them 0.1 m per notch (not track pieces; sound sources and regions included; one Undo step per run of turns) |
 | Right mouse drag | Look around. Speed: Settings > Viewport > Mouse speed (0.001 to 20) |
-| . (period) | Lock height: forward movement stays level |
+| . (period) | Lock height on / off: forward movement stays level. The same switch as Settings > General > Camera height lock, and remembered |
 | / (slash) | Stick to terrain on/off (camera stays 2 m above the ground) |
 | Left click | Select the object under the pointer (empty ground clears the selection) |
 | Left click again, same spot | Next object under the pointer (objects sharing a place or overlapping) |
@@ -328,10 +336,10 @@ to the 3D view unless a text box, number box or drop-down in a pane has the focu
   Global\Shapes (class "(Global shapes)"). Track shapes (and the "Dynamic track" / "Dynamic road" entries) are laid in
   Place mode as described in Track laying (P3). "Spike track" and "Spike road" stand beside them: double-click, or Place, starts a
   spike path (the Spike path pane opens; same as right-click > Spike path: Start); global shapes that aren't track are not placeable yet;
-  "Placeable now only" doesn't hide them when their class is chosen. Every list shows an entry's description, or its
+  "Placeable now only" doesn't hide them when their class is chosen. Rest the pointer on a row for its class. Every list shows an entry's description, or its
   file name when it has none. Search: each word matches anywhere in the
   name (wildcard at both ends; * and ? also work inside a word). Class filter, "Placeable now only" (static, gantry,
-  transfer, forest, collide objects). Click an entry to choose it (thumbnail and details below: grey at once, textured when the entry stays chosen
+  transfer, forest, collide objects). Click an entry to choose it (thumbnail, details and buttons to the right of the list: grey at once, textured when the entry stays chosen
   2 seconds, cached as JPG in UserData\Thumbnails; View > Object thumbnails turns pictures off); double-click
   = choose and switch to Place mode. "Add to .ref..." writes chosen browsed shapes into the .ref under a class you name
   (.bak backup first).
@@ -383,12 +391,15 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   (one undo step). It keeps its UiD. If a plain object there has that number, that object gets a new one; if other track has it, the
   moved piece gets a number above every one the TDB and RDB use. These stay in their tile and stop at its edge: sound sources, objects with track items (signals, speed
   posts, platforms, sidings...), turntables and transfer tables, and spike switches still drawn by overlay tracks.
-- **F2 for track**: Grade row (in the grade unit: per mille, percent or degrees, Settings > Track) for every track and road
+- **F2 for track**: Grade row (in the grade unit: per mille, percent, degrees or 1 in X, Settings > Track; see **Grade unit** below) for every track and road
   piece; for dynamic track a Sections grid, one row per section: Type (Straight / Curve), Length (m), Angle (degrees,
   + = right) and Radius (m). A curve's length follows its angle and radius; typing a curve's length changes its angle.
   Up to 5 rows (the empty last row adds one; select a row by its number and press Del to remove it), and a Track profile
   drop-down. Apply makes a new dynamic track in its place (one undo step). Curves under the minimum radius (150 m) are
   allowed with a warning. Locked while the dynamic track is in the TDB (Z takes it out).
+- **Grade unit** (Settings > Track): per mille, percent, degrees or **1 in X**. 1 in 80 climbs 1 for every 80 along, in feet or metres alike; a smaller X
+  is steeper (1 in 40 is twice 1 in 80), a larger X gentler. Type only X; a minus is down (-80), 0 or "level" is level. "1 in 80" can also be typed into
+  Properties (F2) with the other units. With 1 in X the elevation profile labels the grades that way too. Choosing another unit converts Max grade change.
 - **Crossings**: track that crosses other track at the same height (within 0.5 m, Settings > Track) gets a crossover item
   pair at the crossing when the TDB is rebuilt (for signal protection); the rebuild report lists them as "Crossing".
 - **Select all track on this node** (right-click > Track, with track selected): selects every piece on the selected track's node of
@@ -568,7 +579,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   patch under the pointer is the north-west corner). **Random turns** turns and mirrors patches by chance to hide the
   repeats of a texture. **Texture for route...** puts the chosen texture everywhere, or only in place of the one under
   the pointer, on tiles that have a .w file or lie next to one.
-- **Materials** (procedural painting, Open Rails unstable): choose a material in the pane, or **Browse...** for any texture (**Use Patch texture**
+- **Materials** (procedural painting, Open Rails unstable): choose a material in the pane, or **Browse...** for any texture (**From Patch**
   takes the one chosen on the Patch tab); drag paints it into the tile's `.pmap` (4096 x 4096 = 0.5 m texels by
   default). **Shift** paints "imagery" (id 0) back, which shows the patch texture (later: the map imagery of P8).
   **Brush type**: Solid (full paint inside the ring) or Airbrush (builds up with the intensity while you hold).
@@ -586,7 +597,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   in the Terrain tab under Materials, with its intensity. With no material chosen it removes paint. Track and roads are painted along their centre line, platforms and sidings
   along the track between their ends, buildings and walls along their longer side, single places as a spot. One undo
   step. The pane has a **Paint along selected** button too.
-- **Texture and material pictures**: above the lists on the Patch and Materials tabs (View > Object thumbnails turns them off).
+- **Texture and material pictures**: right of the lists on the Patch and Materials tabs, with the file name and size under them and the buttons below. A material's row shows its name, the row's tip its texture (View > Object thumbnails turns them off).
 - **Browse...** (Patch and Materials) chooses an .ace, .dds or .png in any folder and copies it into the route's TERRTEX folder, with
   the versions in Snow, Spring and Autumn folders beside it. A file already in TERRTEX is used where it is. When the
   route has another texture of that name, ORE asks: copy under a new name or use the route's own; nothing is
@@ -637,7 +648,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   cached in the cache subfolder).
 - **Check sources** lists the local files and what would be downloaded, with sizes. **Download** fetches it into the
   heights folder (a second import costs nothing). LIDAR downloads only the parts of the USGS point cloud over each tile.
-  Canadian HRDEM is about 20 MB per tile; tiles it does not cover are left out of the list.
+  Canadian HRDEM downloads 30 to 60 MB per tile (the tile's part of Canada's large height files, found by itself through a search service) and keeps about half of that; tiles it does not cover are left out of the list.
 - **Terrain grid**: keep each tile's grid, or 4 / 2 / 1 m (Open Rails only; MSTS reads 8 m tiles).
 - **Height offset**: No offset (true heights, then fit the track with F), Median at the track, or a typed value.
 - **Preview** draws the change: posts every 32 m, red = ground goes up, blue = down, grey = under 0.2 m; tile outlines
@@ -689,6 +700,10 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   **Microtex grain** off lays the plain picture without that grain, also in Open Rails (a small grey ORE_flat.ace goes into
   TERRTEX). To change imagery already on the ground: tick or untick it, then **Use source** (no download). The starting value
   is in Settings > Imagery.
+- **Icon bar** (under the menu; View > Tool icons hides it): **Open**, **Save**, **Undo**, **Redo**, then the tools, and a gear for **Settings** at the right.
+  The lit tool is the one the pointer has: select, place, auto-place, rotate; terrain height, samples, patch, materials, holes, water; spike path; consist.
+  A click on an icon changes to that tool, a click on the lit one goes back to Select (the spike path's icon only shows its pane). Changing to another
+  tool cancels a spike path that is being edited, as its key does. Rest the pointer on an icon for its name and key; Save, Undo and Redo are grey when there is nothing to do.
 - **View > OSM overlay**: OpenStreetMap over the tiles around the camera, editor only (not saved). **View > OSM overlay
   opacity** sets 25 to 100 % at once; the same value is in Settings > Imagery (last row). It uses the route offset, and is drawn again when the offset is saved.
 - **Latitude / longitude origin** (Settings > Route Files; belongs to the chosen or open route): openrails (default, new routes) or alternate, for a
@@ -872,7 +887,12 @@ answer (asked again after a minute). They follow the route's imagery offset and 
 
 ### Tile jobs in the plan view
 
-Right-click a tile. Each entry is switched on and off by clicking it; the tick shows what the tile has been asked for.
+**Several tiles at once**: hold **Shift** and draw a box, every tile it touches is selected; hold **Ctrl** and click to select or let go single tiles. Both add to
+what is selected. The selection stays while you drag, zoom or click the map. A right-click on a selected tile then acts on all of them, a right-click
+beside them on that tile only. **Esc** in the plan view, or right-click > Clear tile selection, lets them go. Clear imagery and Remove leave out tiles without
+terrain; a download of 50 tiles or more asks first.
+
+Right-click a tile. Each entry is switched on and off by clicking it; the tick shows what the tile has been asked for (a filled box: only some of the selected ones).
 
 - **Download heights and imagery**: with the settings of the Height and Map tabs as they are at that moment (source, grid, service, size). Heights under track are kept as with Apply. A tile without terrain is made. When only one of the two can be had, that one is laid and the tile keeps a red frame with the reason.
 - **Clear imagery**: the map pictures give way to the ground texture used most on the tile (or beside it). Their files in TERRTEX are deleted at the save. Downloaded images stay in the cache (Map tab > Clear cache).
@@ -881,14 +901,33 @@ Right-click a tile. Each entry is switched on and off by clicking it; the tick s
 
 You can mark as many tiles as you like and go on working; they are done one after the other, also with the plan view closed. Waiting tiles have a frame, the running one shows how far it is, removed ones are crossed until the save. Each tile is one Ctrl+Z step, and nothing is deleted before Ctrl+S. **Deleted files have no backup**: after the save, undo can bring the terrain back but not the pictures (download them again). Jobs wait while the Height or Map tab is working. Leaving the route asks when tiles are still waiting.
 
+**Downloads after ORE is closed**: when tiles are still waiting, ORE asks as you leave. **Yes** hands them to a small program, `ORE-Downloads.exe`, and ORE closes. Its
+window shows how many tiles are downloaded; **Hide**, or closing the window, puts it in the notification area (double-click the icon to see it again), **Stop** ends it. A
+tile that fails is tried again after 1, 5, 15, 30 and 60 minutes. The program only downloads: it changes nothing in the route. Open the route in ORE again and
+the tiles are laid, the downloaded ones first, each as one Ctrl+Z step; **Ctrl+S saves them**. You can open the route before the downloads are done: ORE takes over the rest.
+The list is kept when you stop the program or switch the computer off: start `ORE-Downloads.exe` in ORE's folder to go on, or open the route.
+**No** drops the waiting tiles. File > Reopen keeps them without asking. The list and the program's log are in `UserData\Downloads`.
+
+### Service addresses (Settings > Services)
+
+Every internet service ORE asks has its address there: OpenStreetMap data and export page, railway map, the height services, and the imagery services of the Map tab. Change one when a service moves; it is used at once. Empty, or **Reset Tab**, gives the address ORE came with.
+Addresses have the same keywords as the imagery services: `{z} {x} {y}`, `{xmin} {ymin} {xmax} {ymax}`, `{minlat} {minlon} {maxlat} {maxlon}`, `{width} {height}`, `{lat} {lon} {zoom}`; SRTM heights also use `{band}` and `{cell}` (N45, N45W088). Save says when an address lacks a keyword it needs. Heights downloaded before are used again.
+
 ### OpenStreetMap track and forests (experimental)
 
 Plan view, right-click > **OpenStreetMap (experimental)**. Try it on a copy of a route. Settings > Track > "Experimental: OpenStreetMap" hides it.
 
-- **Open map file (.osm)**: a file you downloaded yourself, for example with Export on openstreetmap.org (small areas). The map's railways are drawn violet, its switches as diamonds, its woods green.
+- **Download map data for this tile** (or for all selected tiles): fetches railways, roads, water, woods and buildings and opens them at once. 64 tiles at most, counted over the box
+  around the selected ones. The service (Settings > Services) is free and shared: when it is busy, ORE waits and asks again for up to 5 minutes; the same entry stops it.
+  The files are kept in `UserData\OpenStreetMap` and used again for a week.
+- **Get a map file** (by hand, when the service does not answer): opens openstreetmap.org's export page in your browser with the map at the tile you clicked. Choose Export there (small areas only).
+- **Open map file (.osm)**: the file you downloaded. Until map data is there, the entries below are grey. The map's railways are drawn violet, its switches as diamonds, its woods green.
 - **Spike path along this map line** (right-click on a violet line): the line in that tile becomes spikes, with heights from the ground, smoothed and never steeper than the setting (1.5 %). It joins open track ends it meets. Change the spikes as you like; Apply builds the track. Go on in the next tile.
+- **Existing track**: a map line that runs beside track within 25 m is taken for that track, placed a little off, and nothing is built there. Settings > Track >
+  "OpenStreetMap: distance from existing track" changes it; 0 counts only track that lies on the line. A second track or siding close beside is therefore not
+  added from the map: use the spike path's extra tracks. A path that goes on from an open end is led over to the map's line gently.
 - **Dynamic switch here** (right-click on a diamond): lay the through line first. The branch becomes a switch path from the track that is there. Apply builds the switch.
-- **Forests on this tile**: forest objects of different sizes over the map's woods, each with a random entry of the route's forests.dat; bigger ones have a second kind of tree mixed in. They keep clear of track, roads, water, buildings and forests that are there. One Ctrl+Z step.
+- **Forests on this tile** (or on all selected tiles): forest objects of different sizes over the map's woods, each with a random entry of the route's forests.dat; bigger ones have a second kind of tree mixed in. They keep clear of track, roads, water, buildings and forests that are there. One Ctrl+Z step.
 
 Where the map has no woods, no forests are made; many areas are not mapped yet. OpenStreetMap's data is under the Open Database License: a route you publish with it must name OpenStreetMap contributors.
 
@@ -1281,7 +1320,7 @@ items / active minutes (0 = off).
 
 ## Files
 
-- Program folder: `ORE.exe`, `INSTALL.txt`, `Reference\` (this file and the beta test script), `Libraries\` (everything
+- Program folder: `ORE.exe`, `ORE-Downloads.exe` (tile downloads after ORE is closed), `INSTALL.txt`, `Reference\` (this file and the beta test script), `Libraries\` (everything
   the program needs, nothing to change there) and
   `UserData\` (everything ORE writes for you: settings, map services and keys, logs, downloads). Keep `UserData` when
   you update. Files of earlier versions in %AppData%\Open Rails\ORE and an ORE.ini beside ORE.exe are moved there at
@@ -1309,3 +1348,5 @@ items / active minutes (0 = off).
 - Placed consists: `<route>\ORE-consists.dat` (`.bak` kept).
 - Spike paths: `<route>\ORE-splines.dat` - per path its kind, profile, tracks beside it and their spacing, fixed ends, spikes and built objects (tile + UiD),
   so a path can be edited again. Written by Ctrl+S, `.bak` first.
+- Undo data of terrain edits: `ORE-live\<number>\undo` in the Windows temp folder, gone when ORE closes; what a crash leaves is
+  removed at the next start.

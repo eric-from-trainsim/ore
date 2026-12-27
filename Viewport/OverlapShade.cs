@@ -6,6 +6,7 @@
 // database without being in it. They join nothing: decoration, or left over.
 // Change history:
 //   2026-12-26 15:45 UTC  Created (user 2026-12-26: shade in salmon only overlapping track that is not in the TDB and forms no working node).
+//   2026-12-27 14:01 UTC  User: memory grows while editing. The old line buffers are freed when the lines are built again (GraphicsLeftovers).
 
 using System;
 using System.Collections.Generic;
@@ -123,6 +124,7 @@ namespace Orts.Viewer3D
                 {
                     Buffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionColor), Vertices.Length, BufferUsage.WriteOnly);
                     Buffer.SetData(Vertices);
+                    GraphicsLeftovers.Own(this, Buffer);
                 }
                 graphicsDevice.SetVertexBuffer(Buffer);
                 graphicsDevice.DrawPrimitives(PrimitiveType.TriangleList, 0, Vertices.Length / 3);

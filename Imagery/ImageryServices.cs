@@ -90,7 +90,7 @@ namespace ORE.Imagery
 
         public bool NeedsKey => Url.IndexOf("{key}", StringComparison.OrdinalIgnoreCase) >= 0;
 
-        static string Rep(string s, string token, string value)
+        internal static string Rep(string s, string token, string value)
         {
             int i;
             while ((i = s.IndexOf(token, StringComparison.OrdinalIgnoreCase)) >= 0) s = s.Substring(0, i) + value + s.Substring(i + token.Length);

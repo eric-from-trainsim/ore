@@ -11,6 +11,10 @@
 //                         and the quad tree follows (TdIndex.Keep at the save takes the tile out).
 //                         Neighbours in the queue get their heights from the same source, so no old strip is kept between them;
 //                         when one drops out, the finished tiles beside it are blended to it afterwards.
+//   2026-12-27 13:44 UTC  User: a job for several selected tiles at once (Toggle with a list).
+//   2026-12-27 16:01 UTC  User: the waiting tiles go on in a separate program after ORE is closed. KeepForLater writes them down (DownloadQueue),
+//                         TakeBack gets them when the route is opened, the downloaded ones first. While a tile is worked on, the route's
+//                         queue is held, so ORE and the download program never work on the same tile. Heights come through TileFetch.
 
 using System;
 using System.Collections.Generic;
@@ -18,6 +22,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ORE.Downloads;
 using ORE.Heights;
 using ORE.Imagery;
 using ORE.Terrain;
@@ -117,7 +122,69 @@ namespace ORE
             }
             timer?.Stop();
             Hold = false;
+            fromBefore = null;
             Version++;
+        }
+
+        // ------------------------------------------------------------------ the queue between two runs of ORE (window thread)
+
+        /// <summary>What to say about the tiles taken back, once the route is there.</summary>
+        static string fromBefore;
+
+        /// <summary>Tiles whose files still have to be downloaded.</summary>
+        public static int ToDownload { get { lock (Lock) return List.Count(j => j.Problem == null && j.Kind == TileJobKind.Download); } }
+
+        /// <summary>Writes the waiting tiles down and empties the queue.</summary>
+        public static void KeepForLater(string routePath)
+        {
+            var queue = new QueuedRoute { RoutePath = routePath, HeightFolders = TerrainSession.HeightsFolders().Select(Path.GetFullPath).ToList() };
+            var known = new Dictionary<(HeightChoice, ImageryChoice), int>();
+            int SettingsOf(HeightChoice heights, ImageryChoice imagery)
+            {
+                if (known.TryGetValue((heights, imagery), out var at)) return at;
+                var s = new QueuedSettings { HeightSource = heights.Source, Downloads = heights.Downloads, LidarMetres = heights.LidarMetres, Options = heights.Options };
+                if (imagery != null)
+                {
+                    var service = imagery.Service;
+                    s.ServiceName = service.Name; s.ServiceUrl = service.Url; s.ServiceZoomOffset = service.ZoomOffset; s.ServiceSizeLimit = service.SizeLimit; s.ServiceTrim = service.Trim;
+                    s.Size = imagery.Size; s.Zoom = imagery.Zoom; s.Format = imagery.Format; s.KeepPainted = imagery.KeepPainted; s.Microtex = imagery.Microtex;
+                    s.CacheRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(imagery.CacheRoot) ? ImageryJob.DefaultCacheRoot : imagery.CacheRoot);
+                }
+                queue.Settings.Add(s);
+                return known[(heights, imagery)] = queue.Settings.Count - 1;
+            }
+            lock (Lock)
+            {
+                // Blending the edges of a tile needs only what is in the route; it is asked for again when a tile drops out.
+                foreach (var job in List.Where(j => j.Problem == null && j.Kind != TileJobKind.Blend))
+                    queue.Tiles.Add(new QueuedTile { X = job.X, Z = job.Z, Kind = job.Kind.ToString(), Settings = job.Kind == TileJobKind.Download ? SettingsOf(job.Heights, job.Imagery) : -1 });
+                foreach (var d in DoneHeights)
+                    queue.Laid.Add(new LaidTile { X = d.Key.Item1, Z = d.Key.Item2, Settings = SettingsOf(d.Value.Choice, null), Mark = d.Value.Mark, Joined = d.Value.Joined.Select(t => new[] { t.Item1, t.Item2 }).ToList() });
+            }
+            if (queue.Tiles.Count == 0) return;
+            DownloadQueue.Save(queue);
+            Reset();
+        }
+
+        /// <summary>A route was opened: the tiles that waited when it was closed are in the queue again.</summary>
+        public static void TakeBack(string routePath)
+        {
+            if (ORE.Formats.RouteAccess.ReadOnly || TerrainSession.Store == null) return;
+            QueuedRoute queue;
+            try { queue = DownloadQueue.Take(routePath); }
+            catch (Exception error) { OreLog.Write("Tile jobs: the list from before: " + error.Message); return; }
+            if (queue == null || queue.Tiles.Count == 0) return;
+            var heights = queue.Settings.Select(s => new HeightChoice { Source = s.HeightSource, Downloads = s.Downloads, LidarMetres = s.LidarMetres, Options = s.Options }).ToList();
+            var imagery = queue.Settings.Select(s => s.ServiceName == null ? null : new ImageryChoice { Service = s.Service(), Size = s.Size, Zoom = s.Zoom, Format = s.Format, CacheRoot = s.CacheRoot, KeepPainted = s.KeepPainted, Microtex = s.Microtex }).ToList();
+            lock (Lock)
+                foreach (var d in queue.Laid)
+                    DoneHeights[(d.X, d.Z)] = new DoneTile { Choice = heights[d.Settings], Mark = d.Mark, Joined = new HashSet<(int, int)>(d.Joined.Select(t => (t[0], t[1]))) };
+            foreach (var tile in queue.Tiles.OrderByDescending(t => t.Fetched))
+                if (Enum.TryParse<TileJobKind>(tile.Kind, true, out var kind))
+                    Add(new TileJob { X = tile.X, Z = tile.Z, Kind = kind, Heights = tile.Settings >= 0 ? heights[tile.Settings] : null, Imagery = tile.Settings >= 0 ? imagery[tile.Settings] : null });
+            var ready = queue.Tiles.Count(t => t.Fetched);
+            fromBefore = "The plan view's queue goes on: " + Count + (Count == 1 ? " tile" : " tiles") + (ready > 0 ? ", " + ready + " of them downloaded" : "");
+            OreLog.Step("Tile jobs: " + fromBefore);
         }
 
         // ------------------------------------------------------------------ asking for a tile (window thread)
@@ -129,17 +196,36 @@ namespace ORE
             var same = there != null && there.Problem == null && there.Kind == kind;
             if (there != null) Drop(there);
             if (same) return;
+            Ask(new[] { (x, z) }, kind);
+        }
+
+        /// <summary>The same for several tiles: when all of them have the job it is taken back, else the ones without it get it.</summary>
+        public static void Toggle(ICollection<(int X, int Z)> tiles, TileJobKind kind)
+        {
+            bool Has((int X, int Z) t) => Of(t.X, t.Z) is TileJob job && job.Problem == null && job.Kind == kind;
+            var missing = tiles.Where(t => !Has(t)).ToList();
+            if (missing.Count > 0) { Ask(missing, kind); return; }
+            foreach (var (x, z) in tiles) if (Of(x, z) is TileJob job) Drop(job);
+        }
+
+        static void Ask(IList<(int X, int Z)> tiles, TileJobKind kind)
+        {
             if (ORE.Formats.RouteAccess.ReadOnly) { Tell(ORE.Formats.RouteAccess.Message, true); return; }
             if (TerrainSession.Store == null) { Tell("The route's terrain is not loaded", true); return; }
-            var job = new TileJob { X = x, Z = z, Kind = kind };
+            HeightChoice heights = null;
+            ImageryChoice imagery = null;
             if (kind == TileJobKind.Download)
             {
-                job.Heights = HeightSettings?.Invoke();
-                job.Imagery = ImagerySettings?.Invoke();
-                if (job.Heights == null || job.Imagery == null) { Tell("The Height and Map tabs are not available", true); return; }
-                if (job.Imagery.Problem != null) { Tell("Map tab: " + job.Imagery.Problem, true); return; }
+                heights = HeightSettings?.Invoke();
+                imagery = ImagerySettings?.Invoke();
+                if (heights == null || imagery == null) { Tell("The Height and Map tabs are not available", true); return; }
+                if (imagery.Problem != null) { Tell("Map tab: " + imagery.Problem, true); return; }
             }
-            Add(job);
+            foreach (var (x, z) in tiles)
+            {
+                if (Of(x, z) is TileJob there) Drop(there);
+                Add(new TileJob { X = x, Z = z, Kind = kind, Heights = heights, Imagery = imagery });
+            }
         }
 
         static void Add(TileJob job)
@@ -207,12 +293,21 @@ namespace ORE
             if (!job.Running)
             {
                 if (Hold || (job.Kind == TileJobKind.Download || job.Kind == TileJobKind.Blend) && (!TdbSession.Ready || TdbSession.Working) || TabsBusy()) return;
+                if (fromBefore != null)
+                {
+                    if (!TdbSession.Ready) return;
+                    Tell(fromBefore, false);
+                    fromBefore = null;
+                }
+                // The download program lets go of the route within a second or two.
+                var held = DownloadQueue.TryWork(TerrainSession.RoutePath);
+                if (held == null) return;
                 job.Running = true;
                 job.Step = "starting";
                 Version++;
                 Task.Run(() =>
                 {
-                    try { Prepare(job); }
+                    try { using (held) Prepare(job); }
                     catch (OperationCanceledException) { }
                     catch (Exception error)
                     {
@@ -266,8 +361,7 @@ namespace ORE
         {
             var folders = TerrainSession.HeightsFolders();
             if (library != null && !again && library.Folders.SequenceEqual(new HeightLibrary(folders).Folders)) return library;
-            var made = new HeightLibrary(folders, Path.Combine(folders[0], "cache"));
-            made.Scan();
+            var made = TileFetch.Library(folders);
             var old = library; library = made; old?.Dispose();
             return made;
         }
@@ -279,30 +373,9 @@ namespace ORE
             job.Step = "looking for heights";
             var lib = Library(false);
             var troubles = new List<string>();
-            if (job.Kind == TileJobKind.Download && job.Heights.Downloads.Count > 0)
-            {
-                var got = false;
-                using (var loader = new HeightDownloader(lib.Folders[0]))
-                    foreach (var kind in job.Heights.Downloads)
-                    {
-                        cancel.ThrowIfCancellationRequested();
-                        List<DownloadItem> items;
-                        try { items = loader.Plan(tile, kind, lib, job.Heights.LidarMetres, cancel); }
-                        catch (OperationCanceledException) { throw; }
-                        catch (Exception error) { troubles.Add(kind + ": " + error.Message); continue; }
-                        for (var i = 0; i < items.Count; i++)
-                        {
-                            cancel.ThrowIfCancellationRequested();
-                            job.Step = "heights, " + items[i].Kind + " " + DownloadItem.FormatSize(items[i].Bytes) + (items.Count > 1 ? " (" + (i + 1) + " of " + items.Count + ")" : "");
-                            job.Progress = 0;
-                            if (loader.Run(items[i], f => job.Progress = (float)f, cancel, out var problem)) got = true;
-                            else if (!cancel.IsCancellationRequested) troubles.Add(items[i].Description + ": " + problem);
-                        }
-                    }
-                job.Progress = 0;
-                cancel.ThrowIfCancellationRequested();
-                if (got) lib = Library(true);
-            }
+            if (job.Kind == TileJobKind.Download && job.Heights.Downloads.Count > 0
+                && TileFetch.Heights(job.X, job.Z, job.Heights.Downloads, job.Heights.LidarMetres, lib, text => job.Step = text, f => job.Progress = (float)f, troubles, cancel))
+                lib = Library(true);
             job.Step = "working out the heights";
             var options = job.Heights.Options;
             job.Joined = JoinedTiles(job);

@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-15 18:30 UTC  Copied unmodified from the Open Rails unstable source.
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
+//   2026-12-27 14:01 UTC  ORE: the buffers are freed when the object is built again or leaves the view (GraphicsLeftovers).
 
 // COPYRIGHT 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -141,6 +142,7 @@ namespace Orts.Viewer3D
 
             IndexBuffer = new IndexBuffer(viewer.GraphicsDevice, typeof(short), indicies.Length, BufferUsage.WriteOnly);
             IndexBuffer.SetData(indicies);
+            GraphicsLeftovers.Own(this, VertexBuffer, IndexBuffer);
             PrimitiveCount = indicies.Length / 3;
         }
 

@@ -11,6 +11,7 @@
 //                         its transparent lines over a tile of the 3D map overlay. Both servers forbid bulk downloads, so
 //                         nothing is fetched ahead.
 //   2026-12-27 04:00 UTC  The lines over the 3D ground are no longer pictures: they are traced in RailwayLines.cs.
+//   2026-12-27 15:25 UTC  User: service addresses are settings (Settings > Services). Another railway map address has its own folder of kept pictures; the street map is the overlay service of the imagery list.
 
 using System;
 using System.Collections.Concurrent;
@@ -221,8 +222,24 @@ namespace ORE.Imagery
         public const string OsmCredit = "\u00A9 OpenStreetMap contributors";
         public const string Credit = "Railways: OpenRailwayMap, CC-BY-SA 2.0";
 
-        public static ImageryService Service => new ImageryService { Name = "OpenRailwayMap", Url = "https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", SizeLimit = 256, Use = ImageryUse.Overlay };
+        public static ImageryService Service
+        {
+            get
+            {
+                var service = new ImageryService { Name = "OpenRailwayMap", Url = ServiceAddresses.Get(ServiceAddresses.Railways), SizeLimit = 256, Use = ImageryUse.Overlay };
+                if (service.Url != ServiceAddresses.BuiltIn(ServiceAddresses.Railways)) service.Name = "rail" + service.Fingerprint;
+                return service;
+            }
+        }
 
-        public static ImageryService OpenStreetMap => ImageryServiceStore.Presets().First(s => s.Use == ImageryUse.Overlay);
+        public static ImageryService OpenStreetMap
+        {
+            get
+            {
+                var store = new ImageryServiceStore();
+                try { store.Load(); } catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                return store.Services.FirstOrDefault(s => s.Use == ImageryUse.Overlay && s.Kind == ImageryRequestKind.Tiles) ?? ImageryServiceStore.Presets().First(s => s.Use == ImageryUse.Overlay);
+            }
+        }
     }
 }

@@ -6,6 +6,7 @@
 //   2026-12-15 18:30 UTC  No change; header added (was needed for the 1.6.1 copy).
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-22 21:19 UTC  EditorForget: textures written again by a save are read again.
+//   2026-12-27 14:02 UTC  ORE: textures that are read again or belonged to an older version of an edited tile can be freed (EditorForget).
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -306,10 +307,23 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>ORE editor, loader thread: files of these names (no folder, no extension) are read again when next used.
-        /// Not disposed: tiles still on screen use them until their new version is ready.</summary>
-        public void EditorForget(HashSet<string> names)
+        /// Not disposed: tiles still on screen use them until their new version is ready. Returns them, to be freed after that.</summary>
+        public List<Texture2D> EditorForget(HashSet<string> names)
         {
+            var gone = new List<Texture2D>();
             foreach (var key in Textures.Keys.Where(k => names.Contains(Path.GetFileNameWithoutExtension(k.Substring(k.LastIndexOf('\\') + 1)))).ToList())
+            {
+                gone.Add(Textures[key]);
+                Textures.Remove(key);
+                TextureMarks.Remove(key);
+            }
+            return gone;
+        }
+
+        /// <summary>ORE editor, loader thread: this texture (if it is one of ours) is about to be freed.</summary>
+        public void EditorForget(Texture2D texture)
+        {
+            foreach (var key in Textures.Where(t => ReferenceEquals(t.Value, texture)).Select(t => t.Key).ToList())
             {
                 Textures.Remove(key);
                 TextureMarks.Remove(key);

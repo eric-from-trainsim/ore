@@ -13,6 +13,7 @@
 //   2026-12-21 16:44 UTC  AnyTile: a route tile to copy the layout from when a new tile has no loaded neighbour.
 //   2026-12-22 21:19 UTC  Save merges the material paint into the terrain textures (TerrainPaintMerge).
 //   2026-12-23 18:42 UTC  User: the quad tree follows the tile files on every save when Settings > Use quad tree is ticked.
+//   2026-12-27 14:03 UTC  User: undo data on disk instead of in memory. A snapshot keeps the tiles through UndoStore.
 
 using System;
 using System.Collections.Generic;
@@ -205,13 +206,13 @@ namespace ORE.Terrain
         public sealed class Snapshot
         {
             readonly MstsTerrainStore Store;
-            readonly Dictionary<(int, int), TerrainTile> Before = new Dictionary<(int, int), TerrainTile>();
+            readonly Dictionary<(int, int), TerrainTile.Kept> Before = new Dictionary<(int, int), TerrainTile.Kept>();
             readonly HashSet<(int, int)> Created = new HashSet<(int, int)>();
             public Snapshot(MstsTerrainStore store) { Store = store; }
             public void Keep(TerrainTile tile)
             {
                 if (tile.IsNew && !Before.ContainsKey((tile.TileX, tile.TileZ))) { Created.Add((tile.TileX, tile.TileZ)); return; }
-                if (!Before.ContainsKey((tile.TileX, tile.TileZ))) Before[(tile.TileX, tile.TileZ)] = tile.Clone();
+                if (!Before.ContainsKey((tile.TileX, tile.TileZ))) Before[(tile.TileX, tile.TileZ)] = new TerrainTile.Kept(tile);
             }
             public void KeepCreated(int tileX, int tileZ) => Created.Add((tileX, tileZ));
             public IEnumerable<(int, int)> CreatedKeys => Created;
@@ -220,12 +221,16 @@ namespace ORE.Terrain
             public Snapshot TakeAfter()
             {
                 var after = new Snapshot(Store);
-                foreach (var key in Before.Keys) { var t = Store.Tile(key.Item1, key.Item2); if (t != null) after.Before[key] = t.Clone(); }
+                foreach (var key in Before.Keys) { var t = Store.Tile(key.Item1, key.Item2); if (t != null) after.Before[key] = new TerrainTile.Kept(t); }
                 return after;
             }
             public void Restore()
             {
-                foreach (var kv in Before) Store.Tile(kv.Key.Item1, kv.Key.Item2)?.Restore(kv.Value);
+                foreach (var kv in Before)
+                {
+                    var tile = Store.Tile(kv.Key.Item1, kv.Key.Item2);
+                    if (tile != null) kv.Value.Restore(tile);
+                }
                 foreach (var c in Created) Store.Remove(c.Item1, c.Item2);
             }
         }

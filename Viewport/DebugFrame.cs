@@ -6,6 +6,7 @@
 //   2026-12-23 11:17 UTC  Created (user 2026-12-23). Debug output of the 3D window, looked at once a frame: a new selection, a
 //                         new state of the track database, and once a minute the camera's tile, frames, unsaved changes
 //                         and memory.
+//   2026-12-27 14:03 UTC  State line: graphics memory freed, terrain patches built and kept, undo files.
 
 using System.Diagnostics;
 using System.Globalization;
@@ -44,8 +45,9 @@ namespace Orts.Viewer3D.Processes
             }
             if (DebugClock.ElapsedMilliseconds < 60000) return;
             var camera = Viewer.Camera;
-            DebugLog.Write("state", string.Format(CultureInfo.InvariantCulture, "tile {0} {1}, {2:0} frames/s, {3} unsaved, {4}", camera?.TileX, camera?.TileZ,
-                DebugFrames * 1000.0 / DebugClock.ElapsedMilliseconds, UnsavedCount, DebugLog.Memory()));
+            DebugLog.Write("state", string.Format(CultureInfo.InvariantCulture, "tile {0} {1}, {2:0} frames/s, {3} unsaved, {4}, graphics freed {5}, patches built {6} kept {7}, undo {8} files, {9} MB waiting", camera?.TileX, camera?.TileZ,
+                DebugFrames * 1000.0 / DebugClock.ElapsedMilliseconds, UnsavedCount, DebugLog.Memory(),
+                GraphicsLeftovers.Freed, TerrainTile.EditorPatchesBuilt, TerrainTile.EditorPatchesKept, ORE.Terrain.UndoStore.Files, ORE.Terrain.UndoStore.InMemory >> 20));
             DebugFrames = 0;
             DebugClock.Restart();
         }

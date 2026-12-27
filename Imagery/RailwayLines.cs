@@ -9,6 +9,7 @@
 //                         goes on under them; the short strokes beside bridges are left out too. RailwayTracks gets the pictures of
 //                         one MSTS tile or of the plan view and gives the lines in route metres. Fine pictures are asked for
 //                         only where the coarser ones show a railway.
+//   2026-12-27 15:25 UTC  User: the railway map's address is a setting (Settings > Services); a changed one is used at once.
 
 using System;
 using System.Collections.Concurrent;
@@ -732,7 +733,7 @@ namespace ORE.Imagery
 
         // One source for all views: two requests at once in all, and one pause when the server asks for it.
         static readonly ConcurrentDictionary<string, MapTileSource> Sources = new ConcurrentDictionary<string, MapTileSource>(StringComparer.OrdinalIgnoreCase);
-        static MapTileSource Source(string cacheRoot) => Sources.GetOrAdd(cacheRoot, root => new MapTileSource(RailwayMap.Service, root));
+        static MapTileSource Source(string cacheRoot) { var service = RailwayMap.Service; return Sources.GetOrAdd(cacheRoot + "|" + service.Url, _ => new MapTileSource(service, cacheRoot)); }
 
         /// <summary>The place in the pictures (at the zoom of their points) of a route point, with the route's imagery offset.</summary>
         static (double X, double Y) ToPicture(double east, double north, int zoom)

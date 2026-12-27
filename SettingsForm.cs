@@ -25,6 +25,8 @@
 //   2026-12-25 22:01 UTC  User: General tab: Import TSRE settings (settings.txt); map services and gameRoot are kept at Save too.
 //   2026-12-26 17:11 UTC  User: no route-specific settings. "Settings for" is gone; old values in a route's ORE-route.ini, which had won over a changed
 //                         setting, are no longer used. The latitude / longitude origin row is the chosen route's.
+//   2026-12-27 13:41 UTC  User: grade unit 1 in X. Choosing another grade unit converts Max grade change with it.
+//   2026-12-27 15:25 UTC  User: tab Services, the addresses of the internet services; below them the imagery services' addresses, the same list as on the Map tab.
 
 using System;
 using System.Collections.Generic;
@@ -187,11 +189,63 @@ namespace ORE
                 grid.Controls.Add(new Label { Text = definition.Help + (SettingsLive.WaitsFor.TryGetValue(definition.Key, out var when) ? "\nUsed " + when + "." : ""), AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 3, 3) }, 2, row);
                 row++;
             }
+            if (string.Equals(section, ServiceAddresses.Section, StringComparison.OrdinalIgnoreCase))
+                AddImageryRows(grid, row, bold);
             page.Controls.Add(grid);
             return page;
         }
 
         const string GeneralTab = "General";
+
+        #region Imagery services on the Services tab
+
+        readonly List<(ORE.Imagery.ImageryService Service, TextBox Box)> ImageryRows = new List<(ORE.Imagery.ImageryService, TextBox)>();
+
+        void AddImageryRows(TableLayoutPanel grid, int row, Font bold)
+        {
+            var store = new ORE.Imagery.ImageryServiceStore();
+            try { store.Load(); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { OreLog.Write("Settings: " + error.Message); return; }
+            grid.Controls.Add(new Label { Text = "Map imagery", Font = bold, AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, Margin = new Padding(3, 14, 6, 3) }, 0, row);
+            grid.Controls.Add(new Label { Text = "The services of the Map tab in the tool pane, where their keys, sizes and zoom are set too. Keywords: {lat} {lon} {zoom} {res} or {z} {x} {y} or {xmin} {ymin} {xmax} {ymax} or {minlat} {minlon} {maxlat} {maxlon}, with {width} {height}; {key} = the key.",
+                AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(6, 14, 3, 3) }, 2, row++);
+            foreach (var service in store.Services)
+            {
+                var box = new TextBox { Width = 340, Text = service.Url };
+                ImageryRows.Add((service, box));
+                grid.Controls.Add(new Label { Text = service.Name, AutoSize = true, Anchor = AnchorStyles.Top | AnchorStyles.Right, Margin = new Padding(3, 6, 6, 3) }, 0, row);
+                grid.Controls.Add(box, 1, row);
+                grid.Controls.Add(new Label { Text = service.Use == ORE.Imagery.ImageryUse.Overlay ? "Street map: View > OSM overlay and the world map" : "Imagery for the terrain", AutoSize = true, MaximumSize = new Size(420, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(6, 6, 3, 3) }, 2, row++);
+            }
+        }
+
+        /// <summary>Reset Tab: the addresses ORE came with; a service the user added keeps its own.</summary>
+        void ResetImageryRows()
+        {
+            var presets = ORE.Imagery.ImageryServiceStore.Presets();
+            foreach (var (service, box) in ImageryRows)
+                box.Text = presets.FirstOrDefault(p => string.Equals(p.Name, service.Name, StringComparison.OrdinalIgnoreCase))?.Url ?? service.Url;
+        }
+
+        /// <summary>Only addresses changed here are written, into the list as it is on the disk now.</summary>
+        void SaveImageryRows()
+        {
+            var changed = ImageryRows.Where(r => r.Box.Text.Trim() != r.Service.Url).ToList();
+            if (changed.Count == 0) return;
+            var store = new ORE.Imagery.ImageryServiceStore();
+            store.Load();
+            foreach (var (service, box) in changed)
+            {
+                var kept = store.Services.FirstOrDefault(s => string.Equals(s.Name, service.Name, StringComparison.OrdinalIgnoreCase));
+                if (kept != null) kept.Url = ORE.Imagery.ImageryService.TemplateOf(box.Text);
+            }
+            store.Save();
+            foreach (var (service, box) in changed) service.Url = box.Text.Trim();
+            OreLog.Step("Settings: imagery service addresses changed: " + string.Join(", ", changed.Select(r => r.Service.Name)));
+            ServicesChanged = true;
+        }
+
+        #endregion
 
         #region Import of a TSRE settings.txt
 
@@ -258,6 +312,7 @@ namespace ORE
         {
             try
             {
+                SaveImageryRows();
                 if (NewServices.Count > 0)
                 {
                     var store = new ORE.Imagery.ImageryServiceStore();
@@ -415,6 +470,13 @@ namespace ORE
             foreach (var editor in Editors.Values)
                 if (!OfRoute(editor) && (section == null || string.Equals(editor.Definition.Section, section, StringComparison.OrdinalIgnoreCase)))
                     editor.SetText(editor.Definition.DefaultText);
+            if (section == null || string.Equals(section, ServiceAddresses.Section, StringComparison.OrdinalIgnoreCase)) ResetImageryRows();
+        }
+
+        /// <summary>The largest grade change is kept in the grade unit: another unit, the same grade.</summary>
+        void GradeUnitChosen(string from, string to)
+        {
+            if (Editors.TryGetValue("maxGradeChange", out var limit)) limit.SetText(GradeUnits.Converted(limit.GetText(), from, to));
         }
 
         void SaveAndClose()
@@ -424,6 +486,9 @@ namespace ORE
             foreach (var editor in Editors.Values)
                 if (!EditorSettings.TryNormalize(editor.Definition.Type, editor.GetText(), out _, out var error))
                     problems.Add(editor.Definition.Section + " / " + editor.Definition.Label + ": " + error);
+                else if (ServiceAddresses.Problem(editor.Definition.Key, editor.GetText()) is string wrong)
+                    problems.Add(editor.Definition.Section + " / " + editor.Definition.Label + ": " + wrong);
+            problems.AddRange(ImageryRows.Where(r => !ServiceAddresses.IsWeb(r.Box.Text)).Select(r => ServiceAddresses.Section + " / " + r.Service.Name + ": must be an address that starts with https:// or http://"));
             if (problems.Count > 0)
             {
                 MessageBox.Show(this, "Please correct these values:\n\n" + string.Join("\n", problems), Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -467,7 +532,7 @@ namespace ORE
             var importProblem = SaveImported();
             if (importProblem != null)
             {
-                MessageBox.Show(this, "The settings are saved, but not the map services or folder from settings.txt:\n\n" + importProblem, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, "The settings are saved, but not the imagery services or the folder from settings.txt:\n\n" + importProblem, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -496,6 +561,8 @@ namespace ORE
             ComboBox Choice;
             TextBox Box2;
             Panel Swatch;
+            /// <summary>What was set or chosen last: the value before when another one is chosen by hand.</summary>
+            string LastText;
 
             public SettingEditor(SettingDefinition definition, SettingsForm owner)
             {
@@ -581,6 +648,11 @@ namespace ORE
                         Choice = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
                         Choice.Items.AddRange(Definition.Choices);
                         Choice.SelectedIndexChanged += (s, e) => Changed();
+                        // Chosen by hand only, not when the form is filled or reset.
+                        if (Definition.Key.Equals("gradeUnit", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Choice.SelectionChangeCommitted += (s, e) => { Owner.GradeUnitChosen(LastText, GetText()); LastText = GetText(); };
+                        }
                         return Choice;
 
                     default: // String
@@ -623,6 +695,7 @@ namespace ORE
                 }
                 else
                     Box.Text = text;
+                LastText = GetText();
                 Changed();
             }
 

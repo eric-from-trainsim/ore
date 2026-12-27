@@ -29,6 +29,7 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-26 23:04 UTC  User: Terrain and Shadow set in F2 were lost at the save when the object had no StaticFlags line: it is added now.
 //                         Collision of a static object (Static / CollideObject). A block added before a changed one no longer breaks it.
+//   2026-12-27 14:16 UTC  The blocks of deleted objects are kept for undo after the save.
 
 using System;
 using System.Collections.Generic;
@@ -142,6 +143,7 @@ namespace Orts.Viewer3D
             var written = 0;
             var found = new HashSet<uint>();
             var gone = new HashSet<uint>();
+            var takenOut = new List<(uint Uid, string Block)>();
             foreach (var obj in Children(text, world.Open + 1, world.Close))
             {
                 var fields = Children(text, obj.Open + 1, obj.Close);
@@ -156,6 +158,7 @@ namespace Orts.Viewer3D
                     continue;
                 if (edit.Deleted || replaced)
                 {
+                    if (!replaced) takenOut.Add((uid, text.Substring(obj.Start, obj.Close + 1 - obj.Start)));
                     // Remove the block with the indentation before it and the line break after it.
                     var start = obj.Start;
                     while (start > 0 && (text[start - 1] == ' ' || text[start - 1] == '\t'))
@@ -226,6 +229,7 @@ namespace Orts.Viewer3D
             File.WriteAllBytes(temp, encoding.GetPreamble().Concat(encoding.GetBytes(final)).ToArray());
             File.Copy(temp, path, true);
             File.Delete(temp);
+            foreach (var (uid, block) in takenOut) WorldEdits.KeepTakenOut(tileX, tileZ, uid, block);
             return written;
         }
 

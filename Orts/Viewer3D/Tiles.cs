@@ -7,6 +7,7 @@
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-21 16:42 UTC  ORE P5 terrain: EditorTileFolder (edited tiles load from ORE's live copy folder until saved) and
 //                         EditorReload (loader thread: drop and reload edited tiles so the terrain follows the brush).
+//   2026-12-27 14:02 UTC  EditorTileFiles: the live copy of a tile is never read while it is being written.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
@@ -92,7 +93,9 @@ namespace Orts.Viewer3D
                 return;
 
             var editorFolder = Zoom == TileName.Zoom.Small ? EditorTileFolder?.Invoke(tileX, tileZ) : null;
-            var newTile = new Tile(editorFolder ?? FilePath, tileX, tileZ, Zoom, visible);
+            Tile newTile;
+            if (editorFolder == null) newTile = new Tile(FilePath, tileX, tileZ, Zoom, visible);
+            else lock (EditorTileFiles) newTile = new Tile(editorFolder, tileX, tileZ, Zoom, visible);
             if (newTile.Loaded)
             {
                 tileList.Add(newTile);
@@ -116,6 +119,9 @@ namespace Orts.Viewer3D
 
         /// <summary>ORE editor: folder (ending in a separator) holding the live copy of an edited tile, or null for the route's.</summary>
         public static Func<int, int, string> EditorTileFolder;
+
+        /// <summary>ORE editor: held while the files of a live copy are written or read, so neither finds the other's file open.</summary>
+        public static readonly object EditorTileFiles = new object();
 
         /// <summary>ORE editor (loader thread): forget these 1 x 1 tiles and load them again (from the live copy when edited).</summary>
         [CallOnThread("Loader")]

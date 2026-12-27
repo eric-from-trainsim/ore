@@ -259,6 +259,8 @@
   <!-- ORE.exe beside the Libraries folder, starting Libraries\ORE.dll. -->
   <Target Name="RootExe" AfterTargets="Build">
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(OutDir)..\ORE.exe" AppBinaryName="Libraries\ORE.dll" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')" WindowsGraphicalUserInterface="true" />
+    <!-- The download program: the same library under another name (Downloads\DownloadProgram.cs). -->
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(OutDir)..\ORE-Downloads.exe" AppBinaryName="Libraries\ORE.dll" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')" WindowsGraphicalUserInterface="true" />
     <Delete Files="$(OutDir)ORE.exe" />
   </Target>
 

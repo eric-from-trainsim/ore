@@ -26,6 +26,7 @@
 //                         for imagery laid before (Start or Use source on the tile, no download).
 //   2026-12-25 01:59 UTC  User: microtex is optional over imagery. Without it the shader names ORE_flat.ace, an even grey.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 16:01 UTC  ImageryBuilder.FetchAsync: only gets a tile's images into the cache (download program).
 
 using System;
 using System.Collections.Generic;
@@ -411,6 +412,30 @@ namespace ORE.Imagery
             var tex = Warp(mosaic, foot, plan.PixelZoom, bx0, by0, size, out double missingFraction);
             progress?.Invoke(1.0);
             return new ImageryResult { Texture = tex, MissingFraction = missingFraction, Requests = plan.Requests.Count, Missing = missing, MetresPerPixel = plan.MetresPerPixelHere };
+        }
+
+        /// <summary>Gets the images over a tile into the cache and makes nothing of them. Returns how many there are over the tile.</summary>
+        public static async Task<int> FetchAsync(ImageryService service, int tileX, int tileZ, int size, ImageryFetcher fetcher, CancellationToken ct, int referenceZoom, Action<double> progress)
+        {
+            var plan = ImageryPlanner.Plan(service, new TileFootprint(tileX, tileZ), referenceZoom, size);
+            int done = 0, there = 0;
+            using var gate = new SemaphoreSlim(4);
+            await Task.WhenAll(plan.Requests.Select(async r =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await fetcher.FetchAsync(service, r, ct).ConfigureAwait(false);
+                    Interlocked.Increment(ref there);
+                }
+                catch (ImageryException e) when (e.Missing) { }
+                finally
+                {
+                    gate.Release();
+                    progress?.Invoke(Interlocked.Increment(ref done) / (double)Math.Max(1, plan.Requests.Count));
+                }
+            }).ToList()).ConfigureAwait(false);
+            return there;
         }
 
         /// <summary>Copies an image into the mosaic at its place, dropping the crop border; resized first if the service sent another size.</summary>

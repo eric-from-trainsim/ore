@@ -9,6 +9,7 @@
 //                         edges in terrainGridTileColor. Hiding the terrain also turns "stick to terrain" off so the
 //                         camera can go through the ground; showing it again puts the camera setting back.
 //   2026-12-23 22:56 UTC  Changed colors show at once.
+//   2026-12-27 14:01 UTC  User: memory grows while editing. The old line buffers are freed when the lines are built again (GraphicsLeftovers).
 
 using System;
 using System.Collections.Generic;
@@ -161,6 +162,7 @@ namespace Orts.Viewer3D
                 {
                     Buffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionColor), Vertices.Length, BufferUsage.WriteOnly);
                     Buffer.SetData(Vertices);
+                    GraphicsLeftovers.Own(this, Buffer);
                 }
                 graphicsDevice.SetVertexBuffer(Buffer);
                 graphicsDevice.DrawPrimitives(PrimitiveType.LineList, 0, Vertices.Length / 2);

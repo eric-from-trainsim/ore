@@ -55,6 +55,7 @@
 //   2026-12-26 00:44 UTC  The note of a locked road says that Del deletes it.
 //   2026-12-26 02:17 UTC  The note of a locked road: Del removes its RDB line too.
 //   2026-12-26 23:04 UTC  Undo after a save brings the old value of a table row back into the .w file.
+//   2026-12-27 13:41 UTC  User: grades as 1 in X, shown and typed.
 
 using System;
 using System.Collections.Generic;
@@ -226,7 +227,7 @@ namespace ORE
             tips.SetToolTip(EditCarList, "Car list name from carspawn.dat / openrails\\carspawn.dat (ORTSListName); empty = default list");
             EditGrade = EditBox();
             SectionsGrid = MakeSectionsGrid();
-            tips.SetToolTip(EditGrade, "Grade of the track (first section), in the unit chosen in Settings > Track; Apply sets the pitch");
+            tips.SetToolTip(EditGrade, "Grade of the track (first section), in the unit chosen in Settings > Track, or typed as 1 in 80 (-1 in 80 = down, level); Apply sets the pitch");
             GradeLabel = new Label { Text = "Grade", AutoSize = true, Anchor = AnchorStyles.Left };
             SectionsLabel = new Label { Text = "Sections", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 0) };
             ProfileLabel = new Label { Text = "Track profile", AutoSize = true, Anchor = AnchorStyles.Left };
@@ -723,7 +724,7 @@ namespace ORE
             GradeLabel.Visible = EditGrade.Visible = piece;
             var grade = piece ? ObjectSelection.GradeOf(obj) : null;
             GradeLabel.Text = "Grade (" + ORE.GradeUnits.Label + ")";
-            EditGrade.Text = FilledGrade = grade.HasValue ? ORE.GradeUnits.FromRise(grade.Value).ToString("0.###", Inv) : "";
+            EditGrade.Text = FilledGrade = grade.HasValue ? ORE.GradeUnits.BoxText(grade.Value) : "";
             var dyn = obj?.Source as DyntrackObj;
             SectionsLabel.Visible = SectionsGrid.Visible = SectionsNote.Visible = ProfileLabel.Visible = EditProfile.Visible = dyn != null;
             FillSectionsGrid(dyn);
@@ -1280,13 +1281,13 @@ namespace ORE
             // P3: a typed grade sets the pitch.
             if (EditGrade.Visible && EditGrade.Text.Trim() != FilledGrade)
             {
-                if (!float.TryParse(EditGrade.Text.Trim(), NumberStyles.Float, Inv, out var gradeValue))
+                if (!ORE.GradeUnits.TryParse(EditGrade.Text, out var gradeRise))
                 {
                     EditGrade.BackColor = Color.MistyRose;
                     EditStatus.Text = "Fix the red boxes";
                     return;
                 }
-                var newPitch = ObjectSelection.PitchForGrade(obj, ORE.GradeUnits.ToRise(gradeValue));
+                var newPitch = ObjectSelection.PitchForGrade(obj, gradeRise);
                 if (newPitch.HasValue)
                 {
                     pitch = newPitch.Value;

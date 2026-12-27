@@ -8,6 +8,7 @@
 //   2026-12-27 05:03 UTC  Created (user: an overnight experiment). Reads an OpenStreetMap file (.osm, XML) that the user downloaded: railways, roads,
 //                         water, woods and buildings, in metres of the route's world (through ImageryOffset, so they lie where the imagery lies).
 //                         ORE does not fetch the data itself. The data is (c) OpenStreetMap contributors, ODbL.
+//   2026-12-27 15:30 UTC  User: the map data can also be downloaded by ORE (OsmDownload.cs).
 
 using System;
 using System.Collections.Generic;

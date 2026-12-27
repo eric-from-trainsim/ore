@@ -9,6 +9,7 @@
 //   2026-12-25 23:32 UTC  Joints of a run may be crooked (OpenEnds now looks at the headings too).
 //   2026-12-27 02:48 UTC  User: starting and ending elevation: lift raises the first end (track joined there is carried by it), RiseTo finds the
 //                         grade for a height of the far end, Far / FarHeight tell which end that is and where it comes.
+//   2026-12-27 13:41 UTC  Message names 1 in 2 too.
 
 using System;
 using System.Collections.Generic;
@@ -192,7 +193,7 @@ namespace ORE.TrackDb
                 (x0, y0) = (x1, plan.FarHeight);
                 if (Math.Abs(slope) < 0.01f) break;
                 x1 += off / slope;
-                if (Math.Abs(x1) > Steepest) { problem = "the run is too short for that height difference (steeper than 50 %)"; return null; }
+                if (Math.Abs(x1) > Steepest) { problem = "the run is too short for that height difference (steeper than 50 %, 1 in 2)"; return null; }
             }
             var last = Plan(run, fixedEnd, x1, false, None, catalog, 0, lift);
             if (last.Problem == null && Math.Abs(last.FarHeight - height) < 0.01f) return x1;

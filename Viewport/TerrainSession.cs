@@ -24,6 +24,7 @@
 //   2026-12-23 22:56 UTC  Settings changed while a route is open: only the changed starting values are taken over.
 //   2026-12-27 04:36 UTC  A tile taken out of the route is not drawn; the files that leave the route (TileFileList) count as unsaved and go
 //                         with the save, after the tiles were written.
+//   2026-12-27 14:03 UTC  User: memory and stopped updates. Undo data goes to files (UndoStore) in the temporary folder, folders left by a run that did not end properly are removed, a live copy that can't be written is tried again (RetryFailed), and the save looks up the pictures in use once.
 
 using System;
 using System.Collections.Generic;
@@ -117,6 +118,9 @@ namespace ORE
             TileFileList.Reset();
             Store.Merge.Library = () => Materials;
             try { if (Directory.Exists(LiveFolder)) Directory.Delete(LiveFolder, true); } catch (Exception) { }
+            lock (Live) { Failed.Clear(); told = false; }
+            CleanEarlier();
+            UndoStore.Open(Path.Combine(LiveFolder, "undo"));
             TerrainViewer.EditorMapTexels = (region, target, side) =>
             {
                 lock (Lock)
@@ -207,6 +211,13 @@ namespace ORE
         {
             foreach (var (x, z) in tiles.Distinct().ToList())
             {
+                bool map, plain;
+                lock (Live)
+                {
+                    // What a failed attempt before this one asked for still counts.
+                    Failed.TryGetValue((x, z), out var before);
+                    map = withMaterialMap || before.Map; plain = unmerged || before.Unmerged;
+                }
                 try
                 {
                     TerrainTile tile;
@@ -217,20 +228,58 @@ namespace ORE
                         // One taken out of the route is looked for in the live folder too, where it is not, until the save removes its files.
                         lock (Live) { if (TileFileList.IsRemoved(x, z)) Live.Add((x, z)); else Live.Remove((x, z)); }
                         var name = TerrainTile.NameOf(x, z);
-                        foreach (var f in Directory.Exists(LiveFolder) ? Directory.GetFiles(LiveFolder, name + "*") : new string[0]) File.Delete(f);
+                        lock (TileManager.EditorTileFiles)
+                            foreach (var f in Directory.Exists(LiveFolder) ? Directory.GetFiles(LiveFolder, name + "*") : new string[0]) File.Delete(f);
                     }
                     else
                     {
-                        lock (Lock) tile.WriteCopy(LiveFolder, withMaterialMap, unmerged || !Store.Merge.HasMerged(x, z) ? (Action<TerrainTile>)null : t => Store.Merge.Point(t, true));
+                        lock (Lock) lock (TileManager.EditorTileFiles) tile.WriteCopy(LiveFolder, map, plain || !Store.Merge.HasMerged(x, z) ? (Action<TerrainTile>)null : t => Store.Merge.Point(t, true));
                         lock (Live) Live.Add((x, z));
                     }
                     TerrainViewer.EditorRefresh.Enqueue((x, z));
+                    lock (Live) if (Failed.Remove((x, z)) && Failed.Count == 0) told = false;
                 }
                 catch (Exception e)
                 {
+                    bool tell;
+                    lock (Live) { Failed[(x, z)] = (map, plain); tell = !told; told = true; retryAt = Environment.TickCount64 + 2000; }
+                    if (tell) TerrainViewer.EditorProblem?.Invoke(e.Message);
                     Trace.TraceWarning("ORE terrain: live copy of {0} failed: {1}", TerrainTile.NameOf(x, z), e.Message);
                 }
             }
+        }
+
+        /// <summary>Tiles whose live copy could not be written: tried again until it works.</summary>
+        static readonly Dictionary<(int X, int Z), (bool Map, bool Unmerged)> Failed = new Dictionary<(int X, int Z), (bool Map, bool Unmerged)>();
+        static bool told;
+        static long retryAt;
+
+        /// <summary>Every frame: tiles the 3D view could not follow are tried again every two seconds.</summary>
+        public static void RetryFailed()
+        {
+            List<(int X, int Z)> again;
+            lock (Live)
+            {
+                if (Failed.Count == 0 || Environment.TickCount64 < retryAt) return;
+                retryAt = Environment.TickCount64 + 2000;
+                again = Failed.Keys.ToList();
+            }
+            Refresh(again);
+        }
+
+        /// <summary>Folders of earlier runs that ended without cleaning up.</summary>
+        static void CleanEarlier()
+        {
+            try
+            {
+                foreach (var folder in Directory.GetDirectories(Path.GetDirectoryName(LiveFolder)))
+                {
+                    if (!int.TryParse(Path.GetFileName(folder), out var id) || string.Equals(folder, LiveFolder, StringComparison.OrdinalIgnoreCase)) continue;
+                    try { using (var p = Process.GetProcessById(id)) if (!p.HasExited) continue; } catch (ArgumentException) { }
+                    try { Directory.Delete(folder, true); } catch (Exception) { }
+                }
+            }
+            catch (Exception) { }   // no such folder yet
         }
 
         /// <summary>After a material was added: a live copy of terrainmaterials.dat for the 3D view until Ctrl+S.</summary>
@@ -249,6 +298,7 @@ namespace ORE
 
         public static void Cleanup()
         {
+            UndoStore.Close();
             try { if (Directory.Exists(LiveFolder)) Directory.Delete(LiveFolder, true); } catch (Exception) { }
         }
 
@@ -334,7 +384,7 @@ namespace ORE
         }
 
         /// <summary>A file on its way out that the route shows again: the tile is back, or a patch has the picture.</summary>
-        static bool InUse(LeavingFile file)
+        static bool InUse(LeavingFile file, HashSet<string> pictures)
         {
             var name = Path.GetFileNameWithoutExtension(file.Path);
             if (!file.IsPicture)
@@ -345,8 +395,21 @@ namespace ORE
                 if (file.Path.EndsWith(".pmap", StringComparison.OrdinalIgnoreCase)) return tile.PmapIds != null;
                 return true;
             }
-            return Store.LoadedTiles.Any(t => Enumerable.Range(0, t.PatchCount * t.PatchCount)
-                .Any(i => string.Equals(Path.GetFileNameWithoutExtension(TerrainEdits.Pick(t, i % t.PatchCount, i / t.PatchCount).Texture ?? ""), name, StringComparison.OrdinalIgnoreCase)));
+            return pictures.Contains(name);
+        }
+
+        /// <summary>Names (no extension) of the textures the loaded tiles show.</summary>
+        static HashSet<string> UsedPictures()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var t in Store.LoadedTiles)
+            {
+                var shaders = t.Shaders();
+                foreach (var index in Enumerable.Range(0, t.PatchCount * t.PatchCount).Select(i => t.GetPatch(i % t.PatchCount, i / t.PatchCount).ShaderIndex).Distinct())
+                    if (index >= 0 && index < shaders.Count)
+                        names.Add(Path.GetFileNameWithoutExtension(new TerrainEdits.PatchTexture { Shader = shaders[index] }.Texture ?? ""));
+            }
+            return names;
         }
 
         /// <summary>Ctrl+S: edited tiles, TD index and terrainmaterials.dat (backups first).</summary>
@@ -371,7 +434,8 @@ namespace ORE
                     Store.Merge.Ace = string.Equals(s.GetString("imageryFormat", "dds"), "ace", StringComparison.OrdinalIgnoreCase);
                     backups.AddRange(Store.Save(stamp));
                     ShowMerged();
-                    var (gone, problems) = TileFileList.Delete(InUse);
+                    HashSet<string> pictures = null;
+                    var (gone, problems) = TileFileList.Delete(f => InUse(f, pictures ??= UsedPictures()));
                     if (gone > 0) OreLog.Step("Save: " + gone + " file(s) of cleared or removed tiles deleted");
                     if (problems.Count > 0) return (false, backups, "these files could not be removed: " + string.Join("; ", problems.Take(10)));
                 }

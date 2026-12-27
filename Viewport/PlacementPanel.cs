@@ -44,6 +44,7 @@
 //   2026-12-23 22:57 UTC  The auto-placement and track boxes follow Settings while the route is open.
 //   2026-12-24 22:47 UTC  User: in a low window the list tabs at the bottom give way, the library list always shows at least three rows
 //                         (LibraryPaneHeights). Spike track and Spike road in the library start a spike path.
+//   2026-12-27 13:48 UTC  User: no Class column in the library list (the class is in the tip of a row), the picture and its buttons to the right of the list.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -150,15 +151,17 @@ namespace ORE
                 HideSelection = false,
                 MultiSelect = false,
                 VirtualMode = true,
+                HeaderStyle = ColumnHeaderStyle.None,   // one column needs no title
+                ShowItemToolTips = true,
             };
             // Name = the .ref description, or the file name when it has none (user: no File column).
             LibraryList.Columns.Add("Name", 220);
-            LibraryList.Columns.Add("Class", 120);
+            LibraryList.ClientSizeChanged += (s, e) => { var width = LibraryList.ClientSize.Width - 2; if (width > 20 && LibraryList.Columns[0].Width != width) LibraryList.Columns[0].Width = width; };
             LibraryList.RetrieveVirtualItem += (s, e) =>
             {
                 var entry = e.ItemIndex >= 0 && e.ItemIndex < Shown.Count ? Shown[e.ItemIndex] : null;
                 var item = new ListViewItem(entry == null ? "" : (PlaceTool.Lists.IsFavorite(entry.Key) ? "\u2605 " : "") + entry.DisplayName);
-                item.SubItems.Add(entry == null ? "" : entry.Class);
+                if (entry != null) item.ToolTipText = entry.DisplayName + "\n" + entry.Class;
                 if (entry != null && !entry.Placeable) item.ForeColor = SystemColors.GrayText;
                 e.Item = item;
             };
@@ -173,23 +176,32 @@ namespace ORE
                 if (entry != null) Choose(entry, true);
             };
 
-            var preview = new TableLayoutPanel { Dock = DockStyle.Bottom, ColumnCount = 2, Height = ShapeThumbnails.Height + 8 };
-            preview.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ShapeThumbnails.Width + 6));
+            // Beside the list (user): the picture, what is known of the entry, and its buttons.
+            var preview = new TableLayoutPanel { Dock = DockStyle.Right, ColumnCount = 1, RowCount = 4, Width = ShapeThumbnails.Width + 10, Padding = new Padding(4, 0, 0, 0) };
             preview.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            Thumbnail = new PictureBox { Width = ShapeThumbnails.Width, Height = ShapeThumbnails.Height, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.CenterImage };
+            preview.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            preview.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            preview.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            preview.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            Thumbnail = new PictureBox { Width = ShapeThumbnails.Width, Height = ShapeThumbnails.Height, Margin = new Padding(0, 0, 0, 2), BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
             Thumbnail.Visible = EditorSettings.Current.GetBool("previewThumbnails", true);
-            var infoColumn = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            EntryInfo = new Label { AutoSize = false, Width = 150, Height = 90 };
-            FavoriteButton = new Button { Text = "Add to favorites", AutoSize = true, Enabled = false };
+            EntryInfo = new Label { AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, Margin = new Padding(0) };
+            FavoriteButton = new Button { Text = "Add to favorites", Dock = DockStyle.Fill, Height = 26, AutoEllipsis = true, Margin = new Padding(0, 2, 0, 0), Enabled = false };
             FavoriteButton.Click += (s, e) => { var entry = PlaceTool.Entry; if (entry != null) PlaceTool.ToggleFavorite(entry); };
-            AddToRefButton = new Button { Text = "Add to .ref...", AutoSize = true, Enabled = false };
+            AddToRefButton = new Button { Text = "Add to .ref...", Dock = DockStyle.Fill, Height = 26, AutoEllipsis = true, Margin = new Padding(0, 2, 0, 0), Enabled = false };
             AddToRefButton.Click += (s, e) => AddToRef();
-            infoColumn.Controls.Add(EntryInfo);
-            infoColumn.Controls.Add(FavoriteButton);
-            infoColumn.Controls.Add(AddToRefButton);
-            infoColumn.SizeChanged += (s, e) => EntryInfo.Width = Math.Max(80, infoColumn.ClientSize.Width - 6);
             preview.Controls.Add(Thumbnail, 0, 0);
-            preview.Controls.Add(infoColumn, 1, 0);
+            preview.Controls.Add(EntryInfo, 0, 1);
+            preview.Controls.Add(FavoriteButton, 0, 2);
+            preview.Controls.Add(AddToRefButton, 0, 3);
+            // In a narrow pane the list keeps its room and the picture gets smaller.
+            void FitPreview(int all)
+            {
+                var width = Math.Max(90, Math.Min(ShapeThumbnails.Width, all - 180));
+                if (Thumbnail.Width == width) return;
+                Thumbnail.Size = new Size(width, width * ShapeThumbnails.Height / ShapeThumbnails.Width);
+                preview.Width = width + preview.Padding.Horizontal;
+            }
 
             library.Controls.Add(LibraryList);
             library.Controls.Add(preview);
@@ -459,8 +471,12 @@ namespace ORE
                         }
                     }
                     var row = LibraryList.Font.Height + 4;
-                    var rows = filterRow.Height + 4 * row + 10 + SystemInformation.HorizontalScrollBarHeight;   // the column titles and three entries
-                    var share = LibraryPaneHeights.Share(outer.Height - outer.SplitterWidth - inner.SplitterWidth, wantLibrary, wantPlacement, rows, preview.Height, header.Height + ModeLabel.Height + 90);
+                    var list = 4 * row + 6;
+                    var rows = filterRow.Height + list;
+                    FitPreview(outer.Width);
+                    // What the column beside the list needs more than four entries: the picture, two lines and the buttons.
+                    var beside = Math.Max(0, (Thumbnail.Visible ? Thumbnail.Height + 2 : 0) + 2 * row + 58 - list);
+                    var share = LibraryPaneHeights.Share(outer.Height - outer.SplitterWidth - inner.SplitterWidth, wantLibrary, wantPlacement, rows, beside, header.Height + ModeLabel.Height + 90);
                     preview.Visible = share.Preview;
                     outer.Panel2Collapsed = share.Lists == 0;
                     if (share.Lists > 0) outer.SplitterDistance = Math.Min(outer.Height - outer.SplitterWidth, share.Library + inner.SplitterWidth + share.Placement);

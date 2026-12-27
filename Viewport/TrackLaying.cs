@@ -62,6 +62,7 @@
 //   2026-12-25 23:32 UTC  User: the far end of a dragged piece did not snap. The end that came near other track joins it, before the joint the
 //                         piece was dragged from (TrackSnap.BestPair). Open ends near the camera have their cyan posts while a piece is dragged.
 //   2026-12-27 00:37 UTC  User: X and Shift+X pick the nearest open end in all three dimensions (TrackSnap.NearestPair), not only by horizontal distance.
+//   2026-12-27 13:41 UTC  User: grades as 1 in X; GradeUnits is in GradeUnits.cs now.
 
 using System;
 using System.Collections.Generic;
@@ -78,46 +79,6 @@ using Orts.Simulation;
 
 namespace ORE
 {
-    /// <summary>How grades are shown and typed (Settings > Track, gradeUnit).</summary>
-    public static class GradeUnits
-    {
-        public static string Unit
-        {
-            get
-            {
-                var u = (EditorSettings.Current.GetString("gradeUnit", "permille") ?? "").Trim().ToLowerInvariant();
-                return u.StartsWith("deg") ? "degrees" : u.StartsWith("perc") || u == "%" ? "percent" : "permille";
-            }
-        }
-
-        public static string Label => Unit == "degrees" ? "deg" : Unit == "percent" ? "%" : "‰";
-
-        /// <summary>Rise per metre -> the chosen unit.</summary>
-        public static float FromRise(float rise)
-        {
-            switch (Unit)
-            {
-                case "degrees": return MathHelper.ToDegrees((float)Math.Atan(rise));
-                case "percent": return rise * 100f;
-                default: return rise * 1000f;
-            }
-        }
-
-        /// <summary>The chosen unit -> rise per metre.</summary>
-        public static float ToRise(float value)
-        {
-            switch (Unit)
-            {
-                case "degrees": return (float)Math.Tan(MathHelper.ToRadians(value));
-                case "percent": return value / 100f;
-                default: return value / 1000f;
-            }
-        }
-
-        public static float RiseOfAx(float ax) => TrackGrade.RiseOfAx(ax);
-        public static float AxOfRise(float rise) => TrackGrade.AxOfRise(rise);
-    }
-
     public static partial class PlaceTool
     {
         /// <summary>Snap new track to open ends (user: on by default for track; unticked stays off for this session).</summary>
@@ -361,8 +322,8 @@ namespace Orts.Viewer3D
                 r.Target = target;
                 r.ErrorM = snap.ErrorM;
                 r.Pose = new PlacePose { TileX = snap.TileX, TileZ = snap.TileZ, P = snap.Position, Hpr = snap.Hpr };
-                r.Status = string.Format(System.Globalization.CultureInfo.InvariantCulture, "Joined to an open {0} end; attach end {1} of {2} (X = next); grade {3:0.#} {4}{5}",
-                    proto.IsRoad ? "road" : "track", r.AttachEnd + 1, r.EndCount, GradeUnits.FromRise(rise), GradeUnits.Label,
+                r.Status = string.Format(System.Globalization.CultureInfo.InvariantCulture, "Joined to an open {0} end; attach end {1} of {2} (X = next); grade {3}{4}",
+                    proto.IsRoad ? "road" : "track", r.AttachEnd + 1, r.EndCount, GradeUnits.Say(rise),
                     r.OverLimit ? " - over the grade change limit (allowed, drawn red)" : "");
             }
             else
@@ -646,7 +607,7 @@ namespace Orts.Viewer3D
                     XObject = null;
                     Trace.TraceInformation("ORE track: X fitted dynamic track {0} between {1} and {2}: {3}", piece.Key, first, other, string.Join(", ", sections));
                     Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                        "Joined at both ends: dynamic track refitted to {0:0.##} m ({1} sections, grade {2:0.#} {3})", bridge.Length, sections.Count, GradeUnits.FromRise(bridge.Rise), GradeUnits.Label));
+                        "Joined at both ends: dynamic track refitted to {0:0.##} m ({1} sections, grade {2})", bridge.Length, sections.Count, GradeUnits.Say(bridge.Rise)));
                     return;
                 }
             }
@@ -664,8 +625,8 @@ namespace Orts.Viewer3D
                     // User: between two pieces a fixed shape is turned / tilted about the joined end so its other end lands too.
                     position = Rounded(fitted);
                     hpr = fitted.Hpr;
-                    secondNote = string.Format(System.Globalization.CultureInfo.InvariantCulture, "; both ends joined (grade {0:0.##} {1}, other end off by {2:0.###} m)",
-                        GradeUnits.FromRise(gradeRise), GradeUnits.Label, fitGap);
+                    secondNote = string.Format(System.Globalization.CultureInfo.InvariantCulture, "; both ends joined (grade {0}, other end off by {1:0.###} m)",
+                        GradeUnits.Say(gradeRise, "0.##"), fitGap);
                 }
                 else
                     secondNote = string.Format(System.Globalization.CultureInfo.InvariantCulture,

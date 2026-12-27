@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-15 18:30 UTC  Copied unmodified from the Open Rails unstable source.
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
+//   2026-12-27 14:01 UTC  ORE: the buffers are freed when the object is built again or leaves the view (GraphicsLeftovers).
 
 // COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -100,6 +101,7 @@ namespace Orts.Viewer3D
             {
                 VertexBuffer = new VertexBuffer(viewer.GraphicsDevice, typeof(VertexPositionNormalTexture), trees.Count, BufferUsage.WriteOnly);
                 VertexBuffer.SetData(trees.ToArray());
+                GraphicsLeftovers.Own(this, VertexBuffer);
             }
 
             PrimitiveCount = trees.Count / 3;

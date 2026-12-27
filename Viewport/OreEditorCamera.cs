@@ -61,6 +61,7 @@
 //                         usual speed; straight up / down follows the camera speed, Ctrl = a tenth.
 //   2026-12-26 20:04 UTC  User: Ctrl is always 10 times slower and Shift 4 times faster than the camera speed (keys, wheel, straight up / down); their own
 //                         settings are gone. Raising / lowering objects with Shift + wheel stays 5 times.
+//   2026-12-27 13:52 UTC  User: the height lock (.) is a setting too (Settings > General), and is remembered.
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
@@ -121,7 +122,10 @@ namespace Orts.Viewer3D
         const float PitchLimit = 1.57f;                    // radians, just under straight up / down
         const float UnitsPerSecond = 30.0f;            // metres per second at speed 1
 
-        bool LockHeight;
+        /// <summary>Forward movement stays level. The . key and the tick in Settings > General are the same switch.</summary>
+        public volatile bool LockHeight = ORE.EditorSettings.Current.GetBool("cameraHeightLock", false);
+        /// <summary>The key was pressed; the viewport (render thread) keeps the setting.</summary>
+        public volatile bool LockHeightChanged;
 
         // Follow the track (TDB line) with W/S, arrows or the wheel.
         const float FollowCaptureM = 1.0f;       // camera must be this close (horizontally) to the track centre line
@@ -410,7 +414,10 @@ namespace Orts.Viewer3D
             }
 
             if (ORE.EditorKeys.Pressed("CameraLockHeight"))
+            {
                 LockHeight = !LockHeight;
+                LockHeightChanged = true;
+            }
             if (ORE.EditorKeys.Pressed("EditorCameraCollisionToggle"))
                 StickToTerrain = !StickToTerrain;
 

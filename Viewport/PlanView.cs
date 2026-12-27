@@ -25,6 +25,7 @@
 //   2026-12-27 04:38 UTC  User: right-click a tile to have its heights and imagery downloaded, its imagery cleared, or its terrain and pictures taken
 //                         out of the route (TileJobs). Tiles in the queue have a colored frame and their state; tiles taken out are crossed until the save.
 //   2026-12-27 05:09 UTC  EXPERIMENTAL-OSM: the woods, railways and switches of an OpenStreetMap file, and its entries in the tile menu.
+//   2026-12-27 13:44 UTC  User: several tiles selected with Ctrl (one by one) or a Shift box; they stay while the map moves, and right-click on them acts on all.
 
 using System;
 using System.Collections.Generic;
@@ -55,33 +56,120 @@ namespace ORE
         float? IPlanSurface.CameraHeading => cameraPlace()?.Heading;
         Control IPlanSurface.Canvas => canvas;
 
+        // ------------------------------------------------------------------ selected tiles
+
+        /// <summary>Tiles selected with Ctrl or Shift. They stay selected while the map is moved or zoomed; Esc or the menu lets them go.</summary>
+        readonly HashSet<(int X, int Z)> marked = new HashSet<(int X, int Z)>();
+        /// <summary>The corners of the box being drawn with Shift, in the window.</summary>
+        Point? boxFrom;
+        Point boxTo;
+        static readonly Color MarkColor = Color.FromArgb(0, 150, 255);
+
+        (int X, int Z) TileAt(Point p)
+        {
+            var (east, north) = ToWorld(p);
+            return ((int)Math.Floor((east + 1024) / 2048), (int)Math.Floor((north + 1024) / 2048));
+        }
+
+        /// <summary>Every tile the box touches.</summary>
+        List<(int X, int Z)> TilesInBox()
+        {
+            var a = TileAt(new Point(Math.Min(boxFrom.Value.X, boxTo.X), Math.Max(boxFrom.Value.Y, boxTo.Y)));
+            var b = TileAt(new Point(Math.Max(boxFrom.Value.X, boxTo.X), Math.Min(boxFrom.Value.Y, boxTo.Y)));
+            var tiles = new List<(int X, int Z)>();
+            if ((long)(b.X - a.X + 1) * (b.Z - a.Z + 1) > MostTiles) return tiles;
+            for (var x = a.X; x <= b.X; x++) for (var z = a.Z; z <= b.Z; z++) tiles.Add((x, z));
+            return tiles;
+        }
+
+        /// <summary>A box over more than this selects nothing: it was drawn on a map far too small to see tiles.</summary>
+        const int MostTiles = 5000;
+        /// <summary>From here on a download asks first.</summary>
+        const int ManyTiles = 50;
+
+        void ClearMarked()
+        {
+            if (marked.Count == 0 && boxFrom == null) return;
+            marked.Clear(); boxFrom = null;
+            canvas.Capture = false;
+            ShowMarked();
+        }
+
+        void ShowMarked(string text = null)
+        {
+            info.Text = text ?? (marked.Count == 0 ? "No tiles selected" : marked.Count == 1 ? "1 tile selected" : marked.Count + " tiles selected");
+            canvas.Invalidate();
+        }
+
+        void DrawMarked(Graphics g)
+        {
+            var box = boxFrom.HasValue ? TilesInBox() : new List<(int X, int Z)>();
+            if (marked.Count > 0 || box.Count > 0)
+                using (var fill = new SolidBrush(Color.FromArgb(55, MarkColor)))
+                using (var pen = new Pen(MarkColor, 2))
+                    foreach (var (x, z) in marked.Union(box))
+                    {
+                        var a = ToScreen(x * 2048.0 - 1024, z * 2048.0 + 1024); var b = ToScreen(x * 2048.0 + 1024, z * 2048.0 - 1024);
+                        if (b.X < 0 || b.Y < 0 || a.X > canvas.Width || a.Y > canvas.Height) continue;
+                        g.FillRectangle(fill, a.X, a.Y, b.X - a.X, b.Y - a.Y);
+                        g.DrawRectangle(pen, a.X, a.Y, b.X - a.X, b.Y - a.Y);
+                    }
+            if (boxFrom == null) return;
+            using (var pen = new Pen(Color.Black) { DashStyle = DashStyle.Dash })
+                g.DrawRectangle(pen, Math.Min(boxFrom.Value.X, boxTo.X), Math.Min(boxFrom.Value.Y, boxTo.Y), Math.Abs(boxTo.X - boxFrom.Value.X), Math.Abs(boxTo.Y - boxFrom.Value.Y));
+        }
+
         void IPlanSurface.TileItems(ContextMenuStrip menu, Point p)
         {
             var (east, north) = ToWorld(p);
-            var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
-            var job = TileJobs.Of(tx, tz);
-            menu.Items.Add(new ToolStripMenuItem("Tile " + tx + " " + tz + (job == null ? "" : ": " + job.State)) { Enabled = false });
+            var (tx, tz) = TileAt(p);
+            // On one of the selected tiles the menu is for all of them, beside them for the tile under the pointer.
+            var tiles = marked.Contains((tx, tz)) ? marked.OrderBy(t => t.X).ThenBy(t => t.Z).ToList() : new List<(int X, int Z)> { (tx, tz) };
+            var several = tiles.Count > 1;
+            var job = several ? null : TileJobs.Of(tx, tz);
+            menu.Items.Add(new ToolStripMenuItem(several ? tiles.Count + " selected tiles" : "Tile " + tx + " " + tz + (job == null ? "" : ": " + job.State)) { Enabled = false });
             void Item(string text, TileJobKind kind, string tip)
             {
-                var item = new ToolStripMenuItem(text) { Checked = job != null && job.Problem == null && job.Kind == kind, ToolTipText = tip };
-                item.Click += (s, e) => { TileJobs.Toggle(tx, tz, kind); canvas.Invalidate(); };
+                // Among several, tiles without terrain have nothing to clear or remove.
+                var wanted = several && kind != TileJobKind.Download ? tiles.Where(t => cover.Of(t.X, t.Z) != null || TileJobs.Of(t.X, t.Z) != null).ToList() : tiles;
+                var have = wanted.Count(t => TileJobs.Of(t.X, t.Z) is TileJob j && j.Problem == null && j.Kind == kind);
+                var item = new ToolStripMenuItem(text + (several ? " (" + wanted.Count + ")" : ""))
+                {
+                    CheckState = have == 0 ? CheckState.Unchecked : have == wanted.Count ? CheckState.Checked : CheckState.Indeterminate,
+                    Enabled = wanted.Count > 0, ToolTipText = tip,
+                };
+                item.Click += (s, e) =>
+                {
+                    if (kind == TileJobKind.Download && have < wanted.Count && wanted.Count - have >= ManyTiles &&
+                        MessageBox.Show(this, "Download heights and imagery for " + (wanted.Count - have) + " tiles? Tiles without terrain are made. This can take long and use much disk space.", "ORE", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    if (several) TileJobs.Toggle(wanted, kind); else TileJobs.Toggle(tx, tz, kind);
+                    canvas.Invalidate();
+                };
                 menu.Items.Add(item);
             }
             Item("Download heights and imagery", TileJobKind.Download, "With the settings of the Height and Map tabs; a tile without terrain is made. Click again to take it off the queue.");
             Item("Clear imagery", TileJobKind.ClearImagery, "Ground texture instead of the map pictures; their files in TERRTEX are deleted at the save, without backups.");
-            Item("Remove tile (terrain and imagery)", TileJobKind.Remove, "Its files in TILES and TERRTEX are deleted at the save, without backups, and the quad tree is updated. The .w file with its objects stays.");
-            if (job?.Problem != null)
+            Item(several ? "Remove tiles (terrain and imagery)" : "Remove tile (terrain and imagery)", TileJobKind.Remove, "The files in TILES and TERRTEX are deleted at the save, without backups, and the quad tree is updated. The .w file with its objects stays.");
+            var wrong = tiles.Select(t => TileJobs.Of(t.X, t.Z)).Where(j => j?.Problem != null).ToList();
+            if (wrong.Count > 0)
             {
-                var item = new ToolStripMenuItem("Forget what went wrong");
-                item.Click += (s, e) => TileJobs.Drop(job);
+                var item = new ToolStripMenuItem("Forget what went wrong" + (several ? " (" + wrong.Count + ")" : ""));
+                item.Click += (s, e) => { foreach (var j in wrong) TileJobs.Drop(j); };
                 menu.Items.Add(item);
             }
             // EXPERIMENTAL-OSM
             if (OsmTool.On) menu.Items.Add(new ToolStripSeparator());
-            if (OsmTool.On) menu.Items.Add(OsmTool.Menu(selection, Path.GetDirectoryName(worldFolder), new ORE.Osm.MapPoint(east, north), Math.Max(6, 12 / scale), LookAt, canvas.Invalidate));
+            if (OsmTool.On) menu.Items.Add(OsmTool.Menu(selection, Path.GetDirectoryName(worldFolder), new ORE.Osm.MapPoint(east, north), Math.Max(6, 12 / scale), LookAt, canvas.Invalidate, tiles));
             var count = TileJobs.Count;
-            if (count == 0) return;
+            if (count == 0 && marked.Count == 0) return;
             menu.Items.Add(new ToolStripSeparator());
+            if (marked.Count > 0)
+            {
+                var none = new ToolStripMenuItem("Clear tile selection (" + marked.Count + ")") { ToolTipText = "Also with Esc in the plan view" };
+                none.Click += (s, e) => ClearMarked();
+                menu.Items.Add(none);
+            }
+            if (count == 0) return;
             var all = new ToolStripMenuItem("Stop all tile jobs (" + count + ")");
             all.Click += (s, e) => TileJobs.DropAll();
             menu.Items.Add(all);
@@ -223,12 +311,27 @@ namespace ORE
             info = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 18, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8f) };
             canvas = new DoubleBufferedBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(236, 236, 228) };
             canvas.Paint += (s, e) => PaintMap(e.Graphics);
-            canvas.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left || e.Button == MouseButtons.Right) { dragFrom = e.Location; dragging = true; dragMoved = false; canvas.Focus(); } };
+            canvas.MouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left && e.Button != MouseButtons.Right) return;
+                canvas.Focus();
+                if (boxFrom != null) return;
+                if (e.Button == MouseButtons.Left && !dragging && (ModifierKeys & Keys.Shift) != 0) { boxFrom = boxTo = e.Location; canvas.Invalidate(); return; }
+                dragFrom = e.Location; dragging = true; dragMoved = false;
+            };
             canvas.MouseMove += (s, e) =>
             {
                 var (east, north) = ToWorld(e.Location);
                 var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
-                info.Text = string.Format(CultureInfo.InvariantCulture, "Tile {0} {1}   x {2:F0}  z {3:F0}   {4:F2} px/m", tx, tz, east - tx * 2048.0, north - tz * 2048.0, scale) + (TileJobs.Of(tx, tz) is TileJob job ? "   " + job.State : "");
+                info.Text = string.Format(CultureInfo.InvariantCulture, "Tile {0} {1}   x {2:F0}  z {3:F0}   {4:F2} px/m", tx, tz, east - tx * 2048.0, north - tz * 2048.0, scale) + (TileJobs.Of(tx, tz) is TileJob job ? "   " + job.State : "")
+                    + (marked.Count == 0 ? "" : marked.Count == 1 ? "   1 tile selected" : "   " + marked.Count + " tiles selected");
+                if (boxFrom != null)
+                {
+                    boxTo = e.Location;
+                    var n = TilesInBox().Count;
+                    ShowMarked(n == 0 ? "Too many tiles: zoom in, or draw a smaller box" : n == 1 ? "1 tile" : n + " tiles");
+                    return;
+                }
                 if (!dragging) return;
                 if (Math.Abs(e.X - dragFrom.X) + Math.Abs(e.Y - dragFrom.Y) > 3) dragMoved = true;
                 if (!dragMoved) return;
@@ -240,14 +343,31 @@ namespace ORE
             };
             canvas.MouseUp += (s, e) =>
             {
+                if (boxFrom != null)
+                {
+                    if (e.Button != MouseButtons.Left) return;
+                    boxTo = e.Location;
+                    marked.UnionWith(TilesInBox());
+                    boxFrom = null;
+                    ShowMarked();
+                    return;
+                }
                 var click = dragging && !dragMoved;
                 dragging = false;
+                if (click && e.Button == MouseButtons.Left && (ModifierKeys & Keys.Control) != 0)
+                {
+                    var tile = TileAt(e.Location);
+                    if (!marked.Remove(tile)) marked.Add(tile);
+                    ShowMarked();
+                    return;
+                }
                 if (click && e.Button == MouseButtons.Right) PathTool.Menu(e.Location);
                 else if (click && e.Button == MouseButtons.Left && !PathTool.Click(e.Location)) SelectAt(e.Location);
             };
             canvas.MouseDoubleClick += (s, e) =>
             {
-                if (e.Button != MouseButtons.Left) return;
+                // Two quick clicks with Ctrl or Shift are two tiles.
+                if (e.Button != MouseButtons.Left || (ModifierKeys & (Keys.Control | Keys.Shift)) != 0) return;
                 var (east, north) = ToWorld(e.Location);
                 var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
                 moveCamera(tx, tz, (float)(east - tx * 2048.0), (float)(north - tz * 2048.0));
@@ -261,6 +381,8 @@ namespace ORE
                 centreN += before.North - after.North;
                 canvas.Invalidate();
             };
+            canvas.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) ClearMarked(); };
+            canvas.MouseCaptureChanged += (s, e) => { if (boxFrom != null && MouseButtons == MouseButtons.None) { boxFrom = null; canvas.Invalidate(); } };
             canvas.Resize += (s, e) => canvas.Invalidate();
             Controls.Add(canvas);
             Controls.Add(info);
@@ -725,6 +847,7 @@ namespace ORE
 
             OsmTool.Draw(g, ToScreen, scale, west, south, east, north, true); // EXPERIMENTAL-OSM
             DrawTileJobs(g);
+            DrawMarked(g);
 
             // Object footprints, selected ones highlighted.
             HashSet<EditorObject> selected;
@@ -792,7 +915,7 @@ namespace ORE
                 }
             }
             using (var hint = new Font("Segoe UI", 7.5f))
-                g.DrawString("N \u2191   drag pan, wheel zoom, click select, right-click tile menu, double-click move camera", hint, Brushes.DimGray, 4, canvas.Height - 16);
+                g.DrawString("N \u2191   drag pan, wheel zoom, click select, right-click tile menu, double-click move camera, Ctrl + click / Shift + box select tiles", hint, Brushes.DimGray, 4, canvas.Height - 16);
             if (showRailways.Checked || OsmTool.File != null) // EXPERIMENTAL-OSM
                 using (var credit = new Font("Segoe UI", 7.5f))
                 {

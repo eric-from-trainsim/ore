@@ -10,6 +10,8 @@
 //   2026-12-25 22:01 UTC  Map services imported on the Settings page show on the Map page at once.
 //   2026-12-26 15:45 UTC  Overlapping track (showOverlapTrack, overlapTrackColor).
 //   2026-12-26 17:11 UTC  User: no route-specific settings.
+//   2026-12-27 13:52 UTC  User: camera height lock (cameraHeightLock).
+//   2026-12-27 14:30 UTC  View > Tool icons follows its setting.
 
 using System;
 using System.Collections.Generic;
@@ -123,10 +125,12 @@ namespace Orts.Viewer3D.Processes
             WorldBoundaryItem.Checked = settings.GetBool("showWorldBoundaries", true);
             TileBoundaryItem.Checked = settings.GetBool("showTileBoundaries", true);
             OverlapItem.Checked = settings.GetBool("showOverlapTrack", false);
+            ToolIconsItem.Checked = settings.GetBool("showToolIcons", true);
             LocationFlagsItem.Checked = settings.GetBool("showLocationFlags", true);
             ThumbnailsItem.Checked = settings.GetBool("previewThumbnails", true);
 
             // 3D view.
+            if (changed.Contains("cameraHeightLock") && Viewer.EditorCamera != null) Viewer.EditorCamera.LockHeight = settings.GetBool("cameraHeightLock", false);
             Orts.Viewer3D.OsmOverlay.Opacity = Math.Max(0, Math.Min(100, settings.GetInt("osmOverlayOpacity", 85))) / 100f;
             if (changed.Contains("weatherSoundVolume")) SoundStream.EditorWeatherVolumeChanged();
             if (changed.Contains("terrainGridColor") || changed.Contains("terrainGridTileColor")) TerrainGrid.Redraw = true;

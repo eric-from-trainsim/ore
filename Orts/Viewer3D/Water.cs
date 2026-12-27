@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-15 18:30 UTC  Copied unmodified from the Open Rails unstable source.
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
+//   2026-12-27 14:02 UTC  ORE: EditorResources, so the buffers of a tile that was built again can be freed.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -157,6 +158,9 @@ namespace Orts.Viewer3D
             vertexBuffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionNormalTexture), vertexData.Count, BufferUsage.WriteOnly);
             vertexBuffer.SetData(vertexData.ToArray());
         }
+
+        /// <summary>ORE editor: what the graphics card holds for this water.</summary>
+        internal IEnumerable<GraphicsResource> EditorResources => new GraphicsResource[] { VertexBuffer, IndexBuffer };
 
         [CallOnThread("Loader")]
         internal static void Mark()

@@ -8,6 +8,7 @@
 //                         Reference\ KEYS.md and the test script,
 //                         UserData\ everything ORE writes for the user: ORE.ini, map services and keys, logs, downloaded
 //                         heights and images, thumbnails. Prepare() moves what earlier versions kept elsewhere.
+//   2026-12-27 16:01 UTC  UseData: the download program gets the user data folder from ORE.
 
 using System;
 using System.Collections.Generic;
@@ -41,7 +42,10 @@ namespace ORE
         /// <summary>What Prepare did, for the log (the log itself is in UserData, so it can't be written there yet).</summary>
         public static readonly List<string> Notes = new List<string>();
 
-        static readonly Lazy<string> userData = new Lazy<string>(() => Prepare(Root, Roaming, Notes));
+        static Lazy<string> userData = new Lazy<string>(() => Prepare(Root, Roaming, Notes));
+
+        /// <summary>The download program runs from a folder of its own but works with ORE's user data. Before anything else is used.</summary>
+        public static void UseData(string folder) => userData = new Lazy<string>(() => folder);
 
         /// <summary>&lt;program&gt;\UserData, or the old place when the program folder can't be written to (Program Files).</summary>
         public static string UserData => userData.Value;

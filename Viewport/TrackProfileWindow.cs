@@ -9,6 +9,7 @@
 //   2026-12-25 22:53 UTC  User: Select next track piece (right-click > Track, Alt+N).
 //   2026-12-26 01:53 UTC  User: Ctrl+N selects track pieces the opposite way of Alt+N. Both go on from their own end of the selected run, so they can be
 //                         mixed; which way is ahead is set by the camera at the first press.
+//   2026-12-27 13:41 UTC  User: grades as 1 in X when that is the grade unit.
 
 using System;
 using System.Collections.Generic;
@@ -108,7 +109,7 @@ namespace Orts.Viewer3D
             Chart.Invalidate();
         }
 
-        static string Percent(double value, bool sign) => (sign && value > 0.005 ? "+" : "") + value.ToString("0.00", Inv) + " %";
+        static string Percent(double value, bool sign) => ORE.GradeUnits.IsOneIn ? ORE.GradeUnits.OneInText((float)(value / 100)) : (sign && value > 0.005 ? "+" : "") + value.ToString("0.00", Inv) + " %";
 
         void Say()
         {

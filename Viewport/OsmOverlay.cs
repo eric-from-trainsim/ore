@@ -15,6 +15,7 @@
 //   2026-12-27 04:00 UTC  User: OpenRailwayMap's lines were 2 to 3 times too wide. They are now drawn as bands 1 m wide along the middle
 //                         of the lines (RailwayTracks), on the ground, instead of the map's pictures. The camera's own tile comes first,
 //                         and a tile whose lines could not be had is asked for again after a minute.
+//   2026-12-27 14:01 UTC  User: memory grows while editing. The old line buffers are freed when the lines are built again (GraphicsLeftovers).
 
 using System;
 using System.Collections.Concurrent;
@@ -136,6 +137,7 @@ namespace Orts.Viewer3D
                     var tex = new Texture2D(viewer.RenderProcess.GraphicsDevice, TextureSize, TextureSize, true, SurfaceFormat.Color);
                     var levels = TextureWriters.Mipmaps(picture);
                     for (int level = 0; level < levels.Count; level++) tex.SetData(level, null, levels[level].Data, 0, levels[level].Data.Length);
+                    GraphicsLeftovers.Own(entry, tex);
                     entry.Texture = tex;
                 }
                 catch (Exception e)
@@ -243,6 +245,7 @@ namespace Orts.Viewer3D
                 {
                     Buffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionColor), Vertices.Length, BufferUsage.WriteOnly);
                     Buffer.SetData(Vertices);
+                    GraphicsLeftovers.Own(this, Buffer);
                 }
                 graphicsDevice.SetVertexBuffer(Buffer);
                 graphicsDevice.DrawPrimitives(PrimitiveType.TriangleList, 0, Vertices.Length / 3);
@@ -352,6 +355,7 @@ namespace Orts.Viewer3D
                 {
                     Buffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionTexture), Vertices.Length, BufferUsage.WriteOnly);
                     Buffer.SetData(Vertices);
+                    GraphicsLeftovers.Own(this, Buffer);
                 }
                 if (IndexBuffer == null)
                 {

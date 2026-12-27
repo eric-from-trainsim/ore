@@ -2,6 +2,8 @@ ORE - Other Route Editor  (build X)
 
 What is in this folder:
   ORE.exe       the program
+  ORE-Downloads.exe
+                goes on with the tile downloads after ORE is closed (ORE starts it itself)
   Reference\    KEYS.md (keys and instructions), ORE-beta-test-script.md, EXPERIMENTAL.md
   Libraries\    everything the program needs, including its own copy of the Open Rails libraries
                 (unstable build U2026.12.02), so Open Rails updates cannot break it
@@ -13,7 +15,7 @@ New install
    Needs the .NET 6 Desktop Runtime (already there if Open Rails unstable runs).
 
 Update
-1. Close ORE.
+1. Close ORE. (ORE-Downloads.exe may go on: it runs from a copy in UserData.)
 2. Coming from a build before 2026-12-23 19:02 UTC: delete everything in the ORE folder except ORE.ini
    and anything you put there yourself. ORE used to keep its libraries beside ORE.exe; they are not used now.
    Later updates: delete Libraries and Reference only. Never delete UserData.

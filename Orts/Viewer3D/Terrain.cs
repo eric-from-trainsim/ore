@@ -11,6 +11,8 @@
 //                         library after it changed, so the 3D view follows the terrain tools.
 //   2026-12-22 20:47 UTC  Live painting (EditorPaint queue); edited tiles stay on screen until their new version is ready, so no flash.
 //   2026-12-22 21:19 UTC  EditorTextures: terrain textures written again by a save are read again.
+//   2026-12-27 14:02 UTC  User: memory grows after many terrain updates and updates seem to stop after 20 to 25 minutes. Every update built 1024 patches anew and the old ones stayed in graphics memory for ever: they are freed now (EditorFree).
+//   2026-12-27 14:02 UTC  Patches that look the same are taken over from the older version of the tile, so an update builds a few patches only. An edit that can't be shown is tried again instead of ending the 3D view (EditorProblem).
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -82,12 +84,25 @@ namespace Orts.Viewer3D
         public static readonly System.Collections.Concurrent.ConcurrentQueue<string> EditorTextures = new System.Collections.Concurrent.ConcurrentQueue<string>();
 
         List<TerrainTile> EditorDropped;
+        /// <summary>The edited tiles being shown; asked for again when that fails.</summary>
+        HashSet<(int X, int Z)> EditorEdited;
+        /// <summary>Patches of a dropped tile that look the same as before go into its new version.</summary>
+        bool EditorKeepPatches;
+        int EditorFailures;
+        long EditorNotBefore;
+        /// <summary>ORE editor: tiles that are drawn no more, and the frame at which that was so.</summary>
+        readonly List<(TerrainTile Tile, long Frame)> EditorOld = new List<(TerrainTile, long)>();
+        /// <summary>ORE editor: textures replaced by a newer file.</summary>
+        readonly List<(Texture2D Texture, long Frame)> EditorOldTextures = new List<(Texture2D, long)>();
+        /// <summary>ORE editor: the 3D view could not show an edit (called once until it works again).</summary>
+        public static Action<string> EditorProblem;
 
         void EditorApplyRefresh()
         {
             var edited = new HashSet<(int X, int Z)>();
             while (EditorRefresh.TryDequeue(out var t)) edited.Add(t);
             if (edited.Count == 0 && !EditorMaterialsChanged) return;
+            EditorKeepPatches = !EditorMaterialsChanged;
             if (EditorMaterialsChanged)
             {
                 EditorMaterialsChanged = false;
@@ -99,9 +114,11 @@ namespace Orts.Viewer3D
             while (EditorTextures.TryDequeue(out var name)) textures.Add(System.IO.Path.GetFileNameWithoutExtension(name));
             if (textures.Count > 0)
             {
-                Viewer.TextureManager.EditorForget(textures);
+                EditorKeepPatches = false;
+                foreach (var texture in Viewer.TextureManager.EditorForget(textures)) EditorOldTextures.Add((texture, GraphicsLeftovers.Frame));
                 Viewer.MaterialManager.EditorForget(textures);
             }
+            EditorEdited = edited;
             Viewer.Tiles.EditorReload(edited);
             var rebuild = new HashSet<(int X, int Z)>();
             foreach (var (x, z) in edited)
@@ -137,9 +154,62 @@ namespace Orts.Viewer3D
 
         public void Load()
         {
-            var cancellation = Viewer.LoaderProcess.CancellationToken;
-            if (Program.EditorMode)
+            if (!Program.EditorMode) { LoadTiles(); return; }
+            EditorFree();
+            if (Environment.TickCount64 < EditorNotBefore) return;
+            try
+            {
                 EditorApplyRefresh();
+                LoadTiles();
+                EditorEdited = null;
+                EditorFailures = 0;
+            }
+            catch (Exception error) when (EditorEdited != null && !Viewer.LoaderProcess.CancellationToken.IsCancellationRequested)
+            {
+                // An edit that can't be shown right now (a file or the memory of the graphics card) must not end the 3D view, nor be
+                // forgotten: the tiles on screen stay, and the edited ones are asked for again.
+                EditorFailures++;
+                foreach (var tile in EditorEdited) EditorRefresh.Enqueue(tile);
+                EditorNotBefore = Environment.TickCount64 + Math.Min(30000, 1000 * EditorFailures);
+                GraphicsLeftovers.Sweep(true);
+                Trace.TraceWarning("ORE terrain: the 3D view could not show the last edit, trying again: {0}", error);
+                if (EditorFailures == 1) EditorProblem?.Invoke(error.Message);
+            }
+            EditorApplyPaint();
+        }
+
+        /// <summary>Loader thread: frees the graphics memory of older versions of edited tiles and of tiles out of view. Neither the
+        /// graphics library nor the garbage collector does that by itself, so it grew with every edit.</summary>
+        void EditorFree()
+        {
+            GraphicsLeftovers.Sweep();
+            var frame = GraphicsLeftovers.Frame;
+            if (!EditorOld.Any(o => frame - o.Frame >= GraphicsLeftovers.SafeFrames) && !EditorOldTextures.Any(o => frame - o.Frame >= GraphicsLeftovers.SafeFrames)) return;
+            var due = EditorOld.Where(o => frame - o.Frame >= GraphicsLeftovers.SafeFrames).Select(o => o.Tile).ToList();
+            EditorOld.RemoveAll(o => frame - o.Frame >= GraphicsLeftovers.SafeFrames);
+            // A newer version can use the same patches and the same material map.
+            var used = new HashSet<object>(ReferenceEqualityComparer.Instance);
+            foreach (var tile in TerrainTiles.Concat(EditorOld.Select(o => o.Tile))) foreach (var resource in tile.EditorResources()) used.Add(resource);
+            foreach (var resource in due.SelectMany(t => t.EditorResources()).Distinct().Where(o => !used.Contains(o)))
+            {
+                // Pictures and detail textures are shared; the texture manager keeps those.
+                if (resource is Texture2D texture)
+                {
+                    if (!due.Any(t => ReferenceEquals(t.EditorMap, texture))) continue;
+                    Viewer.TextureManager.EditorForget(texture);
+                }
+                GraphicsLeftovers.Free(resource);
+            }
+            foreach (var old in EditorOldTextures.Where(o => frame - o.Frame >= GraphicsLeftovers.SafeFrames && !used.Contains(o.Texture)).ToList())
+            {
+                EditorOldTextures.Remove(old);
+                if (old.Texture != SharedMaterialManager.MissingTexture) GraphicsLeftovers.Free(old.Texture);
+            }
+        }
+
+        void LoadTiles()
+        {
+            var cancellation = Viewer.LoaderProcess.CancellationToken;
 
             if (TileX != VisibleTileX || TileZ != VisibleTileZ)
             {
@@ -182,7 +252,8 @@ namespace Orts.Viewer3D
                             tt.TileZ == tile.TileZ && tt.Size == tile.Size &&
                             tt.ProceduralTerrainEligible == proceduralTerrainEligible) ??
                             new TerrainTile(Viewer, Viewer.Tiles, tile,
-                                proceduralTerrainEligible ? TerrainMaterialLibrary : null);
+                                proceduralTerrainEligible ? TerrainMaterialLibrary : null,
+                                EditorKeepPatches ? EditorDropped?.FirstOrDefault(old => old.TileX == tile.TileX && old.TileZ == tile.TileZ && old.Size == tile.Size) : null);
                     })
                     .Union(loTiles
                         .Where(t => t != null).Distinct()
@@ -205,10 +276,11 @@ namespace Orts.Viewer3D
                     RetiredProceduralTerrainTiles.AddRange(EditorDropped.Where(tile => tile.ProceduralTerrainEligible));
                     EditorDropped = null;
                 }
+                var before = TerrainTiles;
                 TerrainTiles = newTerrainTiles;
+                if (Program.EditorMode)
+                    foreach (var tile in before.Except(newTerrainTiles)) EditorOld.Add((tile, GraphicsLeftovers.Frame));
             }
-            if (Program.EditorMode)
-                EditorApplyPaint();
         }
 
         void LoadTerrainMaterialLibrary()
@@ -249,6 +321,7 @@ namespace Orts.Viewer3D
         [CallOnThread("Updater")]
         public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
+            GraphicsLeftovers.NextFrame();
             if (Program.EditorMode && TerrainGrid.HideTerrain)
                 return;
             var tiles = TerrainTiles;
@@ -310,8 +383,23 @@ namespace Orts.Viewer3D
             return true;
         }
 
+        /// <summary>ORE editor: the material map this version of the tile was built with, or null.</summary>
+        internal Texture2D EditorMap => EditorProcedural?.MaterialMapTexture;
+
+        /// <summary>ORE editor: everything on the graphics card that this tile draws with (some of it shared with others).</summary>
+        internal IEnumerable<GraphicsResource> EditorResources()
+        {
+            foreach (var patch in TerrainPatches)
+                if (patch != null) foreach (var resource in patch.EditorResources) yield return resource;
+            if (WaterTile != null) foreach (var resource in WaterTile.EditorResources) yield return resource;
+            if (EditorMap != null) yield return EditorMap;
+        }
+
+        /// <summary>ORE editor: patches taken over from the older version of a tile, and patches built, so far.</summary>
+        internal static long EditorPatchesKept, EditorPatchesBuilt;
+
         public TerrainTile(Viewer viewer, TileManager tileManager, Tile tile,
-            TerrainMaterialFile terrainMaterialLibrary)
+            TerrainMaterialFile terrainMaterialLibrary, TerrainTile older = null)
         {
             TileX = tile.TileX;
             TileZ = tile.TileZ;
@@ -332,8 +420,15 @@ namespace Orts.Viewer3D
             for (var x = 0; x < PatchCount; ++x)
                 for (var z = 0; z < PatchCount; ++z)
                     if (tile.GetPatch(x, z).DrawingEnabled)
+                    {
+                        // ORE editor: a patch that looks the same as in the older version is taken over (a brush changes a few of 256).
+                        var look = Program.EditorMode ? TerrainPrimitive.EditorLookOf(tileManager, tile, x, z) : 0;
+                        var same = proceduralTerrain == null && older != null && older.EditorProcedural == null && older.PatchCount == PatchCount ? older.TerrainPatches[x, z] : null;
+                        if (same != null && same.EditorLook == look) { TerrainPatches[x, z] = same; ++EditorPatchesKept; continue; }
                         TerrainPatches[x, z] = new TerrainPrimitive(viewer, tileManager, tile,
-                            x, z, proceduralTerrain);
+                            x, z, proceduralTerrain) { EditorLook = look };
+                        ++EditorPatchesBuilt;
+                    }
 
             if (tile.ContainsWater)
                 WaterTile = new WaterPrimitive(viewer, tile);
@@ -381,6 +476,42 @@ namespace Orts.Viewer3D
         // ORE editor: to change the material layers of a patch that is on screen.
         readonly string TerrainTextures;
         readonly int TilePatchCount;
+
+        /// <summary>ORE editor: a number made from everything the patch is built from.</summary>
+        internal ulong EditorLook;
+
+        internal IEnumerable<GraphicsResource> EditorResources
+        {
+            get
+            {
+                yield return PatchVertexBuffer;
+                if (PatchIndexBuffer != null) yield return PatchIndexBuffer;
+                if (PatchMaterial is TerrainMaterial material) foreach (var texture in material.EditorTextures) yield return texture;
+            }
+        }
+
+        /// <summary>ORE editor: heights and holes of the patch and one sample round it (also from the next tiles), place, texture and mapping.</summary>
+        internal static ulong EditorLookOf(TileManager tileManager, Tile tile, int patchX, int patchZ)
+        {
+            var hash = 14695981039346656037UL;
+            void Add(int value) { unchecked { hash = (hash ^ (uint)value) * 1099511628211UL; hash ^= hash >> 29; } }
+            void AddFloat(float value) => Add(BitConverter.SingleToInt32Bits(value));
+            var n = tile.SampleCount / tile.PatchCount;
+            for (var z = -1; z <= n + 1; z++)
+                for (var x = -1; x <= n + 1; x++)
+                {
+                    AddFloat(tileManager.GetElevation(tile, patchX * n + x, patchZ * n + z));
+                    if (x >= 0 && z >= 0 && tileManager.IsVertexHidden(tile, patchX * n + x, patchZ * n + z)) Add(1 + x + z * 1000);
+                }
+            Add(n); Add(tile.PatchCount); Add(tile.Size); AddFloat(tile.SampleSize); AddFloat(tile.Floor);
+            var patch = tile.GetPatch(patchX, patchZ);
+            foreach (var value in new[] { patch.CenterX, patch.CenterZ, patch.RadiusM, patch.X, patch.Y, patch.W, patch.B, patch.C, patch.H }) AddFloat(value);
+            var shader = tile.Shaders[patch.ShaderIndex];
+            foreach (var slot in shader.terrain_texslots) { foreach (var c in slot.Filename) Add(c); Add(-1); }
+            foreach (var uv in shader.terrain_uvcalcs) Add(uv.D);
+            Add(tile.TerrainMaterials != null && tile.TerrainMaterials.IsValid ? 1 : 0);
+            return hash;
+        }
 
         /// <summary>ORE editor, loader thread: the patch draws with its present layers from the next frame on.</summary>
         internal void EditorSetLayers(ProceduralTerrainTile proceduralTerrain)
@@ -729,6 +860,16 @@ namespace Orts.Viewer3D
             MipMapLevelOfDetailBias = 0
         };
 
+        /// <summary>ORE editor: the textures it draws with.</summary>
+        internal virtual IEnumerable<Texture2D> EditorTextures
+        {
+            get
+            {
+                if (PatchTexture != null) yield return PatchTexture;
+                if (PatchTextureOverlay != null) yield return PatchTextureOverlay;
+            }
+        }
+
         public TerrainMaterial(Viewer viewer, string terrainTexture, Texture2D defaultTexture)
             : base(viewer, terrainTexture)
         {
@@ -820,6 +961,9 @@ namespace Orts.Viewer3D
         readonly float MapScale;
         readonly float MapOffsetX;
         readonly float MapOffsetZ;
+
+        internal override IEnumerable<Texture2D> EditorTextures => base.EditorTextures
+            .Concat(Patch.Layers.SelectMany(l => new[] { l.Texture, l.DetailTexture }).Where(t => t != null));
 
         public ProceduralTerrainMaterial(Viewer viewer, string terrainTexture,
             Texture2D defaultTexture, Texture2D materialMapTexture, Texture2D noiseTexture,

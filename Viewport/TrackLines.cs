@@ -29,6 +29,7 @@
 //   2026-12-26 00:23 UTC  User: camera snap did not work on newly saved track. FindTrack searched the lines of the track database as it was when
 //                         the route was opened, with its old node numbers. The search lines are now made again whenever the database is
 //                         read again after a save.
+//   2026-12-27 14:01 UTC  User: memory grows while editing. The old line buffers are freed when the lines are built again (GraphicsLeftovers).
 
 using System;
 using System.Collections.Generic;
@@ -436,6 +437,7 @@ namespace Orts.Viewer3D
                 {
                     Buffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionColor), Vertices.Length, BufferUsage.WriteOnly);
                     Buffer.SetData(Vertices);
+                    GraphicsLeftovers.Own(this, Buffer);
                 }
                 graphicsDevice.SetVertexBuffer(Buffer);
                 graphicsDevice.DrawPrimitives(PrimitiveType.LineList, 0, Vertices.Length / 2);

@@ -22,6 +22,7 @@
 //   2026-12-18 01:05 UTC  DockHost.DefaultFloatSize / DefaultFloatPlace (first floating size and place), for the Position pane.
 //   2026-12-18 19:14 UTC  A grid (DataGridView) in a pane takes typing too (Properties sections grid).
 //   2026-12-25 23:32 UTC  ActivateView: the 3D window becomes the active one, with the keys (start of a spike path).
+//   2026-12-27 14:32 UTC  A floating pane opens below the menu and the tool icons, not over them.
 
 using System;
 using System.Collections.Generic;
@@ -445,6 +446,15 @@ namespace ORE
                 }
             }
 
+            /// <summary>A place on the menu or the icon bar moves down to the 3D view (the bar may not be there yet when the route opens).</summary>
+            static Point BelowBars(Point place, int width)
+            {
+                var top = GameForm.PointToScreen(Point.Empty);
+                var height = 26 + (EditorSettings.Current.GetBool("showToolIcons", true) ? ToolIconBar.HeightAt96 : 0);
+                var bars = new Rectangle(top, new Size(GameForm.ClientSize.Width, height * GameForm.DeviceDpi / 96));
+                return bars.IntersectsWith(new Rectangle(place, new Size(Math.Max(100, width), 30))) ? new Point(place.X, bars.Bottom + 2) : place;
+            }
+
             void ShowFloating()
             {
                 if (floating != null) return;
@@ -467,6 +477,7 @@ namespace ORE
                 foreach (var screen in Screen.AllScreens)
                     if (screen.WorkingArea.IntersectsWith(new Rectangle(place, new Size(Math.Max(100, w), 30)))) onScreen = true;
                 if (!onScreen) place = new Point(GameForm.Left + 40, GameForm.Top + 60);
+                place = BelowBars(place, w);
                 floating.Bounds = new Rectangle(place, new Size(Math.Max(Math.Min(240, DefaultFloatSize.Width), w), Math.Max(Math.Min(200, DefaultFloatSize.Height), h)));
                 Frame.Dock = DockStyle.Fill;
                 floating.Controls.Add(Frame);

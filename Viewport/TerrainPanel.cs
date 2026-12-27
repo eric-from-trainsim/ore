@@ -22,6 +22,8 @@
 //   2026-12-23 19:00 UTC  Buttons and the brush bar follow a change of the key map.
 //   2026-12-26 01:05 UTC  User: Y does no preview; the two buttons here still do and are called Preview (no key).
 //   2026-12-26 03:32 UTC  User: Water tab, buttons that turn water on or off for the whole tile.
+//   2026-12-27 14:55 UTC  User: Patch and Materials as on the Objects tab: the picture, the texture's details and the buttons to the right of the list, which
+//                         //                         uses the width of the pane. A material's texture is in the tip of its row.
 
 using System;
 using System.Collections.Generic;
@@ -120,6 +122,44 @@ namespace ORE
                 b.Click += (s, e) => { try { click(); } catch (Exception ex) { Status(ex.Message); } };
                 return b;
             }
+            // User: the list with the picture, the details and the buttons to the right of it, as wide as the pane.
+            Control Beside(TerrainToolKind kind, ListBox list, TexturePreview preview, params Button[] buttons)
+            {
+                const int Gap = 6;
+                var all = new Panel { Margin = new Padding(0, 2, 0, 2) };
+                all.Controls.Add(list); all.Controls.Add(preview); all.Controls.AddRange(buttons);
+                var body = Bodies[(int)kind];
+                void Arrange()
+                {
+                    // The page may show its scroll bar at any time: room for it is always left.
+                    var width = Math.Max(210, body.Parent.Width - SystemInformation.VerticalScrollBarWidth - 30);
+                    var side = Math.Max(76, Math.Min(ShapeThumbnails.Height + 2, width * 2 / 5));
+                    var y = preview.Arrange(width - side, side);
+                    foreach (var b in buttons)
+                    {
+                        b.AutoSize = false;
+                        b.AutoEllipsis = true;
+                        b.SetBounds(width - side, y, side, TextRenderer.MeasureText("X", b.Font).Height + 11);
+                        y = b.Bottom + 3;
+                    }
+                    list.SetBounds(0, 0, width - side - Gap, y - 3);
+                    all.Size = new Size(width, y - 2);
+                }
+                body.Parent.SizeChanged += (s, e) => Arrange();
+                all.FontChanged += (s, e) => Arrange();
+                Arrange();
+                // A row that is cut off can be read in its tip.
+                var tip = new ToolTip();
+                var shown = -1;
+                list.MouseMove += (s, e) =>
+                {
+                    var i = list.IndexFromPoint(e.Location);
+                    if (i == shown) return;
+                    shown = i;
+                    tip.SetToolTip(list, i < 0 || i >= list.Items.Count ? null : list.Items[i] is MaterialItem m ? m.Tip : list.Items[i].ToString());
+                };
+                return all;
+            }
             FlowLayoutPanel Buttons(params Button[] buttons) { var f = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(310, 0) }; f.Controls.AddRange(buttons); return f; }
 
             // Brush (all brush tools).
@@ -161,16 +201,14 @@ namespace ORE
             PickedLabel = new Label { AutoSize = true, MaximumSize = new Size(300, 0) };
             Row(paint, null, PickedLabel);
             PaintPreview = new TexturePreview(this);
-            Row(paint, null, PaintPreview);
-            TextureList = new ListBox { Height = 140, Width = 300, IntegralHeight = false };
+            TextureList = new ListBox { IntegralHeight = false };
             TextureList.SelectedIndexChanged += (s, e) =>
             {
                 if (filling || TextureList.SelectedItem == null) return;
                 TerrainSession.PutTexture = TextureList.SelectedItem.ToString();
                 TerrainSession.NotifyChanged();
             };
-            Row(paint, null, TextureList);
-            Row(paint, null, Buttons(Btn("Browse...", "Choose a texture in any folder; a copy goes into the route's TERRTEX folder (with its Snow, Spring and Autumn versions)", BrowseTexture)));
+            Row(paint, null, Beside(TerrainToolKind.Patch, TextureList, PaintPreview, Btn("Browse...", "Choose a texture in any folder; a copy goes into the route's TERRTEX folder (with its Snow, Spring and Autumn versions)", BrowseTexture)));
             TilingBox = Num(0.1m, 64, 0.5m, 2, 1);
             BiasBox = Num(0, 10, 0.1m, 2, 1);
             Row(paint, "Repeats across patch", TilingBox);
@@ -192,7 +230,7 @@ namespace ORE
                 Btn("Texture for route...", "Put the texture chosen above on the whole route: instead of the texture under the pointer, or on every patch", TextureForRoute)));
 
             var mats = Table("Materials (procedural)", TerrainToolKind.Materials, out _);
-            MaterialList = new ListBox { Height = 120, Width = 300, IntegralHeight = false };
+            MaterialList = new ListBox { IntegralHeight = false };
             MaterialList.SelectedIndexChanged += (s, e) =>
             {
                 if (filling || MaterialList.SelectedItem == null) return;
@@ -200,11 +238,9 @@ namespace ORE
                 TerrainSession.NotifyChanged();
             };
             MaterialPreview = new TexturePreview(this);
-            Row(mats, null, MaterialPreview);
-            Row(mats, null, MaterialList);
-            Row(mats, null, Buttons(
-                Btn("Browse...", "Choose a texture in any folder to paint with the brush; a copy goes into the route's TERRTEX folder (with its Snow, Spring and Autumn versions) and it joins the materials above", BrowseMaterial),
-                Btn("Use Patch texture", "Make the texture chosen on the Patch tab a material and paint with it", AddMaterial)));
+            Row(mats, null, Beside(TerrainToolKind.Materials, MaterialList, MaterialPreview,
+                Btn("Browse...", "Choose a texture in any folder to paint with the brush; a copy goes into the route's TERRTEX folder (with its Snow, Spring and Autumn versions) and it joins the materials in the list", BrowseMaterial),
+                Btn("From Patch", "Make the texture chosen on the Patch tab a material and paint with it", AddMaterial)));
             PaintBrushBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
             PaintBrushBox.Items.AddRange(new object[] { "Solid", "Airbrush" });
             PaintBrushBox.SelectedIndexChanged += (s, e) => { if (!filling) TerrainSession.PaintBrush = (PaintBrushType)PaintBrushBox.SelectedIndex; };
@@ -291,7 +327,7 @@ namespace ORE
 
         sealed class MaterialItem
         {
-            public uint Uid; public string Text;
+            public uint Uid; public string Text, Tip;
             public override string ToString() => Text;
         }
 
@@ -367,10 +403,10 @@ namespace ORE
         public void ThumbnailsChanged() { PaintPreview.Refill(); MaterialPreview.Refill(); }
 
         /// <summary>Picture of a TERRTEX texture with its name, as in the Objects tab (drawn once, then from the cache).</summary>
-        sealed class TexturePreview : FlowLayoutPanel
+        sealed class TexturePreview : Panel
         {
-            readonly PictureBox Picture = new PictureBox { Width = ShapeThumbnails.Height, Height = ShapeThumbnails.Height, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.CenterImage };
-            readonly Label Info = new Label { AutoSize = true, MaximumSize = new Size(170, 0), Margin = new Padding(4, 2, 0, 0) };
+            readonly PictureBox Picture = new PictureBox { Width = ShapeThumbnails.Height, Height = ShapeThumbnails.Height, BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
+            readonly Label Info = new Label { AutoEllipsis = true };
             string Shown;
             string PictureFile;
             bool Complete;
@@ -379,11 +415,18 @@ namespace ORE
             public TexturePreview(Control owner)
             {
                 Owner = owner;
-                AutoSize = true;
-                WrapContents = false;
-                Visible = false;
                 Controls.Add(Picture);
                 Controls.Add(Info);
+            }
+
+            /// <summary>Picture on top, three lines about it below; returns where the next control goes.</summary>
+            public int Arrange(int x, int side)
+            {
+                var lines = TextRenderer.MeasureText("X", Info.Font).Height * 3 + 2;
+                Picture.SetBounds(0, 0, side, side);
+                Info.SetBounds(0, side + 3, side, lines);
+                SetBounds(x, 0, side, side + 3 + lines);
+                return Bottom + 3;
             }
 
             /// <summary>name = file name in TERRTEX, null = nothing to show.</summary>
@@ -396,12 +439,11 @@ namespace ORE
 
             public void Refill()
             {
-                // (Visible reads false while a parent is hidden, so it is only set here, never asked.)
                 var any = !string.IsNullOrEmpty(Shown);
-                Visible = any;
                 Complete = true;
                 SetPicture(null);
-                if (!any) return;
+                // The frame stays, so that the list never jumps.
+                if (!any) { Picture.Visible = true; Info.Text = ""; return; }
                 var file = PictureFile = TerrainTextures.FileOf(TerrainSession.RoutePath, Shown);
                 var picture = file != null && EditorSettings.Current.GetBool("previewThumbnails", true);
                 Picture.Visible = picture;
@@ -420,6 +462,13 @@ namespace ORE
 
             void SetPicture(Bitmap image)
             {
+                // The stored picture is wide, a texture is square: only the middle is shown.
+                if (image != null && image.Width > image.Height)
+                {
+                    var wide = image;
+                    image = wide.Clone(new Rectangle((wide.Width - wide.Height) / 2, 0, wide.Height, wide.Height), wide.PixelFormat);
+                    wide.Dispose();
+                }
                 var old = Picture.Image;
                 Picture.Image = image;
                 old?.Dispose();
@@ -499,9 +548,9 @@ namespace ORE
                 PaintPreview.ShowTexture(!string.IsNullOrEmpty(TerrainSession.PutTexture) ? TerrainSession.PutTexture : TerrainSession.Picked?.Texture);
                 MaterialPreview.ShowTexture(TerrainSession.Material == 0 ? null : TerrainSession.Materials?.Find(TerrainSession.Material)?.Texture);
                 MaterialList.Items.Clear();
-                MaterialList.Items.Add(new MaterialItem { Uid = 0, Text = "Imagery / patch texture (id 0)" });
+                MaterialList.Items.Add(new MaterialItem { Uid = 0, Text = "Imagery (id 0)", Tip = "Imagery / patch texture (id 0): brings back what is under the materials" });
                 foreach (var m in TerrainSession.Materials?.Materials ?? new List<ORE.Terrain.TerrainMaterial>())
-                    MaterialList.Items.Add(new MaterialItem { Uid = m.Uid, Text = m.Name + "  (" + m.Texture + ")" });
+                    MaterialList.Items.Add(new MaterialItem { Uid = m.Uid, Text = m.Name, Tip = m.Name + "  (" + m.Texture + ")" });
                 for (var i = 0; i < MaterialList.Items.Count; i++)
                     if (((MaterialItem)MaterialList.Items[i]).Uid == TerrainSession.Material) MaterialList.SelectedIndex = i;
                 Status(TerrainSession.Active ? "Brush on: " + TerrainSession.Tool + ". Ctrl+S saves, Ctrl+Z undoes a stroke." : "Clicks select objects. " + EditorKeys.BindingText("CutFillToTrack") + " cuts and fills to the selected track at once.");

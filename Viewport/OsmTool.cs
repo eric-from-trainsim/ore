@@ -10,6 +10,11 @@
 //                         ObjectSelection  Spike path here: the map's line as spikes in the spike path tool, ends on open track; Apply builds it.
 //                                          Dynamic switch here: a switch path from the track that is there onto the map's branch.
 //                                          Forests on this tile: forest objects over the map's woods, one undo step.
+//   2026-12-27 13:41 UTC  User: grades as 1 in X when that is the grade unit.
+//   2026-12-27 13:44 UTC  User: Forests for several selected tiles.
+//   2026-12-27 14:03 UTC  User: no way seen to use it on a tile. The entries are in the menu before a map file is open (greyed, the tip says why), and one opens openstreetmap.org's export page at the tile.
+//   2026-12-27 14:12 UTC  User: map track beside track that is there may only be placed a little off: a line within 25 m of it counts as laid (setting osmTrackBuffer); track is led over to a map line beside it.
+//   2026-12-27 15:05 UTC  User: is there no service to pull the map file from? Download map data for the tile or the selected tiles (Osm/OsmDownload.cs), opened at once.
 
 using System;
 using System.Collections.Generic;
@@ -18,6 +23,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using ORE.Formats;
@@ -32,16 +38,19 @@ namespace ORE
     /// <summary>The OpenStreetMap file of the plan view (window thread).</summary>
     public static class OsmTool
     {
-        sealed class Read { public OsmFile File; public OsmTracks Tracks; public string Problem; public int Turn; }
+        sealed class Read { public OsmFile File; public OsmTracks Tracks; public string Problem; public int Turn; public string Note; }
         static volatile Read made;
         static int turn;
         public static OsmFile File { get; private set; }
         public static OsmTracks Tracks { get; private set; }
         public static bool Busy { get; private set; }
+        static CancellationTokenSource loading;
+        /// <summary>A download is running.</summary>
+        public static bool Downloading => loading != null;
         public static Action<string, bool> Tell = (text, warning) => { };
         public const string Credit = "Map data \u00a9 OpenStreetMap contributors";
 
-        public static void Reset() { turn++; File = null; Tracks = null; Busy = false; made = null; }
+        public static void Reset() { loading?.Cancel(); loading = null; turn++; File = null; Tracks = null; Busy = false; made = null; }
 
         /// <summary>Read a file in the background; Tick takes it over.</summary>
         public static void Open(string path)
@@ -54,6 +63,30 @@ namespace ORE
             });
         }
 
+        /// <summary>Download the map data of the tiles in the background and read it; Tick takes it over. A map file that is open stays until then.</summary>
+        public static void Download(IList<(int X, int Z)> tiles)
+        {
+            loading?.Cancel();
+            var mine = ++turn; Busy = true;
+            var stop = loading = new CancellationTokenSource();
+            var service = ServiceAddresses.Get(ServiceAddresses.OsmData); var folder = Path.Combine(ProgramFolders.UserData, "OpenStreetMap");
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var (path, fresh) = await OsmDownload.Get(service, tiles, folder, stop.Token).ConfigureAwait(false);
+                    var file = OsmFile.Load(path);
+                    made = new Read { File = file, Tracks = new OsmTracks(file), Turn = mine, Note = fresh ? "" : " Downloaded " + System.IO.File.GetLastWriteTime(path).ToString("d", CultureInfo.CurrentCulture) + ", kept for a week." };
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error) { OreLog.Write("OpenStreetMap download: " + error); made = new Read { Problem = error.Message, Turn = mine }; }
+            });
+            Tell("Downloading map data for " + (tiles.Count == 1 ? "the tile" : tiles.Count + " tiles") + "... When the service is busy, ORE asks again for a few minutes.", false);
+        }
+
+        /// <summary>Stop a download; a map file that is open stays.</summary>
+        static void StopDownload() { loading?.Cancel(); loading = null; turn++; Busy = false; made = null; Tell("Download of map data stopped.", false); }
+
         /// <summary>True when a file was taken over.</summary>
         public static bool Tick()
         {
@@ -61,15 +94,17 @@ namespace ORE
             if (ready == null) return false;
             made = null;
             if (ready.Turn != turn) return false;
-            Busy = false;
-            if (ready.Problem != null) { Tell("Map file not read: " + ready.Problem, true); return true; }
+            Busy = false; var download = loading != null; loading = null;
+            if (ready.Problem != null) { Tell((download ? "Map data not downloaded: " : "Map file not read: ") + ready.Problem, true); return true; }
             File = ready.File; Tracks = ready.Tracks;
             Tell(string.Format(CultureInfo.InvariantCulture, "Map file read: {0} railway lines with {1} switches, {2} woods. Its data is under the Open Database License (OpenStreetMap contributors).",
-                Tracks.Tracks.Count, Tracks.Switches.Count, File.Areas.Count(a => a.Kind == OsmKind.Wood)), false);
+                Tracks.Tracks.Count, Tracks.Switches.Count, File.Areas.Count(a => a.Kind == OsmKind.Wood)) + ready.Note, false);
             return true;
         }
 
         public static bool On => EditorSettings.Current.GetBool("experimentalOsm", true);
+        /// <summary>A map line closer than this beside track that is there is taken for that track (m).</summary>
+        public static double TrackBuffer => Math.Max(0, Math.Min(200, EditorSettings.Current.GetFloat("osmTrackBuffer", 25)));
         public static double MaxGrade => Math.Max(0.1, Math.Min(10, EditorSettings.Current.GetFloat("osmMaxGrade", 1.5f))) / 100;
 
         public static double HeightSmoothing => Math.Max(20, Math.Min(2000, EditorSettings.Current.GetFloat("osmHeightSmoothing", 400f)));
@@ -81,8 +116,15 @@ namespace ORE
             TrackClear = Math.Max(3, EditorSettings.Current.GetFloat("osmTrackClear", 12f)),
         };
 
+        /// <summary>openstreetmap.org's page for downloading a map file, at the middle of a tile.</summary>
+        public static string ExportPage(int tileX, int tileZ)
+        {
+            var place = ORE.Imagery.ImageryOffset.PlaceOf(tileX, tileZ, 0, 0);
+            return ServiceAddresses.Fill(ServiceAddresses.Get(ServiceAddresses.OsmExport), ("{zoom}", "14"), ("{lat}", ServiceAddresses.Number(place.Lat, "0.0000")), ("{lon}", ServiceAddresses.Number(place.Lon, "0.0000")));
+        }
+
         /// <summary>The entries for a place of the plan view. metres = what counts as near the pointer.</summary>
-        public static ToolStripMenuItem Menu(ObjectSelection selection, string routePath, MapPoint at, double metres, Action<MapPoint> look, Action redraw)
+        public static ToolStripMenuItem Menu(ObjectSelection selection, string routePath, MapPoint at, double metres, Action<MapPoint> look, Action redraw, IList<(int X, int Z)> tiles = null)
         {
             var menu = new ToolStripMenuItem("OpenStreetMap (experimental)");
             void Item(string text, Action action, bool on = true, string tip = null)
@@ -97,24 +139,31 @@ namespace ORE
                 menu.DropDownItems.Add(item);
             }
             void Say((bool Ok, string Text) result) => Tell(result.Text, !result.Ok);
-            if (File != null)
-            {
-                var line = Tracks.At(at, metres);
-                Item("Spike path along this map line", () => { Say(selection.StartOsmPath(line.Value.Track, line.Value.Index)); look(line.Value.Track.Line.Points[line.Value.Index]); }, line != null && !RouteAccess.ReadOnly,
-                    "The map's railway line in this tile as spikes, on the ground's heights. Change them as you like, then Apply builds the track.");
-                var point = Tracks.Switches.OrderBy(s => s.At.DistanceTo(at)).FirstOrDefault(s => s.At.DistanceTo(at) < metres * 1.5);
-                Item("Dynamic switch here", () => { Say(selection.StartOsmSwitch(point)); look(point.At); }, point != null && !RouteAccess.ReadOnly,
-                    "Where the map has a switch: a switch path from the track that is there onto the branch. Lay the through line first. Apply builds the switch.");
-                Item("Forests on this tile", () => Say(selection.PlaceOsmForests(routePath, at.TileX, at.TileZ)), !RouteAccess.ReadOnly && !Busy,
-                    "Forest objects over the map's woods, with random entries of the route's forests.dat, clear of track, roads, water and buildings. One undo step.");
-                menu.DropDownItems.Add(new ToolStripSeparator());
-                Item("Close map file", Reset);
-            }
-            Item(Busy ? "Reading the map file..." : "Open map file (.osm)...", () =>
+            var wanted = tiles != null && tiles.Count > 1 ? tiles.ToList() : new List<(int X, int Z)> { (at.TileX, at.TileZ) };
+            if (Downloading) Item("Stop downloading map data", StopDownload);
+            else Item(wanted.Count > 1 ? "Download map data for these " + wanted.Count + " tiles" : "Download map data for this tile", () => Download(wanted), !Busy && OsmDownload.TilesIn(wanted) <= OsmDownload.MostTiles,
+                "Railways, roads, water, woods and buildings from the service in Settings > Services, opened here at once. " + OsmDownload.MostTiles + " tiles at most, counted over the box around the selected ones.");
+            Item(Busy && !Downloading ? "Reading the map file..." : "Open map file (.osm)...", () =>
             {
                 using (var dialog = new OpenFileDialog { Title = "ORE - open an OpenStreetMap file", Filter = "OpenStreetMap files (*.osm)|*.osm|All files (*.*)|*.*" })
                     if (dialog.ShowDialog() == DialogResult.OK) Open(dialog.FileName);
             }, !Busy, "A file you downloaded, for example with Export on openstreetmap.org.");
+            Item("Get a map file: openstreetmap.org at this tile", () => Process.Start(new ProcessStartInfo { FileName = ExportPage(at.TileX, at.TileZ), UseShellExecute = true }), true,
+                "Opens the export page in your browser, with the map at this tile. Choose Export there, then open the .osm file here. The site refuses large areas: a few tiles at most.");
+            menu.DropDownItems.Add(new ToolStripSeparator());
+            // Shown from the start, so it can be seen what a map file is for.
+            var none = File == null ? "Download map data or open a map file (.osm) first. " : "";
+            var line = Tracks?.At(at, metres);
+            Item("Spike path along this map line", () => { Say(selection.StartOsmPath(line.Value.Track, line.Value.Index)); look(line.Value.Track.Line.Points[line.Value.Index]); }, line != null && !RouteAccess.ReadOnly,
+                none + "The map's railway line in this tile as spikes, on the ground's heights. Change them as you like, then Apply builds the track.");
+            var point = Tracks?.Switches.OrderBy(s => s.At.DistanceTo(at)).FirstOrDefault(s => s.At.DistanceTo(at) < metres * 1.5);
+            Item("Dynamic switch here", () => { Say(selection.StartOsmSwitch(point)); look(point.At); }, point != null && !RouteAccess.ReadOnly,
+                none + "Where the map has a switch: a switch path from the track that is there onto the branch. Lay the through line first. Apply builds the switch.");
+            var several = tiles != null && tiles.Count > 1;
+            Item(several ? "Forests on these " + tiles.Count + " tiles" : "Forests on this tile", () => Say(several ? selection.PlaceOsmForests(routePath, tiles) : selection.PlaceOsmForests(routePath, at.TileX, at.TileZ)), File != null && !RouteAccess.ReadOnly && !Busy,
+                none + "Forest objects over the map's woods, with random entries of the route's forests.dat, clear of track, roads, water and buildings. One undo step for a tile.");
+            menu.DropDownItems.Add(new ToolStripSeparator());
+            Item("Close map file", Reset, File != null);
             return menu;
         }
 
@@ -197,40 +246,38 @@ namespace Orts.Viewer3D
             return lines;
         }
 
-        const double OsmSameTrack = 2.5, OsmEndReach = 8;
+        /// <summary>How far away track is still looked for that a map line meets (m).</summary>
+        static double OsmEndReach => Math.Max(8, OsmTool.TrackBuffer);
 
-        /// <summary>The part of a map line in the tile of one of its points that has no track yet, and the open ends it meets.</summary>
-        (int From, int To, PieceEnd? Start, PieceEnd? End) OsmFreePart(OsmTrack track, int index)
+        OsmBuffer OsmThere(MapPoint at, out List<PieceEnd> ends) => new OsmBuffer(OsmLinesAround(at.TileX, at.TileZ, false, out ends).SelectMany(l => l).Select(p => (OnMap(p), (double)p.AY)), OsmTool.TrackBuffer);
+
+        /// <summary>The open end nearest to where a free part stops, facing into it. way = direction from the end into the part.</summary>
+        static PieceEnd? OsmEndAt(List<PieceEnd> ends, MapPoint p, double way)
         {
-            var line = track.Line; var at = line.Points[index];
-            var there = OsmLinesAround(at.TileX, at.TileZ, false, out var ends).SelectMany(l => l).Select(p => (At: OnMap(p), p.AY)).ToList();
-            // A place counts as laid when track lies on it that runs the same way; a line it only crosses does not.
-            bool Laid(int i)
-            {
-                var p = line.Points[i]; var heading = line.Heading(i);
-                return there.Any(t => Math.Abs(t.At.E - p.E) < 6 && Math.Abs(t.At.N - p.N) < 6 && Math.Abs(Math.Sin(t.AY - heading)) < 0.2
-                    && Math.Abs((t.At.E - p.E) * Math.Cos(heading) - (t.At.N - p.N) * Math.Sin(heading)) < OsmSameTrack && Math.Abs((t.At.E - p.E) * Math.Sin(heading) + (t.At.N - p.N) * Math.Cos(heading)) < 4);
-            }
-            var (from, to) = OsmTracks.InTile(track, index, 4000);
-            if (Laid(index)) return (index, index, null, null);
-            var a = index; while (a > from && !Laid(a - 1)) a--;
-            var b = index; while (b < to && !Laid(b + 1)) b++;
-            // The open end nearest to where the free part stops, facing into it.
-            PieceEnd? Nearest(int i, bool start)
-            {
-                var p = line.Points[i]; var heading = line.Heading(i) + (start ? 0 : Math.PI);
-                PieceEnd? best = null; var off = OsmEndReach;
-                foreach (var end in ends) { var d = OnMap(end.Outward).DistanceTo(p); if (d < off && Math.Cos(end.Outward.AY - heading) > 0.94) { off = d; best = end; } }
-                return best;
-            }
-            return (a, b, Nearest(a, true), Nearest(b, false));
+            PieceEnd? best = null; var off = OsmEndReach;
+            foreach (var end in ends) { var d = OnMap(end.Outward).DistanceTo(p); if (d < off && Math.Cos(end.Outward.AY - way) > 0.94) { off = d; best = end; } }
+            return best;
         }
+
+        /// <summary>The part of a map line in the tile of one of its points that has no track yet, and the open ends it meets; null when there is track.</summary>
+        (int From, int To, PieceEnd? Start, PieceEnd? End)? OsmFreePart(OsmTrack track, int index)
+        {
+            var line = track.Line;
+            var free = OsmThere(line.Points[index], out var ends).Free(track, index, 4000);
+            if (free == null) return null;
+            var (a, b) = free.Value;
+            return (a, b, OsmEndAt(ends, line.Points[a], line.Heading(a)), OsmEndAt(ends, line.Points[b], line.Heading(b) + Math.PI));
+        }
+
+        static MapPoint? OsmOff(PieceEnd? end, MapPoint p) => end == null ? (MapPoint?)null : OnMap(end.Value.Outward) - p;
+
+        static string OsmBeside => OsmTool.TrackBuffer < 3 ? "" : " (within " + Units.Length(OsmTool.TrackBuffer, 0) + ", see Settings > Track)";
 
         static Spike OsmSpikeAt(OsmSpike s, bool keep = true) =>
             new Spike { TileX = s.At.TileX, TileZ = s.At.TileZ, P = new Vector3((float)(s.At.E - s.At.TileX * 2048.0), (float)s.Height, (float)(s.At.N - s.At.TileZ * 2048.0)), Heading = keep ? (float)s.Heading : (float?)null };
         static Spike OsmSpikeAt(in TrackPose p) => new Spike { TileX = p.TileX, TileZ = p.TileZ, P = p.P };
 
-        static string OsmNote(OsmSpikePath path) => string.Format(CultureInfo.InvariantCulture, "{0:0} m, {1} spikes, steepest {2:0.0} %, smallest radius {3}{4}{5}", path.Length, path.Spikes.Count, path.SteepestGrade * 100,
+        static string OsmNote(OsmSpikePath path) => string.Format(CultureInfo.InvariantCulture, "{0:0} m, {1} spikes, steepest {2}, smallest radius {3}{4}{5}", path.Length, path.Spikes.Count, GradeUnits.IsOneIn ? GradeUnits.OneInText((float)path.SteepestGrade) : (path.SteepestGrade * 100).ToString("0.0", CultureInfo.InvariantCulture) + " %",
             path.SmallestRadius > 9999 ? "over 10 km" : path.SmallestRadius.ToString("0", CultureInfo.InvariantCulture) + " m",
             path.Fill > 1 || path.Cut > 1 ? string.Format(CultureInfo.InvariantCulture, ", up to {0:0.0} m over and {1:0.0} m under the ground", path.Fill, path.Cut) : "", path.NoGround ? "; no terrain on part of it, check the heights" : "");
 
@@ -239,14 +286,16 @@ namespace Orts.Viewer3D
         {
             if (TdbSession.Catalog == null) return (false, "The track database is still loading.");
             if (SpikeTool.Running) return (false, "A spike path is being edited: Apply or Cancel it first.");
-            var (from, to, start, end) = OsmFreePart(track, index);
-            if (to - from < 4) return (false, "There is track on this map line here already.");
+            var free = OsmFreePart(track, index);
+            if (free == null || free.Value.To - free.Value.From < 4) return (false, "There is track on or beside this map line here already" + OsmBeside + ".");
+            var (from, to, start, end) = free.Value;
             // A switch the line ends in is made with Dynamic switch here: the line stops short of it, so that there is room for it.
             var gap = SwitchLength + 25.0;
             var skipStart = from == 0 && track.From != null && start == null ? gap : 0; var skipEnd = to == track.Line.Points.Length - 1 && track.To != null && end == null ? gap : 0;
             if ((to - from) * track.Line.Step - skipStart - skipEnd < 20) return (false, "This line is too short between its switches: use Dynamic switch here.");
             OsmTracks.HeightSmoothM = OsmTool.HeightSmoothing;
             var path = OsmTracks.Spikes(track, from, to, OsmGround, OsmTool.MaxGrade, start?.Outward.P.Y, end?.Outward.P.Y, skipStart, skipEnd);
+            OsmBuffer.LeadOver(path.Spikes, OsmOff(start, track.Line.Points[from]), OsmOff(end, track.Line.Points[to]), skipStart);
             var spikes = OsmJoined(path.Spikes, start, end);
             var problem = SplinePath.Problem(spikes, 1e6f);
             if (problem != null) return (false, "Not from the map: " + problem + ".");
@@ -286,19 +335,20 @@ namespace Orts.Viewer3D
                 }
             if (at == null) return (false, "There is no track at this switch yet: make the spike path of the through line first.");
             var branch = map.Branch; var forward = branch.From == map; var points = branch.Line.Points.Length;
-            // The branch from beyond the switch to the end of its free part.
-            var clear = (int)Math.Ceiling((SwitchLength + 25) / branch.Line.Step); var begin = forward ? 0 : points - 1; var seed = forward ? Math.Min(points - 1, clear) : Math.Max(0, points - 1 - clear);
-            var (from, to, start, end) = OsmFreePart(branch, seed);
-            if (to - from < 1) { from = to = seed; }
-            var far = forward ? end : start; var farSwitch = forward ? branch.To : branch.From;
-            var other = forward ? to == points - 1 && farSwitch != null && far == null : from == 0 && farSwitch != null && far == null;
-            if (forward) from = begin; else to = begin;
+            var there = OsmThere(branch.Line.Points[forward ? Math.Min(points - 1, (int)Math.Ceiling((SwitchLength + 25) / branch.Line.Step)) : Math.Max(0, points - 1 - (int)Math.Ceiling((SwitchLength + 25) / branch.Line.Step))], out var ends);
+            var part = there.Branch(map, SwitchLength + 25, 4000);
+            if (part.Problem != null) return (false, part.Problem + ", so it may be the same track placed a little off" + OsmBeside + ".");
+            var far = OsmEndAt(ends, branch.Line.Points[part.Stop], branch.Line.Heading(part.Stop) + (forward ? Math.PI : 0));
+            if (part.MeetsTrack && far == null && Math.Abs(part.Stop - (forward ? 0 : points - 1)) * branch.Line.Step < SwitchLength + 35) return (false, "There is track on or beside this branch already" + OsmBeside + ".");
+            var other = part.ToSwitch && far == null;
+            var from = forward ? 0 : part.Stop; var to = forward ? part.Stop : points - 1;
             var skip = SwitchLength + 25.0; var skipFar = other ? skip : 0;
             // Between two switches close together the branch stops halfway, the other switch comes to it.
             var length = (to - from) * branch.Line.Step; if (length - skip - skipFar < 10) { skip = Math.Min(skip, length * 0.45); if (other) skipFar = Math.Min(skipFar, length * 0.45); }
             OsmTracks.HeightSmoothM = OsmTool.HeightSmoothing;
             var path = OsmTracks.Spikes(branch, from, to, OsmGround, OsmTool.MaxGrade, forward ? at.Value.P.Y : far?.Outward.P.Y, forward ? far?.Outward.P.Y : at.Value.P.Y, forward ? skip : skipFar, forward ? skipFar : skip);
             var list = path.Spikes.ToList(); if (!forward) { list.Reverse(); for (var i = 0; i < list.Count; i++) { var s = list[i]; s.Heading += Math.PI; list[i] = s; } }
+            OsmBuffer.LeadOver(list, OnMap(at.Value) - map.At, OsmOff(far, branch.Line.Points[part.Stop]), skip);
             var spikes = OsmJoined(list, null, far);
             if (spikes.Count == 0) return (false, "The branch is too short for a switch.");
             var message = StartSwitchPath(at.Value);
@@ -314,6 +364,20 @@ namespace Orts.Viewer3D
             }
             SpikeTool.NotifyChanged();
             return (true, string.Format(CultureInfo.InvariantCulture, "Dynamic switch {0:0.0} m from the map's, onto its branch: {1}. Apply builds it.", off, OsmNote(path)));
+        }
+
+        /// <summary>UI thread: the same for several tiles, one undo step each.</summary>
+        public (bool Ok, string Text) PlaceOsmForests(string routePath, IList<(int X, int Z)> tiles)
+        {
+            var done = 0;
+            var why = "";
+            foreach (var (x, z) in tiles)
+            {
+                var result = PlaceOsmForests(routePath, x, z);
+                if (result.Ok) done++; else why = result.Text;
+            }
+            return done == 0 ? (false, tiles.Count + " tiles, no forests. The last one: " + why)
+                : (true, "Forests on " + done + " of " + tiles.Count + " tiles, one undo step each." + (done < tiles.Count ? " The others have no wood on the map, or no room." : ""));
         }
 
         /// <summary>UI thread: forest objects over the map's woods in a tile, one undo step.</summary>
