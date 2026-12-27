@@ -12,6 +12,9 @@
 //                         terrain when the street map is off.
 //   2026-12-23 22:39 UTC  User: the street map was hard to read. 2048 px per tile instead of 1024, mipmaps, anisotropic filter, 85% opacity
 //                         instead of 50% (the ground with its detail texture showed through); tiles left behind are let go.
+//   2026-12-27 04:00 UTC  User: OpenRailwayMap's lines were 2 to 3 times too wide. They are now drawn as bands 1 m wide along the middle
+//                         of the lines (RailwayTracks), on the ground, instead of the map's pictures. The camera's own tile comes first,
+//                         and a tile whose lines could not be had is asked for again after a minute.
 
 using System;
 using System.Collections.Concurrent;
@@ -31,12 +34,14 @@ namespace Orts.Viewer3D
     {
         /// <summary>Street map shown / OpenRailwayMap's railway lines shown; either alone or both.</summary>
         public static bool Visible { get => ShowStreets; set { if (ShowStreets != value) { ShowStreets = value; Tiles.Clear(); } } }
-        public static bool Railways { get => ShowRailways; set { if (ShowRailways != value) { ShowRailways = value; Tiles.Clear(); } } }
+        public static bool Railways { get => ShowRailways; set { if (ShowRailways != value) { ShowRailways = value; Tracks.Clear(); } } }
         static volatile bool ShowStreets, ShowRailways;
         public static float Opacity = 0.85f;
         const int TextureSize = 2048;   // twice the map's own pixels, so street names stay sharp
         const int OverlayZoom = 16;
-        const int RailwayZoom = 15;     // 512 px pictures, so as fine as zoom 16
+        const float RailwayWidth = 1f;  // metres (user: no more than that)
+        const float RailwayLift = 0.45f;   // above the street map
+        const double RailwayStep = 4;   // metres between points on the ground
         const int Cells = 128;          // 16 m mesh
         const float Lift = 0.3f;
 
@@ -50,6 +55,20 @@ namespace Orts.Viewer3D
 
         static readonly ConcurrentDictionary<(int, int), Entry> Tiles = new ConcurrentDictionary<(int, int), Entry>();
         static readonly SemaphoreSlim Gate = new SemaphoreSlim(2);
+
+        /// <summary>The railway lines over one tile.</summary>
+        sealed class TrackEntry
+        {
+            public volatile RailwayTracks.Result Result;
+            public volatile bool Loading;
+            public long AskAgain;   // Environment.TickCount64
+            public BandMesh Mesh;
+            public int MeshVersion = -1;
+            public RailwayTracks.Result MeshOf;
+        }
+
+        static readonly ConcurrentDictionary<(int, int), TrackEntry> Tracks = new ConcurrentDictionary<(int, int), TrackEntry>();
+        static BandMaterial Bands;
         static OverlayMaterial Material;
         static ImageryService Service;
         static string RouteOf;
@@ -69,7 +88,9 @@ namespace Orts.Viewer3D
             var store = TerrainSession.Store;
             var route = TerrainSession.RoutePath;
             if (store == null || route == null) return;
-            if (!string.Equals(RouteOf, route, StringComparison.OrdinalIgnoreCase)) { Tiles.Clear(); RouteOf = route; Service = null; }
+            if (!string.Equals(RouteOf, route, StringComparison.OrdinalIgnoreCase)) { Tiles.Clear(); Tracks.Clear(); RouteOf = route; Service = null; }
+            if (ShowRailways) PrepareRailways(viewer, frame, store);
+            if (!ShowStreets) return;
             Service ??= FindService();
             Material ??= new OverlayMaterial(viewer);
             var camera = viewer.Camera;
@@ -104,25 +125,13 @@ namespace Orts.Viewer3D
         {
             entry.Loading = true;
             var service = Service;
-            bool streets = ShowStreets, railways = ShowRailways;
             Task.Run(async () =>
             {
                 await Gate.WaitAsync().ConfigureAwait(false);
                 try
                 {
-                    RgbaImage picture = null, lines = null;
-                    if (streets)
-                    {
-                        using var fetcher = new ImageryFetcher(ImageryFetcher.CacheFor(CacheRoot(), route, service));
-                        picture = (await ImageryBuilder.BuildAsync(service, tx, tz, TextureSize, fetcher, CancellationToken.None, OverlayZoom - service.ZoomOffset).ConfigureAwait(false)).Texture;
-                    }
-                    if (railways)
-                    {
-                        using var fetcher = new ImageryFetcher(ImageryFetcher.CacheFor(CacheRoot(), route, RailwayMap.Service));
-                        try { lines = await RailwayMap.LinesAsync(tx, tz, TextureSize, fetcher, RailwayZoom, CancellationToken.None).ConfigureAwait(false); }
-                        catch (Exception e) when (picture != null) { Trace.TraceWarning("ORE OSM overlay: no railway lines: {0}", e.Message); }
-                    }
-                    if (picture == null) picture = lines; else if (lines != null) RailwayMap.Over(picture, lines);
+                    using var fetcher = new ImageryFetcher(ImageryFetcher.CacheFor(CacheRoot(), route, service));
+                    var picture = (await ImageryBuilder.BuildAsync(service, tx, tz, TextureSize, fetcher, CancellationToken.None, OverlayZoom - service.ZoomOffset).ConfigureAwait(false)).Texture;
                     // Smaller levels for the distance: without them the lines and letters flicker and break up.
                     var tex = new Texture2D(viewer.RenderProcess.GraphicsDevice, TextureSize, TextureSize, true, SurfaceFormat.Color);
                     var levels = TextureWriters.Mipmaps(picture);
@@ -138,7 +147,155 @@ namespace Orts.Viewer3D
             });
         }
 
-        static string CacheRoot()
+        // ---------------------------------------------------------------- railway lines
+
+        static void PrepareRailways(Viewer viewer, RenderFrame frame, ORE.Terrain.MstsTerrainStore store)
+        {
+            Bands ??= new BandMaterial(viewer);
+            var camera = viewer.Camera;
+            foreach (var key in Tracks.Keys)
+                if ((Math.Abs(key.Item1 - camera.TileX) > 2 || Math.Abs(key.Item2 - camera.TileZ) > 2) && Tracks.TryGetValue(key, out var far) && !far.Loading) Tracks.TryRemove(key, out _);
+            var rebuilt = false;
+            // The camera's own tile first, then the ones around it, one at a time: the server is run by volunteers.
+            var loading = Tracks.Values.Any(t => t.Loading);
+            foreach (var (dx, dz) in Around)
+            {
+                int tx = camera.TileX + dx, tz = camera.TileZ + dz;
+                var entry = Tracks.GetOrAdd((tx, tz), _ => new TrackEntry());
+                var result = entry.Result;
+                if (!loading && (result == null || !result.Complete && Environment.TickCount64 > entry.AskAgain)) { loading = true; StartRailways(tx, tz, entry); }
+                if (result == null || result.Lines.Count == 0) continue;
+                if ((entry.MeshVersion != TerrainSession.Edits || entry.MeshOf != result) && !rebuilt)
+                {
+                    entry.Mesh = BuildBands(store, tx, tz, result);
+                    entry.MeshVersion = TerrainSession.Edits; entry.MeshOf = result; rebuilt = true;
+                }
+                if (entry.Mesh == null) continue;
+                var m = Matrix.CreateTranslation(dx * 2048, 0, -dz * 2048);
+                frame.AddPrimitive(Bands, entry.Mesh, RenderPrimitiveGroup.World, ref m);
+            }
+        }
+
+        static readonly (int, int)[] Around = { (0, 0), (0, 1), (1, 0), (0, -1), (-1, 0), (1, 1), (1, -1), (-1, -1), (-1, 1) };
+
+        static void StartRailways(int tx, int tz, TrackEntry entry)
+        {
+            entry.Loading = true;
+            Task.Run(async () =>
+            {
+                try
+                {
+                    var result = await RailwayTracks.ForTileAsync(CacheRoot(), tx, tz, CancellationToken.None).ConfigureAwait(false);
+                    if (!result.Complete) Trace.TraceWarning("ORE railway lines {0} {1}: {2}", tx, tz, result.Problem);
+                    entry.AskAgain = Environment.TickCount64 + 60000;
+                    // Lines that are there already are better than none.
+                    if (result.Complete || entry.Result == null || result.Lines.Count > entry.Result.Lines.Count) entry.Result = result;
+                }
+                catch (Exception e)
+                {
+                    entry.AskAgain = Environment.TickCount64 + 60000;
+                    entry.Result ??= new RailwayTracks.Result { Complete = false, Problem = e.Message };
+                    Trace.TraceWarning("ORE railway lines {0} {1}: {2}", tx, tz, e.Message);
+                }
+                finally { entry.Loading = false; }
+            });
+        }
+
+        /// <summary>Bands along the lines of one tile, following the ground on both edges; null when no ground is loaded.</summary>
+        static BandMesh BuildBands(ORE.Terrain.MstsTerrainStore store, int tx, int tz, RailwayTracks.Result result)
+        {
+            var v = new List<VertexPositionColor>();
+            double middleE = tx * 2048.0, middleN = tz * 2048.0;
+            lock (TerrainSession.Lock)
+            {
+                foreach (var line in result.Lines)
+                {
+                    var color = new Color(line.Rgb >> 16, line.Rgb >> 8 & 255, line.Rgb & 255);
+                    foreach (var band in RailwayBands.Along(line.Points, RailwayWidth, RailwayStep))
+                    {
+                        double e = (band.Left0.X + band.Right1.X) / 2 - middleE, n = (band.Left0.Y + band.Right1.Y) / 2 - middleN;
+                        if (e < -1024 || e >= 1024 || n < -1024 || n >= 1024) continue;   // the neighbour draws it
+                        if (!On(band.Left0, out var a) || !On(band.Right0, out var b) || !On(band.Left1, out var c) || !On(band.Right1, out var d)) continue;
+                        v.Add(new VertexPositionColor(a, color)); v.Add(new VertexPositionColor(b, color)); v.Add(new VertexPositionColor(c, color));
+                        v.Add(new VertexPositionColor(c, color)); v.Add(new VertexPositionColor(b, color)); v.Add(new VertexPositionColor(d, color));
+                    }
+                }
+            }
+            return v.Count == 0 ? null : new BandMesh(v.ToArray());
+
+            bool On((double X, double Y) p, out Vector3 place)
+            {
+                var h = store.Elevation(p.X, p.Y);
+                place = new Vector3((float)(p.X - middleE), (h ?? 0f) + RailwayLift, (float)-(p.Y - middleN));
+                return h.HasValue;
+            }
+        }
+
+        sealed class BandMesh : RenderPrimitive
+        {
+            readonly VertexPositionColor[] Vertices;
+            VertexBuffer Buffer;
+            public BandMesh(VertexPositionColor[] vertices) { Vertices = vertices; }
+
+            public override void Draw(GraphicsDevice graphicsDevice)
+            {
+                if (Buffer == null)
+                {
+                    Buffer = new VertexBuffer(graphicsDevice, typeof(VertexPositionColor), Vertices.Length, BufferUsage.WriteOnly);
+                    Buffer.SetData(Vertices);
+                }
+                graphicsDevice.SetVertexBuffer(Buffer);
+                graphicsDevice.DrawPrimitives(PrimitiveType.TriangleList, 0, Vertices.Length / 3);
+            }
+        }
+
+        sealed class BandMaterial : Material
+        {
+            readonly BasicEffect Effect;
+
+            public BandMaterial(Viewer viewer) : base(viewer, "ORE railway lines")
+            {
+                Effect = new BasicEffect(viewer.RenderProcess.GraphicsDevice) { TextureEnabled = false, VertexColorEnabled = true, LightingEnabled = false };
+                SetSortingEffectId(Effect.CurrentTechnique);
+            }
+
+            public override bool GetBlending() => true;
+
+            public override void SetState(GraphicsDevice graphicsDevice, Material previousMaterial)
+            {
+                graphicsDevice.BlendState = BlendState.AlphaBlend;
+                // Kept in the depth buffer, so the street map below never covers a line, whichever is drawn first.
+                graphicsDevice.DepthStencilState = DepthStencilState.Default;
+                graphicsDevice.RasterizerState = RasterizerState.CullNone;
+            }
+
+            public override void Render(GraphicsDevice graphicsDevice, IEnumerable<RenderItem> renderItems, ref Matrix XNAViewMatrix, ref Matrix XNAProjectionMatrix)
+            {
+                Effect.View = XNAViewMatrix;
+                Effect.Projection = XNAProjectionMatrix;
+                foreach (var item in renderItems)
+                {
+                    if (!(item.RenderPrimitive is BandMesh mesh)) continue;
+                    Effect.World = item.XNAMatrix;
+                    foreach (var pass in Effect.CurrentTechnique.Passes)
+                    {
+                        pass.Apply();
+                        mesh.Draw(graphicsDevice);
+                    }
+                }
+            }
+
+            public override void ResetState(GraphicsDevice graphicsDevice)
+            {
+                graphicsDevice.BlendState = BlendState.Opaque;
+                graphicsDevice.RasterizerState = RasterizerState.CullCounterClockwise;
+                graphicsDevice.DepthStencilState = DepthStencilState.Default;
+            }
+        }
+
+        // ---------------------------------------------------------------- street map
+
+        internal static string CacheRoot()
         {
             var c = EditorSettings.Current.GetString("imageryCacheFolder", "");
             return string.IsNullOrWhiteSpace(c) ? ImageryJob.DefaultCacheRoot : c;
@@ -164,7 +321,7 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>Drops every overlay texture (route closed, or the service changed).</summary>
-        public static void Clear() { Tiles.Clear(); Service = null; }
+        public static void Clear() { Tiles.Clear(); Tracks.Clear(); Service = null; }
 
         sealed class OverlayMesh : RenderPrimitive
         {
@@ -234,8 +391,7 @@ namespace Orts.Viewer3D
             {
                 Effect.View = XNAViewMatrix;
                 Effect.Projection = XNAProjectionMatrix;
-                // Lines alone hide little of the ground, so they are drawn strongly.
-                Effect.Alpha = ShowStreets ? Math.Max(0f, Math.Min(1f, Opacity)) : Math.Max(0.9f, Math.Min(1f, Opacity));
+                Effect.Alpha = Math.Max(0f, Math.Min(1f, Opacity));
                 foreach (var item in renderItems)
                 {
                     if (!(item.RenderPrimitive is OverlayMesh mesh) || mesh.Texture == null) continue;

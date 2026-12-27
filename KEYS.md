@@ -218,6 +218,7 @@ Change history:
 - 2026-12-27 02:51 UTC  Straighten track (Tools, right-click > Track). Set grade of selected run: starting and ending elevation.
 - 2026-12-27 03:01 UTC  Edit joined spike paths. Spike path: a new dynamic track at every spike, so the track meets the height of each one.
 - 2026-12-27 03:28 UTC  Position pane: Tile = the tile the camera is over, always up to date; the pointer rows are filled again, its tile is in Ptr tile.
+- 2026-12-27 04:08 UTC  OpenRailwayMap lines are 1 m wide on the ground; OpenRailwayMap tick in the plan view. No new keys.
 
 ## Starting ORE
 
@@ -691,7 +692,9 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 - **Latitude / longitude origin** (Settings > Route Files; belongs to the chosen or open route): openrails (default, new routes) or alternate, for a
   route whose terrain or track was placed with an editor that starts the grid 11 m further east and 16 m further south. Imagery, height imports, map overlays, marker flags and coordinates all follow it.
   The two are 11 m east-west and 16 m north-south apart. Imagery and heights already in the route stay until they are run again.
-- **View > OpenRailwayMap lines**: railway lines over the ground, alone or on top of the OSM overlay, editor only (not saved).
+- **View > OpenRailwayMap lines**: railway lines on the ground, 1 m wide along the middle of each track, in the colors of the map, alone
+  or on top of the OSM overlay, editor only (not saved). They are traced from the map's pictures: names, kilometre numbers and level crossing signs are left
+  out and the line is carried on under them (a sharp curve under a long name can leave a gap). The tile under the camera comes first. The plan view has the same lines.
   The title bar names the map makers while a map is shown.
 - A running job carries on when the tool pane is closed; closing the editor cancels it.
 
@@ -860,6 +863,10 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 - A top-down map in its own pane, drawn from ORE's working copy of the track database: track yellow, roads blue, pieces toggled in with Z orange, junctions red dots, track items small purple squares, the tile grid (tiles with a .w file shaded, tile numbers when zoomed in); tile colors: **cream** = map textures and heights, **pale blue** = terrain without map textures (both paler where there is no .w file), grey-green = a .w file but no terrain, map textures on ground that is flat all over, or a tile file that is only online, object footprints (on by default; boxes once the shape has been read, else 4 m squares; signals red, track grey) and the camera as a green arrow.
 - Drag (left or right button) = pan, wheel = zoom at the pointer, click = select the object under the pointer (the same selection as the 3D view; F2 shows it), double-click = move the camera there (same height, heading and pitch). **Camera** centres on the camera; **Follow camera** keeps it centred. **Objects** / **Items** ticks hide footprints / items.
 - Footprints only draw when zoomed in (more than 0.05 px per metre) and are read tile by tile in the background.
+
+**OpenRailwayMap** (tick, kept as Settings > General): the railway lines of OpenRailwayMap in blue-green under the route's own track, never drawn
+wider than track. Only the part in the window is asked for, once the map has stood still; the top right corner says when it is loading or the server gives no
+answer (asked again after a minute). They follow the route's imagery offset and latitude / longitude origin.
 
 ### Train paths (.pat) in the plan view
 The row of buttons above the map. The path is a magenta line with arrows; it is dashed while it has no end.

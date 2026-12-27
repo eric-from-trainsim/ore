@@ -20,6 +20,8 @@
 //   2026-12-26 19:08 UTC  Train paths (user): the path row, right click = path menu (PlanPathTool).
 //   2026-12-26 19:17 UTC  Drawn only when something changed, and faster on large routes.
 //   2026-12-26 20:49 UTC  User: tiles with map pictures and heights are cream, terrain without map pictures is pale blue (TerrainCover).
+//   2026-12-27 04:01 UTC  User: OpenRailwayMap as a layer (tick OpenRailwayMap, kept as planViewRailways). Its lines lie under the route's
+//                         own track, in one colour of their own, and are never drawn wider than track.
 
 using System;
 using System.Collections.Generic;
@@ -28,9 +30,11 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Orts.Viewer3D;
+using ORE.Imagery;
 using ORE.Terrain;
 using ORE.TrackDb;
 using XVector3 = Microsoft.Xna.Framework.Vector3;
@@ -82,19 +86,23 @@ namespace ORE
         readonly HashSet<(int, int)> footprintsLoading = new HashSet<(int, int)>();
         int footprintWorldVersion = -1;
 
-        readonly CheckBox showObjects, showItems, follow;
+        readonly CheckBox showObjects, showItems, showRailways, follow;
         readonly Label info;
         readonly PictureBox canvas;
-        readonly Timer timer = new Timer { Interval = 300 };
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 300 };
 
         bool following;
 
         /// <summary>Settings were changed: the tick follows, without being saved again.</summary>
         public void SettingsChanged(ICollection<string> changed)
         {
-            if (!changed.Contains("planViewObjects")) return;
+            if (!changed.Contains("planViewObjects") && !changed.Contains("planViewRailways")) return;
             following = true;
-            try { showObjects.Checked = EditorSettings.Current.GetBool("planViewObjects", true); }
+            try
+            {
+                showObjects.Checked = EditorSettings.Current.GetBool("planViewObjects", true);
+                showRailways.Checked = EditorSettings.Current.GetBool("planViewRailways", false);
+            }
             finally { following = false; }
         }
 
@@ -110,6 +118,7 @@ namespace ORE
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             showObjects = new CheckBox { Text = "Objects", Checked = EditorSettings.Current.GetBool("planViewObjects", true), AutoSize = true };
             showItems = new CheckBox { Text = "Items", Checked = true, AutoSize = true };
+            showRailways = new CheckBox { Text = "OpenRailwayMap", Checked = EditorSettings.Current.GetBool("planViewRailways", false), AutoSize = true };
             follow = new CheckBox { Text = "Follow camera", Checked = false, AutoSize = true };
             showObjects.CheckedChanged += (s, e) =>
             {
@@ -119,10 +128,20 @@ namespace ORE
                 canvas.Invalidate();
             };
             showItems.CheckedChanged += (s, e) => canvas.Invalidate();
+            showRailways.CheckedChanged += (s, e) =>
+            {
+                if (!following)
+                {
+                    EditorSettings.Current.TrySetText("planViewRailways", showRailways.Checked ? "true" : "false", out _);
+                    try { EditorSettings.Current.Save(); } catch (Exception) { }
+                }
+                if (!showRailways.Checked) { railwaysWanted?.Cancel(); railwaysAsked = null; }
+                canvas.Invalidate();
+            };
             follow.CheckedChanged += (s, e) => { if (follow.Checked) CentreOnCamera(); };
             var home = new Button { Text = "Camera", AutoSize = true };
             home.Click += (s, e) => CentreOnCamera();
-            bar.Controls.AddRange(new Control[] { showObjects, showItems, follow, home });
+            bar.Controls.AddRange(new Control[] { showObjects, showItems, showRailways, follow, home });
             info = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 18, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8f) };
             canvas = new DoubleBufferedBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(236, 236, 228) };
             canvas.Paint += (s, e) => PaintMap(e.Graphics);
@@ -182,7 +201,7 @@ namespace ORE
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { cover.Stop(); timer.Dispose(); picture?.Dispose(); }
+            if (disposing) { cover.Stop(); railwaysWanted?.Cancel(); timer.Dispose(); picture?.Dispose(); }
             base.Dispose(disposing);
         }
 
@@ -227,6 +246,7 @@ namespace ORE
             if (TdbSession.Ready && TdbSession.Version != linesVersion && !linesBusy)
                 RebuildLines();
             ReadCover();
+            ReadRailways();
             var worldVersion = WorldEdits.Version;
             if (worldVersion != footprintWorldVersion)
             {
@@ -240,6 +260,98 @@ namespace ORE
             lastSelectionVersion = selection.Version;
             lastCamera = camera;
             canvas.Invalidate();
+        }
+
+        // ------------------------------------------------------------------ OpenRailwayMap (background)
+
+        static readonly Color RailwayColor = Color.FromArgb(0, 140, 130);
+
+        sealed class RailwaySet
+        {
+            public (int X0, int Y0, int X1, int Y1) Cover;
+            public int Zoom;
+            public RailwayTracks.Result Result;
+            public List<(PointF[] Points, RectangleF Box)> Lines = new List<(PointF[], RectangleF)>();   // metres from the origin below
+            public double OriginE, OriginN;
+            public long AskAgain;
+            /// <summary>The imagery offset and grid origin the lines were placed with.</summary>
+            public string Placed;
+        }
+
+        volatile RailwaySet railwaysMade;
+        RailwaySet railways;
+        CancellationTokenSource railwaysWanted;
+        ((int, int, int, int) Cover, int Zoom)? railwaysAsked, railwaysSeen;
+        string railwaysDrawn;
+
+        /// <summary>Asks for the lines of the part in the window once the map has stood still for a moment. Nothing is asked for ahead.</summary>
+        void ReadRailways()
+        {
+            var made = railwaysMade;
+            if (made != null) { railwaysMade = null; railwaysAsked = null; railways = made; canvas.Invalidate(); }
+            if (!showRailways.Checked || !centred || canvas.Width < 10 || canvas.Height < 10) return;
+            if (RailwayState != railwaysDrawn) canvas.Invalidate();
+            var (west, north) = ToWorld(new Point(0, 0));
+            var (east, south) = ToWorld(new Point(canvas.Width, canvas.Height));
+            ((int X0, int Y0, int X1, int Y1) Cover, int Zoom) want;
+            try
+            {
+                want.Zoom = RailwayTracks.ZoomFor(centreE, centreN, 1 / scale);
+                want.Cover = RailwayTracks.Cover(west, south, east, north, want.Zoom);
+            }
+            catch (Exception) { return; }   // off the edge of the world
+            var still = railwaysSeen.HasValue && railwaysSeen.Value.Equals(want) && !dragging;
+            railwaysSeen = want;
+            if (!still || railwaysAsked.HasValue && railwaysAsked.Value.Equals(want)) return;
+            if (railways != null && railways.Placed != ImageryOffset.FileTag) railways = null;
+            if (railways != null && railways.Zoom == want.Zoom && Environment.TickCount64 < railways.AskAgain
+                && want.Cover.X0 >= railways.Cover.X0 && want.Cover.Y0 >= railways.Cover.Y0 && want.Cover.X1 <= railways.Cover.X1 && want.Cover.Y1 <= railways.Cover.Y1) return;
+            // A very large window shows more pictures than are asked for at once: coarser ones do.
+            while (want.Zoom > RailwayMap.MinZoom && (want.Cover.X1 - want.Cover.X0 + 1) * (want.Cover.Y1 - want.Cover.Y0 + 1) > 48)
+                want.Cover = RailwayTracks.Cover(west, south, east, north, --want.Zoom);
+            if (railways != null && railways.Zoom == want.Zoom && railways.Cover.Equals(want.Cover) && Environment.TickCount64 < railways.AskAgain) return;
+            railwaysWanted?.Cancel();
+            railwaysWanted = new CancellationTokenSource();
+            railwaysAsked = railwaysSeen;
+            var token = railwaysWanted.Token;
+            var before = railways;
+            double originE = centreE, originN = centreN;
+            Task.Run(async () =>
+            {
+                var set = new RailwaySet { Cover = want.Cover, Zoom = want.Zoom, OriginE = originE, OriginN = originN, Placed = ImageryOffset.FileTag };
+                try { set.Result = await RailwayTracks.LoadAsync(OsmOverlay.CacheRoot(), want.Cover, want.Zoom, token).ConfigureAwait(false); }
+                catch (Exception error)
+                {
+                    if (token.IsCancellationRequested) return;
+                    OreLog.Write("Plan view: OpenRailwayMap: " + error.Message);
+                    set.Result = new RailwayTracks.Result { Complete = false, Problem = error.Message };
+                }
+                foreach (var line in set.Result.Lines)
+                {
+                    var points = line.Points.Select(p => new PointF((float)(p.X - originE), (float)(p.Y - originN))).ToArray();
+                    float x0 = points.Min(p => p.X), y0 = points.Min(p => p.Y);
+                    set.Lines.Add((points, new RectangleF(x0, y0, points.Max(p => p.X) - x0, points.Max(p => p.Y) - y0)));
+                }
+                // The lines stay good for the tiles' own time; missing ones are asked for again after a minute.
+                set.AskAgain = set.Result.Complete ? long.MaxValue : Environment.TickCount64 + 60000;
+                if (!set.Result.Complete && set.Lines.Count == 0 && before != null) { set.Lines = before.Lines; set.OriginE = before.OriginE; set.OriginN = before.OriginN; }
+                if (!token.IsCancellationRequested) railwaysMade = set;
+            });
+        }
+
+        string RailwayState => railwaysAsked.HasValue ? "OpenRailwayMap (loading)" : railways?.Result.Complete == false ? "OpenRailwayMap (no answer)" : "OpenRailwayMap";
+
+        /// <summary>Never wider than the route's track, and no wider than 1 m on the ground once that is more than a point.</summary>
+        void DrawRailways(Graphics g, float trackWidth, double west, double south, double east, double north)
+        {
+            var set = railways;
+            if (set == null) return;
+            using (var pen = new Pen(RailwayColor, (float)Math.Min(trackWidth, Math.Max(1, scale))))
+                foreach (var (points, box) in set.Lines)
+                {
+                    if (set.OriginE + box.Right < west || set.OriginE + box.Left > east || set.OriginN + box.Bottom < south || set.OriginN + box.Top > north) continue;
+                    g.DrawLines(pen, points.Select(p => ToScreen(set.OriginE + p.X, set.OriginN + p.Y)).ToArray());
+                }
         }
 
         // ------------------------------------------------------------------ what the ground shows (background)
@@ -548,6 +660,7 @@ namespace ORE
             // Track and roads.
             if (scale < 0.02) g.SmoothingMode = SmoothingMode.None;
             var lineWidth = (float)Math.Max(1.2, Math.Min(4, 1.435 * scale));
+            if (showRailways.Checked) DrawRailways(g, lineWidth, west, south, east, north);
             using (var trackPen = new Pen(Color.FromArgb(210, 160, 0), lineWidth))
             using (var roadPen = new Pen(Color.FromArgb(40, 110, 255), lineWidth))
             using (var pendingPen = new Pen(Color.FromArgb(255, 120, 0), lineWidth + 1))
@@ -596,12 +709,25 @@ namespace ORE
             }
             using (var hint = new Font("Segoe UI", 7.5f))
                 g.DrawString("N \u2191   drag pan, wheel zoom, click select, double-click move camera", hint, Brushes.DimGray, 4, canvas.Height - 16);
-            if (cover.Any)
+            if (showRailways.Checked)
+                using (var credit = new Font("Segoe UI", 7.5f))
+                {
+                    var text = RailwayMap.Credit + ", " + RailwayMap.OsmCredit;
+                    var size = g.MeasureString(text, credit);
+                    var x = Math.Max(4, canvas.Width - size.Width - 4);
+                    using (var back = new SolidBrush(Color.FromArgb(190, canvas.BackColor))) g.FillRectangle(back, x, canvas.Height - 31, size.Width, 14);
+                    g.DrawString(text, credit, Brushes.DimGray, x, canvas.Height - 31);
+                }
+            if (showRailways.Checked) railwaysDrawn = RailwayState;
+            if (cover.Any || showRailways.Checked)
                 using (var legend = new Font("Segoe UI", 7.5f))
                 using (var edge = new Pen(Color.FromArgb(150, 150, 140)))
                 {
                     var y = 4f;
-                    foreach (var (color, text) in new[] { (MapColor, "Map textures and heights"), (PlainColor, "Terrain, no map textures") })
+                    var rows = new List<(Color, string)>();
+                    if (cover.Any) { rows.Add((MapColor, "Map textures and heights")); rows.Add((PlainColor, "Terrain, no map textures")); }
+                    if (showRailways.Checked) rows.Add((RailwayColor, railwaysDrawn));
+                    foreach (var (color, text) in rows)
                     {
                         var size = g.MeasureString(text, legend);
                         var x = canvas.Width - size.Width - 22;

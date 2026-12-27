@@ -10,6 +10,7 @@
 //                         that refuses or fails is left alone for a while. RailwayMap holds OpenRailwayMap's address and lays
 //                         its transparent lines over a tile of the 3D map overlay. Both servers forbid bulk downloads, so
 //                         nothing is fetched ahead.
+//   2026-12-27 04:00 UTC  The lines over the 3D ground are no longer pictures: they are traced in RailwayLines.cs.
 
 using System;
 using System.Collections.Concurrent;
@@ -223,71 +224,5 @@ namespace ORE.Imagery
         public static ImageryService Service => new ImageryService { Name = "OpenRailwayMap", Url = "https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", SizeLimit = 256, Use = ImageryUse.Overlay };
 
         public static ImageryService OpenStreetMap => ImageryServiceStore.Presets().First(s => s.Use == ImageryUse.Overlay);
-
-        /// <summary>The railway lines over an MSTS tile as a size x size picture, colours multiplied by their alpha, north row first.</summary>
-        public static async Task<RgbaImage> LinesAsync(int tileX, int tileZ, int size, ImageryFetcher fetcher, int zoom, CancellationToken ct)
-        {
-            var service = Service;
-            var foot = new TileFootprint(tileX, tileZ);
-            var plan = ImageryPlanner.Plan(service, foot, zoom);
-            // The 512 px pictures are one zoom level finer than their tile numbers say.
-            var fine = zoom + 1;
-            var (x0, y0, x1, y1) = foot.Box(fine);
-            var mosaic = new RgbaImage(x1 - x0, y1 - y0);
-            using var gate = new SemaphoreSlim(2);
-            await Task.WhenAll(plan.Requests.Select(async request =>
-            {
-                await gate.WaitAsync(ct).ConfigureAwait(false);
-                try
-                {
-                    byte[] bytes;
-                    try { bytes = await fetcher.FetchAsync(service, request, ct).ConfigureAwait(false); }
-                    catch (ImageryException e) when (e.Missing) { return; }
-                    var picture = ImageCodec.Decode(bytes);
-                    lock (mosaic) Lay(mosaic, picture, request.Left * 2 - x0, request.Top * 2 - y0, 512);
-                }
-                finally { gate.Release(); }
-            })).ConfigureAwait(false);
-
-            var (nx, ny) = foot.Pixels(fine);
-            var lines = new RgbaImage(size, size);
-            for (var j = 0; j < size; j++)
-                for (var i = 0; i < size; i++)
-                {
-                    TileFootprint.Interpolate(nx, (i + 0.5) / size, (j + 0.5) / size, out var px);
-                    TileFootprint.Interpolate(ny, (i + 0.5) / size, (j + 0.5) / size, out var py);
-                    double fx = px - x0 - 0.5, fy = py - y0 - 0.5;
-                    int ix = (int)Math.Floor(fx), iy = (int)Math.Floor(fy);
-                    if (ix < 0 || iy < 0 || ix + 1 >= mosaic.Width || iy + 1 >= mosaic.Height) continue;
-                    double tx = fx - ix, ty = fy - iy;
-                    int a = (iy * mosaic.Width + ix) * 4, b = a + 4, c = a + mosaic.Width * 4, d = c + 4, o = (j * size + i) * 4;
-                    for (var k = 0; k < 4; k++)
-                        lines.Data[o + k] = (byte)Math.Round((mosaic.Data[a + k] * (1 - tx) + mosaic.Data[b + k] * tx) * (1 - ty) + (mosaic.Data[c + k] * (1 - tx) + mosaic.Data[d + k] * tx) * ty);
-                }
-            return lines;
-        }
-
-        /// <summary>Copies a picture to its place, side x side pixels, with its colours multiplied by their alpha.</summary>
-        static void Lay(RgbaImage mosaic, RgbaImage picture, int left, int top, int side)
-        {
-            for (var y = Math.Max(0, -top); y < side && top + y < mosaic.Height; y++)
-                for (var x = Math.Max(0, -left); x < side && left + x < mosaic.Width; x++)
-                {
-                    int s = (y * picture.Height / side * picture.Width + x * picture.Width / side) * 4, d = ((top + y) * mosaic.Width + left + x) * 4;
-                    int alpha = picture.Data[s + 3];
-                    for (var k = 0; k < 3; k++) mosaic.Data[d + k] = (byte)((picture.Data[s + k] * alpha + 127) / 255);
-                    mosaic.Data[d + 3] = (byte)alpha;
-                }
-        }
-
-        /// <summary>Lays the lines over a map picture of the same size.</summary>
-        public static void Over(RgbaImage map, RgbaImage lines)
-        {
-            for (var o = 0; o < map.Data.Length; o += 4)
-            {
-                int rest = 255 - lines.Data[o + 3];
-                for (var k = 0; k < 4; k++) map.Data[o + k] = (byte)Math.Min(255, lines.Data[o + k] + (map.Data[o + k] * rest + 127) / 255);
-            }
-        }
     }
 }

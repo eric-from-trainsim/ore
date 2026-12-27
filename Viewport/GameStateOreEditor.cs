@@ -744,7 +744,7 @@ namespace Orts.Viewer3D.Processes
             wireframe.CheckedChanged += (s, e) => ORE.TerrainSession.Wireframe = wireframe.Checked;
             view.DropDownItems.Add(wireframe);
             var osm = new System.Windows.Forms.ToolStripMenuItem("&OSM overlay") { CheckOnClick = true, ToolTipText = "OpenStreetMap draped over the tiles around the camera (editor only, not saved to the route)" };
-            var osmRailways = new System.Windows.Forms.ToolStripMenuItem("OpenRail&wayMap lines") { CheckOnClick = true, ToolTipText = "Railway lines of OpenRailwayMap over the ground, alone or on top of the OSM overlay (editor only, not saved to the route)" };
+            var osmRailways = new System.Windows.Forms.ToolStripMenuItem("OpenRail&wayMap lines") { CheckOnClick = true, ToolTipText = "Railway lines of OpenRailwayMap as bands 1 m wide on the ground, alone or on top of the OSM overlay (editor only, not saved to the route)" };
             osmRailways.CheckedChanged += (s, e) =>
             {
                 Orts.Viewer3D.OsmOverlay.Opacity = Math.Max(0, Math.Min(100, ORE.EditorSettings.Current.GetInt("osmOverlayOpacity", 85))) / 100f;
