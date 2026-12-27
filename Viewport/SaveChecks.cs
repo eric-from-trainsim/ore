@@ -15,6 +15,7 @@
 //                            the report and moves the camera there) and Ignore. Check again re-runs the checks.
 //                         Saves write through a temp file and swap it in where ORE's writers allow (RouteTrkFile.SafeWrite);
 //                         the summary line after a save lists what was written.
+//   2026-12-27 04:36 UTC  The files that leave the route with this save are checked too (read-only, in use).
 
 using System;
 using System.Collections.Generic;
@@ -54,6 +55,7 @@ namespace Orts.Viewer3D
             if (TdbSession.UnsavedCount > 0)
                 foreach (var pattern in new[] { "*.tdb", "*.rdb", "*.tit", "*.rit" })
                     try { files.AddRange(Directory.GetFiles(routePath, pattern)); } catch (Exception) { }
+            files.AddRange(ORE.Terrain.TileFileList.WaitingFiles);
             return files.Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 

@@ -20,6 +20,8 @@
 //   2026-12-22 17:51 UTC  Each sample's height is read with the route's lat / lon offset, like the imagery.
 //   2026-12-23 23:09 UTC  User: drop-outs in the source heights are filled from the ground round them (ImportOptions.Repair, TerrainRepair),
 //                         counted per tile in the report.
+//   2026-12-27 04:36 UTC  Plan: joined = tiles that get their heights from the same source at another moment (tile jobs of the plan view);
+//                         no fade to the present heights along an edge with them.
 
 using System;
 using System.Collections.Generic;
@@ -118,11 +120,12 @@ namespace ORE.Heights
         /// <summary>Works out the import for the tiles (nothing is changed). track: the TDB corridor with a reach of at least
         /// TrackHalfWidth + Reach (null = no track).</summary>
         public static ImportPlan Plan(MstsTerrainStore store, HeightLibrary lib, IList<(int X, int Z)> tiles, ImportOptions o, TrackCorridor track,
-                                      object storeLock = null, CancellationToken ct = default, Action<double> progress = null)
+                                      object storeLock = null, CancellationToken ct = default, Action<double> progress = null, IEnumerable<(int X, int Z)> joined = null)
         {
             var plan = new ImportPlan { Options = o };
             storeLock = storeLock ?? new object();
             var area = new HashSet<(int, int)>(tiles);
+            if (joined != null) area.UnionWith(joined);
             var list = new List<TileImport>();
             foreach (var (x, z) in tiles.Distinct())
             {

@@ -9,6 +9,7 @@
 //                         place under the pointer, with passing paths and taking points out. The way itself is worked
 //                         out by TrackDb/TrainPath.cs.
 //   2026-12-26 20:23 UTC  A path that no longer fits the track is not taken for a changed one when it is only looked at.
+//   2026-12-27 04:38 UTC  The right-click menu ends with the entries of the tile under the pointer (IPlanSurface.TileItems).
 
 using System;
 using System.Collections.Generic;
@@ -33,6 +34,8 @@ namespace ORE
         /// <summary>Compass heading of the camera, degrees, or null.</summary>
         float? CameraHeading { get; }
         Control Canvas { get; }
+        /// <summary>Right-click menu: the entries of the tile there.</summary>
+        void TileItems(ContextMenuStrip menu, Point p);
         /// <summary>Show this part of the map.</summary>
         void ShowArea(double west, double south, double east, double north);
     }
@@ -256,16 +259,15 @@ namespace ORE
             surface.Redraw();
         }
 
-        /// <summary>Right click without a drag: the menu for that place. False = nothing of the path to do there.</summary>
-        public bool Menu(Point p)
+        /// <summary>Right click without a drag: the menu for that place, path first, then its tile.</summary>
+        public void Menu(Point p)
         {
             var menu = new ContextMenuStrip();
             void Item(string text, Action action, bool on = true) { var item = new ToolStripMenuItem(text) { Enabled = on }; item.Click += (s, e) => Try(action); menu.Items.Add(item); }
             var (east, north) = surface.ToWorld(p);
             if (path == null)
             {
-                if (graph == null || graph.Locate(east, north, Reach) == null) return false;
-                Item("Start a train path here", () => StartAt(p));
+                if (graph?.Locate(east, north, Reach) != null) Item("Start a train path here", () => StartAt(p));
             }
             else
             {
@@ -305,11 +307,11 @@ namespace ORE
                     Item("Waiting point here" + pass + "...", () => { if (AskWait(ref lastWait)) Put(u.Point, u.Offset, TrainPath.StepKind.Wait); });
                     Item("End path here" + pass, () => Put(u.Point, u.Offset, TrainPath.StepKind.End));
                 }
-                if (menu.Items.Count == 0) return false;
             }
+            if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
+            surface.TileItems(menu, p);
             menu.Closed += (s, e) => surface.Canvas.BeginInvoke((Action)menu.Dispose);
             menu.Show(surface.Canvas, p);
-            return true;
         }
 
         static string PassText(List<int> passes, int which) => passes.Count < 2 ? "" : " (pass " + (passes.IndexOf(which) + 1) + " of " + passes.Count + ")";

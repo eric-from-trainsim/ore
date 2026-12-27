@@ -11,6 +11,7 @@
 //   2026-12-23 17:05 UTC  User: showing the Terrain page no longer turns terrain mode on; B or its button does.
 //   2026-12-23 22:56 UTC  SettingsChanged: changed settings reach the Height and Map pages.
 //   2026-12-25 22:01 UTC  ReloadMapServices: map services imported on the Settings page.
+//   2026-12-27 04:37 UTC  HeightChoice, ImageryChoice and Working for the tile jobs of the plan view.
 
 using System;
 using System.Collections.Generic;
@@ -98,6 +99,19 @@ namespace ORE
             pages[(int)ToolPage.Height].Controls.OfType<ImportHeightsPanel>().FirstOrDefault()?.SettingsChanged(changed);
             pages[(int)ToolPage.Map].Controls.OfType<MapImageryPanel>().FirstOrDefault()?.SettingsChanged(changed);
         }
+
+        T PageOf<T>(ToolPage page) where T : Control
+        {
+            Fill(page);
+            return pages[(int)page].Controls.OfType<T>().FirstOrDefault();
+        }
+
+        /// <summary>What the Height and Map pages are set to (they are made when they were not shown yet).</summary>
+        public HeightChoice HeightChoice() => PageOf<ImportHeightsPanel>(ToolPage.Height)?.Choice();
+        public ImageryChoice ImageryChoice() => PageOf<MapImageryPanel>(ToolPage.Map)?.Choice();
+
+        /// <summary>One of the two is downloading or importing.</summary>
+        public bool Working => pages[(int)ToolPage.Height].Controls.OfType<ImportHeightsPanel>().Any(p => p.Working) || pages[(int)ToolPage.Map].Controls.OfType<MapImageryPanel>().Any(p => p.Working);
 
         /// <summary>The list of map services was changed on the Settings page.</summary>
         public void ReloadMapServices() => pages[(int)ToolPage.Map].Controls.OfType<MapImageryPanel>().FirstOrDefault()?.ReloadServices();

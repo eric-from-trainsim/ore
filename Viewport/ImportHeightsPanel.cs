@@ -16,6 +16,7 @@
 //   2026-12-23 22:15 UTC  User: source Canadian HRDEM; Best available uses it too where it has heights.
 //   2026-12-23 22:56 UTC  SettingsChanged: values changed in Settings show here at once.
 //   2026-12-23 23:09 UTC  Tick "Repair drop-outs and spikes" (on; Settings > Terrain).
+//   2026-12-27 04:37 UTC  Choice: the settings shown, for the tile jobs of the plan view; one waits for the other.
 
 using System;
 using System.Collections.Generic;
@@ -249,12 +250,23 @@ namespace ORE
             Repair = chkRepair.Checked,
         };
 
+        /// <summary>The settings as shown, for a tile of the plan view's queue (missing tiles are made there).</summary>
+        public HeightChoice Choice()
+        {
+            var options = Options(true);
+            options.CreateMissing = true;
+            return new HeightChoice { Source = SourceKey, Downloads = DownloadKinds(), LidarMetres = LidarMetres, Options = options };
+        }
+
+        public bool Working => Busy;
+
         // ------------------------------------------------------------------ background work
 
         void Run(string what, Func<CancellationToken, Action<double>, Action<string>, string> work, Action after = null)
         {
             var store = TerrainSession.Store;
             if (store == null) { status.Text = "The route's terrain is not loaded."; return; }
+            if (TileJobs.Count > 0) { status.Text = "The plan view's tile jobs are running; try again when they are done."; return; }
             cts = new CancellationTokenSource();
             var token = cts.Token;
             UpdateButtons();

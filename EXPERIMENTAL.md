@@ -30,3 +30,21 @@ for spike paths, the compact signal link schematic.
 line; a new file includes the global tsection.dat), `<route>\ORE-spikeswitches.txt` (junction and
 overlay UiDs, only for switches still drawn by overlay tracks), `Global\SHAPES\ORE_<route>_Switch<number>.s` and `.sd` (the switch's own shape), plus
 ordinary dynamic sections in `<route>\TSECTION.DAT` and ordinary .w objects.
+
+## OpenStreetMap track and forests - EXPERIMENTAL
+
+Added 2026-12-27 (user request). Plan view, right-click > OpenStreetMap (experimental): open an .osm file you downloaded, then
+Spike path along this map line, Dynamic switch here, Forests on this tile. ORE never fetches the data itself.
+OpenStreetMap's data is under the Open Database License: a route that is published with it must name OpenStreetMap contributors.
+
+**Turn it off without code changes:** Settings > Track > "Experimental: OpenStreetMap" (`experimentalOsm`) hides the menu.
+What was made stays: it is ordinary dynamic track, spike paths and forest objects.
+
+**Remove it from the code:**
+
+1. Delete the folder `Osm`, `Viewport/OsmTool.cs` and `Tests/OsmTests`.
+2. Remove every line tagged `// EXPERIMENTAL-OSM`, in `Viewport/PlanView.cs`, `Viewport/ObjectPlacement.cs` and `Viewport/GameStateOreEditor.cs`.
+   Where a tagged line opens a block (`LookAt` in PlanView, `Templates` in PlaceNow), remove the whole block. In PlanView put back
+   `showRailways.Checked` alone in the credit text and take `OsmTool.File` out of the legend's condition.
+3. Remove `experimentalOsm` and the `osm...` settings of the Track section from `ORE.defaults.ini` (not `osmOverlayOpacity`).
+4. Remove its paragraph from KEYS.md.

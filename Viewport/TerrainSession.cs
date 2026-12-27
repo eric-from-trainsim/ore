@@ -22,6 +22,8 @@
 //   2026-12-23 17:05 UTC  User: the Paint tool is called Patch.
 //   2026-12-23 22:36 UTC  User: ORE writes to UserData beside ORE.exe, not to AppData\Roaming (ProgramFolders).
 //   2026-12-23 22:56 UTC  Settings changed while a route is open: only the changed starting values are taken over.
+//   2026-12-27 04:36 UTC  A tile taken out of the route is not drawn; the files that leave the route (TileFileList) count as unsaved and go
+//                         with the save, after the tiles were written.
 
 using System;
 using System.Collections.Generic;
@@ -112,6 +114,7 @@ namespace ORE
             try { Materials = MaterialLibrary.Load(routePath); }
             catch (Exception e) { Materials = new MaterialLibrary(); Trace.TraceWarning("ORE terrain: terrainmaterials.dat not read: {0}", e.Message); }
             LoadDefaults();
+            TileFileList.Reset();
             Store.Merge.Library = () => Materials;
             try { if (Directory.Exists(LiveFolder)) Directory.Delete(LiveFolder, true); } catch (Exception) { }
             TerrainViewer.EditorMapTexels = (region, target, side) =>
@@ -211,7 +214,8 @@ namespace ORE
                     if (tile == null)
                     {
                         // An undone new tile: its live copy goes, so nothing is drawn there again.
-                        lock (Live) Live.Remove((x, z));
+                        // One taken out of the route is looked for in the live folder too, where it is not, until the save removes its files.
+                        lock (Live) { if (TileFileList.IsRemoved(x, z)) Live.Add((x, z)); else Live.Remove((x, z)); }
                         var name = TerrainTile.NameOf(x, z);
                         foreach (var f in Directory.Exists(LiveFolder) ? Directory.GetFiles(LiveFolder, name + "*") : new string[0]) File.Delete(f);
                     }
@@ -264,7 +268,7 @@ namespace ORE
 
         /// <summary>Edits since the last save (any change counts once for Save's question).</summary>
         public static int Edits;
-        public static int UnsavedCount => (Store != null && Store.Dirty) || (Materials?.Dirty ?? false) ? Math.Max(1, Edits) : 0;
+        public static int UnsavedCount => (Store != null && Store.Dirty) || (Materials?.Dirty ?? false) || TileFileList.Waiting > 0 ? Math.Max(1, Edits) : 0;
 
         sealed class TerrainEditAction : IEditAction
         {
@@ -329,6 +333,22 @@ namespace ORE
             }
         }
 
+        /// <summary>A file on its way out that the route shows again: the tile is back, or a patch has the picture.</summary>
+        static bool InUse(LeavingFile file)
+        {
+            var name = Path.GetFileNameWithoutExtension(file.Path);
+            if (!file.IsPicture)
+            {
+                var tile = Store.Tile(file.TileX, file.TileZ);
+                if (tile == null) return false;
+                if (name.EndsWith("_f", StringComparison.OrdinalIgnoreCase)) return tile.Flags != null;
+                if (file.Path.EndsWith(".pmap", StringComparison.OrdinalIgnoreCase)) return tile.PmapIds != null;
+                return true;
+            }
+            return Store.LoadedTiles.Any(t => Enumerable.Range(0, t.PatchCount * t.PatchCount)
+                .Any(i => string.Equals(Path.GetFileNameWithoutExtension(TerrainEdits.Pick(t, i % t.PatchCount, i / t.PatchCount).Texture ?? ""), name, StringComparison.OrdinalIgnoreCase)));
+        }
+
         /// <summary>Ctrl+S: edited tiles, TD index and terrainmaterials.dat (backups first).</summary>
         public static (bool Ok, List<string> Backups, string Problem) Save()
         {
@@ -351,6 +371,9 @@ namespace ORE
                     Store.Merge.Ace = string.Equals(s.GetString("imageryFormat", "dds"), "ace", StringComparison.OrdinalIgnoreCase);
                     backups.AddRange(Store.Save(stamp));
                     ShowMerged();
+                    var (gone, problems) = TileFileList.Delete(InUse);
+                    if (gone > 0) OreLog.Step("Save: " + gone + " file(s) of cleared or removed tiles deleted");
+                    if (problems.Count > 0) return (false, backups, "these files could not be removed: " + string.Join("; ", problems.Take(10)));
                 }
                 Edits = 0;
                 return (true, backups, null);

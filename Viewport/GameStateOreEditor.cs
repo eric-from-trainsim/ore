@@ -203,6 +203,9 @@
 //   2026-12-27 02:36 UTC  User: any menu item that does not belong to spike paths cancels a spike path that is being edited.
 //   2026-12-27 02:48 UTC  User: Straighten track, next to Smooth curve and Smooth angle.
 //   2026-12-27 02:57 UTC  User: right-click Edit joined spike paths.
+//   2026-12-27 04:37 UTC  Tile jobs of the plan view: connected to the Height and Map tabs; leaving
+//                         the route asks when tiles are still waiting.
+//   2026-12-27 05:09 UTC  EXPERIMENTAL-OSM: the map file is closed with the route.
 
 using System;
 using System.Collections.Generic;
@@ -539,7 +542,7 @@ namespace Orts.Viewer3D.Processes
 
             protected override void WndProc(ref System.Windows.Forms.Message m)
             {
-                if (m.Msg == WM_CLOSE && !Owner.ExitConfirmed && (UnsavedCount > 0 || Owner.PlanView?.PathTool.Unsaved == true))
+                if (m.Msg == WM_CLOSE && !Owner.ExitConfirmed && (UnsavedCount > 0 || ORE.TileJobs.Count > 0 || Owner.PlanView?.PathTool.Unsaved == true))
                 {
                     Owner.GameForm.BeginInvoke((Action)(() => Owner.RequestExit(ORE.ViewportExit.Quit)));
                     return;
@@ -1404,6 +1407,12 @@ namespace Orts.Viewer3D.Processes
             }
             // One tabbed pane (user, 12-22): Objects, Terrain, Height and Map.
             ToolPane = new ORE.ToolTabs(PlacementPanel, TerrainPanel, () => new ORE.ImportHeightsPanel(ToolTileHere, Tell), MakeMapImagery);
+            ORE.TileJobs.Reset();
+            ORE.TileJobs.HeightSettings = ToolPane.HeightChoice;
+            ORE.TileJobs.ImagerySettings = ToolPane.ImageryChoice;
+            ORE.TileJobs.TabsBusy = () => ToolPane.Working;
+            ORE.TileJobs.Tell = Tell;
+            ORE.OsmTool.Reset(); ORE.OsmTool.Tell = Tell; // EXPERIMENTAL-OSM
             LibraryHost = new ORE.EditorLayout.DockHost(ToolPane, "Tools", "Library", 0, "dockSide") { DefaultFloatSize = new System.Drawing.Size(500, 700) };
             LibraryHost.VisibleChanged += visible => ToolPane.PaneShown(visible);
             PlacementPanel.SetHost(LibraryHost);
@@ -1934,6 +1943,14 @@ namespace Orts.Viewer3D.Processes
         }
 
         public bool Save(bool offerReopen)
+        {
+            // Tiles of the plan view's queue are laid after the save, not in the middle of it.
+            ORE.TileJobs.Hold = true;
+            try { return SaveAll(offerReopen); }
+            finally { ORE.TileJobs.Hold = false; }
+        }
+
+        bool SaveAll(bool offerReopen)
         {
             if (ReadOnlyStop()) return false;
             if (UnsavedCount == 0)
@@ -2805,6 +2822,14 @@ namespace Orts.Viewer3D.Processes
                 AskModal(() => { leave = PlanView.PathTool.Leave(); return System.Windows.Forms.DialogResult.OK; });
                 if (!leave) return;
             }
+            var jobs = ORE.TileJobs.Count;
+            if (jobs > 0)
+            {
+                var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, jobs == 1 ? "A tile is still in the plan view's queue. Leave and drop it?" : string.Format("{0} tiles are still in the plan view's queue. Leave and drop them?", jobs), "ORE",
+                    System.Windows.Forms.MessageBoxButtons.OKCancel, System.Windows.Forms.MessageBoxIcon.Question));
+                if (answer != System.Windows.Forms.DialogResult.OK) return;
+                ORE.TileJobs.Reset();
+            }
             var count = UnsavedCount;
             if (count > 0)
             {
@@ -3077,6 +3102,8 @@ namespace Orts.Viewer3D.Processes
             if (Current == this)
                 Current = null;
             ORE.OnlineFiles.Stop();
+            ORE.TileJobs.Reset();
+            ORE.OsmTool.Reset(); // EXPERIMENTAL-OSM
             ORE.TerrainSession.Cleanup();
             Viewer.Terminate();
             if (Program.Simulator != null)

@@ -20,6 +20,7 @@
 //   2026-12-23 11:36 UTC  OnlyShader: one shader on the whole tile (Create new route).
 //   2026-12-23 18:42 UTC  TryParseName also reads the names of 4 km tiles (quad tree).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 04:39 UTC  WriteWhole: every file of the tile is written by the next save (undo of a removed tile whose files are gone).
 
 using System;
 using System.Collections.Generic;
@@ -519,6 +520,13 @@ namespace ORE.Terrain
                 return TFile.ToBytes();
             }
             finally { TFile = own; TDirty = dirty; }
+        }
+
+        /// <summary>The next save writes every file of the tile again.</summary>
+        public void WriteWhole()
+        {
+            TDirty = YDirty = FDirty = true;
+            PDirty = PmapIds != null;
         }
 
         /// <summary>Writes the changed files (backups first). Returns the backups made.</summary>

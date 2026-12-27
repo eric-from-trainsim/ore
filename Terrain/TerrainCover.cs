@@ -6,6 +6,7 @@
 //   2026-12-26 20:49 UTC  Created (user: colors in the plan view). What the ground of every tile of a route looks like: map pictures with heights,
 //                         map pictures on flat ground, or plain terrain. Files are read once, in the background, without the
 //                         height and flag buffers; tiles that are being edited are taken from memory.
+//   2026-12-27 04:36 UTC  TakeLoaded: tiles taken out of the route lose their color.
 
 using System;
 using System.Collections.Concurrent;
@@ -104,6 +105,8 @@ namespace ORE.Terrain
                 if (!tile.IsNew) onDisk[(tile.TileX, tile.TileZ)] = 1;
                 Set(tile.TileX, tile.TileZ, cover);
             }
+            foreach (var gone in TileFileList.RemovedTiles)
+                if (!seen.Contains(gone) && tiles.TryRemove(gone, out _)) version++;
             // A new tile that was taken back again.
             foreach (var key in tiles.Keys.Where(k => !seen.Contains(k) && !onDisk.ContainsKey(k)).ToList())
                 if (tiles.TryRemove(key, out _)) version++;

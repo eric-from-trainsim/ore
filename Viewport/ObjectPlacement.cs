@@ -64,6 +64,7 @@
 //   2026-12-25 22:53 UTC  Alt+N selects the next track piece.
 //   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
 //   2026-12-26 01:53 UTC  Ctrl+N selects the next track piece the other way.
+//   2026-12-27 05:09 UTC  EXPERIMENTAL-OSM: a request with a different block for every place (forests from a map file).
 
 using System;
 using System.Collections.Generic;
@@ -298,6 +299,8 @@ namespace Orts.Viewer3D
             /// <summary>Requests queued together with the same text here become one undo step.</summary>
             public string BatchLabel;
             public string ItemTemplate;
+            /// <summary>Per pose, the block of the object to make there.</summary>
+            public List<string> Templates; // EXPERIMENTAL-OSM
             public IEditAction ItemUndo;
         }
 
@@ -1198,6 +1201,8 @@ namespace Orts.Viewer3D
                 }
                 else if (request.ItemTemplate != null)
                     template = request.ItemTemplate;
+                else if (request.Templates != null)
+                    template = request.Templates[poseIndex]; // EXPERIMENTAL-OSM
                 else
                     template = entry == null || entry.IsDynamic ? null : WorldBlocks.NewObjectBlock(entry, WorldBlocks.NextFilename(entry), 1, pose.TileX, pose.TileZ);
                 if (template == null)

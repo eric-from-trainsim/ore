@@ -22,6 +22,9 @@
 //   2026-12-26 20:49 UTC  User: tiles with map pictures and heights are cream, terrain without map pictures is pale blue (TerrainCover).
 //   2026-12-27 04:01 UTC  User: OpenRailwayMap as a layer (tick OpenRailwayMap, kept as planViewRailways). Its lines lie under the route's
 //                         own track, in one colour of their own, and are never drawn wider than track.
+//   2026-12-27 04:38 UTC  User: right-click a tile to have its heights and imagery downloaded, its imagery cleared, or its terrain and pictures taken
+//                         out of the route (TileJobs). Tiles in the queue have a colored frame and their state; tiles taken out are crossed until the save.
+//   2026-12-27 05:09 UTC  EXPERIMENTAL-OSM: the woods, railways and switches of an OpenStreetMap file, and its entries in the tile menu.
 
 using System;
 using System.Collections.Generic;
@@ -51,6 +54,81 @@ namespace ORE
         void IPlanSurface.Redraw() => canvas?.Invalidate();
         float? IPlanSurface.CameraHeading => cameraPlace()?.Heading;
         Control IPlanSurface.Canvas => canvas;
+
+        void IPlanSurface.TileItems(ContextMenuStrip menu, Point p)
+        {
+            var (east, north) = ToWorld(p);
+            var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
+            var job = TileJobs.Of(tx, tz);
+            menu.Items.Add(new ToolStripMenuItem("Tile " + tx + " " + tz + (job == null ? "" : ": " + job.State)) { Enabled = false });
+            void Item(string text, TileJobKind kind, string tip)
+            {
+                var item = new ToolStripMenuItem(text) { Checked = job != null && job.Problem == null && job.Kind == kind, ToolTipText = tip };
+                item.Click += (s, e) => { TileJobs.Toggle(tx, tz, kind); canvas.Invalidate(); };
+                menu.Items.Add(item);
+            }
+            Item("Download heights and imagery", TileJobKind.Download, "With the settings of the Height and Map tabs; a tile without terrain is made. Click again to take it off the queue.");
+            Item("Clear imagery", TileJobKind.ClearImagery, "Ground texture instead of the map pictures; their files in TERRTEX are deleted at the save, without backups.");
+            Item("Remove tile (terrain and imagery)", TileJobKind.Remove, "Its files in TILES and TERRTEX are deleted at the save, without backups, and the quad tree is updated. The .w file with its objects stays.");
+            if (job?.Problem != null)
+            {
+                var item = new ToolStripMenuItem("Forget what went wrong");
+                item.Click += (s, e) => TileJobs.Drop(job);
+                menu.Items.Add(item);
+            }
+            // EXPERIMENTAL-OSM
+            if (OsmTool.On) menu.Items.Add(new ToolStripSeparator());
+            if (OsmTool.On) menu.Items.Add(OsmTool.Menu(selection, Path.GetDirectoryName(worldFolder), new ORE.Osm.MapPoint(east, north), Math.Max(6, 12 / scale), LookAt, canvas.Invalidate));
+            var count = TileJobs.Count;
+            if (count == 0) return;
+            menu.Items.Add(new ToolStripSeparator());
+            var all = new ToolStripMenuItem("Stop all tile jobs (" + count + ")");
+            all.Click += (s, e) => TileJobs.DropAll();
+            menu.Items.Add(all);
+        }
+
+        /// <summary>The camera goes to a place of the map when it is far from it.</summary>
+        void LookAt(ORE.Osm.MapPoint p) // EXPERIMENTAL-OSM
+        {
+            var c = cameraPlace();
+            if (c != null && p.DistanceTo(new ORE.Osm.MapPoint(c.Value.TileX * 2048.0 + c.Value.X, c.Value.TileZ * 2048.0 + c.Value.Z)) < 1000) return;
+            moveCamera(p.TileX, p.TileZ, (float)(p.E - p.TileX * 2048.0), (float)(p.N - p.TileZ * 2048.0));
+        }
+
+        static Color JobColor(TileJob job) => job.Problem != null ? Color.FromArgb(200, 40, 40) : job.Kind == TileJobKind.ClearImagery ? Color.FromArgb(200, 110, 0) : job.Kind == TileJobKind.Remove ? Color.FromArgb(150, 40, 120) : Color.FromArgb(20, 90, 200);
+
+        /// <summary>Frames and states of the tiles in the queue, and a cross on tiles taken out of the route.</summary>
+        void DrawTileJobs(Graphics g)
+        {
+            RectangleF Place(int x, int z)
+            {
+                var a = ToScreen(x * 2048.0 - 1024, z * 2048.0 + 1024); var b = ToScreen(x * 2048.0 + 1024, z * 2048.0 - 1024);
+                return RectangleF.FromLTRB(a.X, a.Y, b.X, b.Y);
+            }
+            using (var cross = new Pen(Color.FromArgb(150, 150, 40, 120), 1.5f))
+                foreach (var (x, z) in ORE.Terrain.TileFileList.RemovedTiles)
+                {
+                    if (!ORE.Terrain.TileFileList.IsWaiting(x, z)) continue;
+                    var r = Place(x, z);
+                    g.DrawLine(cross, r.Left, r.Top, r.Right, r.Bottom); g.DrawLine(cross, r.Left, r.Bottom, r.Right, r.Top);
+                }
+            using (var font = new Font("Segoe UI", 8f))
+                foreach (var job in TileJobs.All)
+                {
+                    var r = Place(job.X, job.Z);
+                    if (r.Right < 0 || r.Bottom < 0 || r.Left > canvas.Width || r.Top > canvas.Height) continue;
+                    var color = JobColor(job);
+                    using (var fill = new SolidBrush(Color.FromArgb(job.Running ? 70 : 35, color))) g.FillRectangle(fill, r);
+                    if (job.Running && job.Progress > 0) using (var bar = new SolidBrush(Color.FromArgb(90, color))) g.FillRectangle(bar, r.X, r.Bottom - r.Height * Math.Min(1, job.Progress), r.Width, r.Height * Math.Min(1, job.Progress));
+                    using (var pen = new Pen(color, job.Running ? 3 : 2)) g.DrawRectangle(pen, r.X + 1, r.Y + 1, Math.Max(1, r.Width - 2), Math.Max(1, r.Height - 2));
+                    if (r.Width < 70) continue;
+                    var box = RectangleF.Inflate(r, -4, -4);
+                    if (r.Width > 90) { box.Y += 24; box.Height -= 24; }
+                    using (var text = new SolidBrush(color)) g.DrawString(job.State, font, text, box);
+                }
+        }
+
+        int drawnJobs = -1;
         void IPlanSurface.ShowArea(double west, double south, double east, double north)
         {
             follow.Checked = false; centred = true;
@@ -150,7 +228,7 @@ namespace ORE
             {
                 var (east, north) = ToWorld(e.Location);
                 var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
-                info.Text = string.Format(CultureInfo.InvariantCulture, "Tile {0} {1}   x {2:F0}  z {3:F0}   {4:F2} px/m", tx, tz, east - tx * 2048.0, north - tz * 2048.0, scale);
+                info.Text = string.Format(CultureInfo.InvariantCulture, "Tile {0} {1}   x {2:F0}  z {3:F0}   {4:F2} px/m", tx, tz, east - tx * 2048.0, north - tz * 2048.0, scale) + (TileJobs.Of(tx, tz) is TileJob job ? "   " + job.State : "");
                 if (!dragging) return;
                 if (Math.Abs(e.X - dragFrom.X) + Math.Abs(e.Y - dragFrom.Y) > 3) dragMoved = true;
                 if (!dragMoved) return;
@@ -241,6 +319,7 @@ namespace ORE
             // A pane that is not in a window yet says Visible too: nothing to do until it is really shown.
             if (!Visible || FindForm() == null) return;
             TakeLines();
+            if (OsmTool.Tick()) canvas.Invalidate(); // EXPERIMENTAL-OSM
             if (!centred) CentreOnCamera();
             if (follow.Checked) CentreOnCamera();
             if (TdbSession.Ready && TdbSession.Version != linesVersion && !linesBusy)
@@ -255,7 +334,8 @@ namespace ORE
             }
             // Drawn again only when something to be seen has changed: a whole large route takes a while.
             var camera = cameraPlace();
-            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw()) return;
+            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw() && drawnJobs == TileJobs.Version && !TileJobs.All.Any(j => j.Running)) return;
+            drawnJobs = TileJobs.Version;
             drawnWorldVersion = worldVersion;
             lastSelectionVersion = selection.Version;
             lastCamera = camera;
@@ -643,6 +723,9 @@ namespace ORE
                         }
             }
 
+            OsmTool.Draw(g, ToScreen, scale, west, south, east, north, true); // EXPERIMENTAL-OSM
+            DrawTileJobs(g);
+
             // Object footprints, selected ones highlighted.
             HashSet<EditorObject> selected;
             lock (selection.Lock) selected = new HashSet<EditorObject>(selection.Selected);
@@ -661,6 +744,7 @@ namespace ORE
             if (scale < 0.02) g.SmoothingMode = SmoothingMode.None;
             var lineWidth = (float)Math.Max(1.2, Math.Min(4, 1.435 * scale));
             if (showRailways.Checked) DrawRailways(g, lineWidth, west, south, east, north);
+            OsmTool.Draw(g, ToScreen, scale, west, south, east, north, false); // EXPERIMENTAL-OSM
             using (var trackPen = new Pen(Color.FromArgb(210, 160, 0), lineWidth))
             using (var roadPen = new Pen(Color.FromArgb(40, 110, 255), lineWidth))
             using (var pendingPen = new Pen(Color.FromArgb(255, 120, 0), lineWidth + 1))
@@ -708,18 +792,19 @@ namespace ORE
                 }
             }
             using (var hint = new Font("Segoe UI", 7.5f))
-                g.DrawString("N \u2191   drag pan, wheel zoom, click select, double-click move camera", hint, Brushes.DimGray, 4, canvas.Height - 16);
-            if (showRailways.Checked)
+                g.DrawString("N \u2191   drag pan, wheel zoom, click select, right-click tile menu, double-click move camera", hint, Brushes.DimGray, 4, canvas.Height - 16);
+            if (showRailways.Checked || OsmTool.File != null) // EXPERIMENTAL-OSM
                 using (var credit = new Font("Segoe UI", 7.5f))
                 {
-                    var text = RailwayMap.Credit + ", " + RailwayMap.OsmCredit;
+                    var text = showRailways.Checked ? RailwayMap.Credit + ", " + RailwayMap.OsmCredit : OsmTool.Credit;
                     var size = g.MeasureString(text, credit);
                     var x = Math.Max(4, canvas.Width - size.Width - 4);
                     using (var back = new SolidBrush(Color.FromArgb(190, canvas.BackColor))) g.FillRectangle(back, x, canvas.Height - 31, size.Width, 14);
                     g.DrawString(text, credit, Brushes.DimGray, x, canvas.Height - 31);
                 }
             if (showRailways.Checked) railwaysDrawn = RailwayState;
-            if (cover.Any || showRailways.Checked)
+            var left = TileJobs.Count;
+            if (cover.Any || showRailways.Checked || left > 0 || OsmTool.File != null)
                 using (var legend = new Font("Segoe UI", 7.5f))
                 using (var edge = new Pen(Color.FromArgb(150, 150, 140)))
                 {
@@ -727,6 +812,8 @@ namespace ORE
                     var rows = new List<(Color, string)>();
                     if (cover.Any) { rows.Add((MapColor, "Map textures and heights")); rows.Add((PlainColor, "Terrain, no map textures")); }
                     if (showRailways.Checked) rows.Add((RailwayColor, railwaysDrawn));
+                    rows.AddRange(OsmTool.Legend); // EXPERIMENTAL-OSM
+                    if (left > 0) rows.Add((JobColor(new TileJob()), left + (left == 1 ? " tile job" : " tile jobs")));
                     foreach (var (color, text) in rows)
                     {
                         var size = g.MeasureString(text, legend);

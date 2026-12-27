@@ -27,6 +27,7 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 03:20 UTC  User: names in the settings.txt import changed.
 //   2026-12-25 22:01 UTC  User: the settings.txt import moved to Settings > General; ReloadServices shows what it changed.
+//   2026-12-27 04:37 UTC  Choice: the settings shown, for the tile jobs of the plan view; one waits for the other.
 
 using System;
 using System.Collections.Generic;
@@ -420,6 +421,20 @@ namespace ORE
             return true;
         }
 
+        /// <summary>The settings as shown, for a tile of the plan view's queue.</summary>
+        public ImageryChoice Choice()
+        {
+            var service = Edited();
+            return new ImageryChoice
+            {
+                Service = service, Size = int.Parse((string)cbSize.SelectedItem, CultureInfo.InvariantCulture), Zoom = (int)numZoom.Value, Format = Format, CacheRoot = CacheRoot,
+                KeepPainted = chkKeepPainted.Checked, Microtex = chkMicrotex.Checked,
+                Problem = string.IsNullOrWhiteSpace(service.Url) ? "the service has no URL" : service.NeedsKey && string.IsNullOrEmpty(service.Key) ? service.Name + " needs a key" : null,
+            };
+        }
+
+        public bool Working => job != null;
+
         // ------------------------------------------------------------------ check, start, use source
 
         void Check()
@@ -475,6 +490,7 @@ namespace ORE
         void StartJob()
         {
             if (ORE.Formats.RouteAccess.ReadOnly) { status.Text = ORE.Formats.RouteAccess.Message; return; }
+            if (TileJobs.Count > 0) { status.Text = "The plan view's tile jobs are running; try again when they are done."; return; }
             if (!Prepare(out var store, out var tiles, out var service)) return;
             int size = int.Parse((string)cbSize.SelectedItem, CultureInfo.InvariantCulture);
             if (!FlatDetailReady()) return;

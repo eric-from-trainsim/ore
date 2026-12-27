@@ -219,6 +219,8 @@ Change history:
 - 2026-12-27 03:01 UTC  Edit joined spike paths. Spike path: a new dynamic track at every spike, so the track meets the height of each one.
 - 2026-12-27 03:28 UTC  Position pane: Tile = the tile the camera is over, always up to date; the pointer rows are filled again, its tile is in Ptr tile.
 - 2026-12-27 04:08 UTC  OpenRailwayMap lines are 1 m wide on the ground; OpenRailwayMap tick in the plan view. No new keys.
+- 2026-12-27 04:44 UTC  Plan view: right-click a tile to download its heights and imagery, clear its imagery, or remove it; the tiles queue up and run in the background. No new keys.
+- 2026-12-27 05:17 UTC  EXPERIMENTAL: plan view, right-click > OpenStreetMap: spike paths, dynamic switches and forests from an .osm file. No new keys.
 
 ## Starting ORE
 
@@ -867,6 +869,28 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 **OpenRailwayMap** (tick, kept as Settings > General): the railway lines of OpenRailwayMap in blue-green under the route's own track, never drawn
 wider than track. Only the part in the window is asked for, once the map has stood still; the top right corner says when it is loading or the server gives no
 answer (asked again after a minute). They follow the route's imagery offset and latitude / longitude origin.
+
+### Tile jobs in the plan view
+
+Right-click a tile. Each entry is switched on and off by clicking it; the tick shows what the tile has been asked for.
+
+- **Download heights and imagery**: with the settings of the Height and Map tabs as they are at that moment (source, grid, service, size). Heights under track are kept as with Apply. A tile without terrain is made. When only one of the two can be had, that one is laid and the tile keeps a red frame with the reason.
+- **Clear imagery**: the map pictures give way to the ground texture used most on the tile (or beside it). Their files in TERRTEX are deleted at the save. Downloaded images stay in the cache (Map tab > Clear cache).
+- **Remove tile (terrain and imagery)**: the tile's files in TILES and TERRTEX are deleted at the save and the quad tree (TD) is updated. The .w file with its objects and track stays.
+- **Stop all tile jobs** empties the queue.
+
+You can mark as many tiles as you like and go on working; they are done one after the other, also with the plan view closed. Waiting tiles have a frame, the running one shows how far it is, removed ones are crossed until the save. Each tile is one Ctrl+Z step, and nothing is deleted before Ctrl+S. **Deleted files have no backup**: after the save, undo can bring the terrain back but not the pictures (download them again). Jobs wait while the Height or Map tab is working. Leaving the route asks when tiles are still waiting.
+
+### OpenStreetMap track and forests (experimental)
+
+Plan view, right-click > **OpenStreetMap (experimental)**. Try it on a copy of a route. Settings > Track > "Experimental: OpenStreetMap" hides it.
+
+- **Open map file (.osm)**: a file you downloaded yourself, for example with Export on openstreetmap.org (small areas). The map's railways are drawn violet, its switches as diamonds, its woods green.
+- **Spike path along this map line** (right-click on a violet line): the line in that tile becomes spikes, with heights from the ground, smoothed and never steeper than the setting (1.5 %). It joins open track ends it meets. Change the spikes as you like; Apply builds the track. Go on in the next tile.
+- **Dynamic switch here** (right-click on a diamond): lay the through line first. The branch becomes a switch path from the track that is there. Apply builds the switch.
+- **Forests on this tile**: forest objects of different sizes over the map's woods, each with a random entry of the route's forests.dat; bigger ones have a second kind of tree mixed in. They keep clear of track, roads, water, buildings and forests that are there. One Ctrl+Z step.
+
+Where the map has no woods, no forests are made; many areas are not mapped yet. OpenStreetMap's data is under the Open Database License: a route you publish with it must name OpenStreetMap contributors.
 
 ### Train paths (.pat) in the plan view
 The row of buttons above the map. The path is a magenta line with arrows; it is dashed while it has no end.
