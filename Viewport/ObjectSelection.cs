@@ -92,6 +92,7 @@
 //   2026-12-26 01:53 UTC  User: a wheel turn goes to the selected movable objects or to the camera, never some notches to each.
 //   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too, in the same undo step.
 //   2026-12-26 15:45 UTC  User: overlapping track shaded salmon (OverlapShade.cs).
+//   2026-12-27 02:34 UTC  OutlineMaterial: the edges of the spike path ribbon, seen through the ground.
 
 using System;
 using System.Collections.Generic;
@@ -210,6 +211,7 @@ namespace Orts.Viewer3D
         readonly TrackLines.LineMaterial BoxMaterial;
         readonly BoundaryGrid.WideLineMaterial SelectedMaterial;
         readonly TrackLines.LineMaterial RectangleMaterial;
+        readonly BoundaryGrid.WideLineMaterial OutlineMaterial;
         readonly Dictionary<(int, int), List<EditorObject>> Tiles = new Dictionary<(int, int), List<EditorObject>>();
         readonly Dictionary<string, XnaBox?> ShapePointBoxes = new Dictionary<string, XnaBox?>(StringComparer.OrdinalIgnoreCase);
 
@@ -362,6 +364,7 @@ namespace Orts.Viewer3D
             BoxMaterial = new TrackLines.LineMaterial(viewer);
             SelectedMaterial = new BoundaryGrid.WideLineMaterial(viewer, "selection");
             RectangleMaterial = new TrackLines.LineMaterial(viewer, true);
+            OutlineMaterial = new BoundaryGrid.WideLineMaterial(viewer, "spike path outline", true) { Width = 3 };
         }
 
         /// <summary>Left mouse button: click, Shift+click and drag-rectangle selection (updater thread).</summary>

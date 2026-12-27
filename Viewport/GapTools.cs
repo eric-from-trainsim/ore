@@ -10,6 +10,7 @@
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
 //   2026-12-23 11:32 UTC  T4 (user): Check route objects lists objects far below the ground (Settings > Route Files > Deep object depth).
 //   2026-12-25 22:17 UTC  User: menu items handed out one by one for the regrouped menus.
+//   2026-12-27 02:48 UTC  User: Set grade of selected run asks for a starting and an ending elevation; the grade is the third value.
 
 using System;
 using System.Collections.Generic;
@@ -51,6 +52,14 @@ namespace Orts.Viewer3D
         public T Row<T>(string label, T control) where T : Control
         {
             Grid.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 4, 8, 4) });
+            Grid.Controls.Add(control);
+            return control;
+        }
+
+        public T Row<T>(Label label, T control) where T : Control
+        {
+            label.AutoSize = true; label.Anchor = AnchorStyles.Left; label.Margin = new Padding(0, 4, 8, 4);
+            Grid.Controls.Add(label);
             Grid.Controls.Add(control);
             return control;
         }
@@ -103,7 +112,7 @@ namespace Orts.Viewer3D.Processes
 
         ToolStripMenuItem CheckObjectsItem() => new ToolStripMenuItem("Check route &objects...", null, (s, e) => StartObjectCheck(ShowObjectCheck)) { ToolTipText = "Duplicate objects, objects far below the ground, tiles with more than 1500 objects, missing seasonal and night textures, platforms and sidings across switches or over 2 km, sound regions without a partner" };
 
-        ToolStripMenuItem GradeItem() => new ToolStripMenuItem("Set &grade of selected run...", null, (s, e) => GradeSelectedRun()) { ToolTipText = "One grade over the selected connected track pieces; the track after them can be carried along" };
+        ToolStripMenuItem GradeItem() => new ToolStripMenuItem("Set &grade of selected run...", null, (s, e) => GradeSelectedRun()) { ToolTipText = "One grade over the selected connected track pieces, from a starting to an ending elevation; the track before and after them can be carried along" };
 
         /// <summary>Right-click menu: measuring, posts and Replace track piece (put in place by CreateObjectMenu).</summary>
         (ToolStripMenuItem MeasureFrom, ToolStripMenuItem MeasureTo, ToolStripMenuItem MeasureClear, ToolStripMenuItem Posts, ToolStripMenuItem Replace) GapObjectItems()
@@ -214,27 +223,65 @@ namespace Orts.Viewer3D.Processes
                 using (var form = new GapDialog("set grade of " + run.Count + " track piece" + (run.Count == 1 ? "" : "s"), "Apply"))
                 {
                     string Compass(float heading) => new[] { "north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest" }[(int)Math.Round(((heading * 180 / Math.PI + 360) % 360) / 45) % 8];
-                    var stay = form.Choice("End that stays", ends.Select(e => "the " + Compass(e.Outward.AY) + " end (UiD " + e.Piece.UiD + ")"));
-                    var grade = form.Number("Grade from there (" + GradeUnits.Label + ", + is up)", 0, -200, 200, 2);
-                    var carry = form.Wide(new CheckBox { Text = "Move the connected track after the run along (same amount up or down)", AutoSize = true, Checked = true });
+                    var from = form.Choice("Start at", ends.Select(e => "the " + Compass(e.Outward.AY) + " end (UiD " + e.Piece.UiD + ")"));
+                    UnitBox Height(string label) => form.Row(UnitBox.Follow(new Label { Text = label }), new UnitBox { Minimum = -100000, Maximum = 100000, DecimalPlaces = 3, Increment = 0.1m, Width = 100 });
+                    var startHeight = Height("Starting elevation (m)");
+                    var endHeight = Height("Ending elevation (m)");
+                    var grade = form.Number("Grade from the start (" + GradeUnits.Label + ", + is up)", 0, -1000, 1000, 2);
+                    var carry = form.Wide(new CheckBox { Text = "Move the connected track before and after the run along (same amount up or down)", AutoSize = true, Checked = true });
                     var result = form.Note("");
                     result.MinimumSize = new Size(440, 75);
-                    form.Note("Moves the track, its database lines, and the signals, posts, platforms and other items on it. Roads, scenery and terrain stay: use Cut and fill afterwards.");
+                    form.Note("Type the elevations, or the starting elevation and the grade; the third value follows. The elevation is that of the track, as in Properties. Moves the track, its database lines, and the signals, posts, platforms and other items on it. Roads, scenery and terrain stay: use Cut and fill afterwards.");
                     GradeRun plan = null;
+                    var filling = false;
+                    var byGrade = false;      // the grade was typed last: the ending elevation follows
+                    var rise = 0f;
+                    float Now() => ends[from.SelectedIndex].Outward.P.Y;
+                    void Put(NumericUpDown box, float value) => box.Value = Math.Max(box.Minimum, Math.Min(box.Maximum, Math.Round((decimal)value, 3)));
+                    // The values as the track lies now: both elevations, and the even grade between them.
+                    void Fill()
+                    {
+                        filling = true;
+                        var first = ends[from.SelectedIndex];
+                        var now = selection.PlanGradeRun(run, first, 0, false);
+                        Put(startHeight, first.Outward.P.Y);
+                        Put(endHeight, now.Problem == null ? now.FarHeightBefore : first.Outward.P.Y);
+                        byGrade = false;
+                        filling = false;
+                        Preview();
+                    }
                     void Preview()
                     {
-                        plan = selection.PlanGradeRun(run, ends[stay.SelectedIndex], GradeUnits.ToRise((float)grade.Value), carry.Checked);
+                        filling = true;
+                        // Read first: a typed number that has not left its box yet counts too.
+                        var start = (float)startHeight.Value;
+                        var lift = Math.Abs(start - Now()) < 0.002f ? 0 : start - Now();
+                        string problem = null;
+                        if (byGrade) rise = GradeUnits.ToRise((float)grade.Value);
+                        else
+                        {
+                            var found = selection.RiseTo(run, ends[from.SelectedIndex], lift, (float)endHeight.Value, out problem);
+                            if (found.HasValue) { rise = found.Value; Put(grade, GradeUnits.FromRise(rise)); }
+                        }
+                        plan = selection.PlanGradeRun(run, ends[from.SelectedIndex], rise, carry.Checked, lift);
+                        plan.Problem = problem ?? plan.Problem;
+                        if (byGrade && plan.Far.Piece.UiD != 0) Put(endHeight, plan.FarHeight);
+                        filling = false;
                         form.Ok.Enabled = plan.Problem == null;
-                        result.Text = Units.Say(plan.Problem) ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "{0} pieces over {1:0.0} m; the far end moves {2:+0.00;-0.00;0.00} m. {3} connected pieces go along.{4}", plan.RunCount, plan.RunLength, plan.EndShift, plan.CarriedCount,
+                        result.Text = Units.Say(plan.Problem) ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "{0} pieces over {1:0.0} m; the start moves {2:+0.00;-0.00;0.00} m, the far end {3:+0.00;-0.00;0.00} m. {4} connected pieces go along.{5}", plan.RunCount, plan.RunLength, lift, plan.FarHeight - plan.FarHeightBefore, plan.CarriedCount,
                             plan.OpenJoints > 0 ? "\r\n" + plan.OpenJoints + " joint(s) with other track will no longer meet." : ""));
                         result.ForeColor = plan.Problem != null || plan.OpenJoints > 0 ? Color.Firebrick : SystemColors.ControlText;
                     }
-                    stay.SelectedIndexChanged += (s, e) => Preview();
-                    grade.ValueChanged += (s, e) => Preview();
-                    carry.CheckedChanged += (s, e) => Preview();
-                    Preview();
+                    void Typed(bool isGrade) { if (filling) return; byGrade = isGrade; Preview(); }
+                    from.SelectedIndexChanged += (s, e) => Fill();
+                    startHeight.ValueChanged += (s, e) => Typed(byGrade);
+                    endHeight.ValueChanged += (s, e) => Typed(false);
+                    grade.ValueChanged += (s, e) => Typed(true);
+                    carry.CheckedChanged += (s, e) => Typed(byGrade);
+                    Fill();
                     if (form.Ask(GameForm) != DialogResult.OK) return;
-                    Preview();   // a typed number that has not left the box yet
+                    // A typed number that has not left its box yet: reading the values takes it in.
+                    _ = startHeight.Value + endHeight.Value + grade.Value;
                     if (plan.Problem != null) { Tell(Title + ": " + plan.Problem, true); return; }
                     if (TdbSession.Working) { Tell(Title + ": the track database is busy; try again", true); return; }
                     var error = selection.ApplyGradeRun(plan);

@@ -6,6 +6,7 @@
 //   2026-12-22 20:08 UTC  Created (MSTS guide gaps): posts at intervals (G4), measuring (G5), selecting found objects (G10), another
 //                         shape in a track piece's place (G14), one grade over a run with the following track carried (G15).
 //   2026-12-23 11:34 UTC  T6 (user): lengths follow Settings > General > Use imperial units (Units, UnitBox).
+//   2026-12-27 02:48 UTC  User: starting and ending elevation for the grade of a run (RiseTo, lift).
 
 using System;
 using System.Collections.Generic;
@@ -211,7 +212,8 @@ namespace Orts.Viewer3D
             lock (Lock) return Selected.Where(o => !o.Deleted && TdbSession.IsTrackPiece(o.Source)).Select(TdbSession.PieceOf).Where(p => p != null).ToList();
         }
 
-        public GradeRun PlanGradeRun(IList<TrackPiece> run, PieceEnd fixedEnd, float rise, bool carry) => GradeRun.Plan(run, fixedEnd, rise, carry, PiecesIn, TdbSession.Catalog);
+        public GradeRun PlanGradeRun(IList<TrackPiece> run, PieceEnd fixedEnd, float rise, bool carry, float lift = 0) => GradeRun.Plan(run, fixedEnd, rise, carry, PiecesIn, TdbSession.Catalog, lift: lift);
+        public float? RiseTo(IList<TrackPiece> run, PieceEnd fixedEnd, float lift, float height, out string problem) => GradeRun.RiseTo(run, fixedEnd, lift, height, TdbSession.Catalog, out problem);
 
         /// <summary>Carries out a planned grade: the pieces, their TDB sections and items, and the objects of those items. One undo step.</summary>
         public string ApplyGradeRun(GradeRun plan)

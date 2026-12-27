@@ -12,9 +12,11 @@
 //   2026-12-22 18:49 UTC  Bind: textOnly for keys the 3D view handles itself (cut and fill, Y / Alt+Y).
 //   2026-12-23 11:17 UTC  Debug output hooks (DebugLog).
 //   2026-12-23 19:00 UTC  Hint / Follow: buttons and pane titles show the key mapped now (user).
+//   2026-12-27 02:36 UTC  PressedOtherThan: a key of any command outside some groups (leaves a spike path).
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Xna.Framework.Input;
 using ORTS.Common.Input;
 using Orts.Viewer3D;
@@ -65,6 +67,22 @@ namespace ORE
             var now = CurrentMods();
             foreach (var chord in Binding(name))
                 if (UserInput.IsKeyPressed(chord.Key) && ModsMatch(chord, now)) return Report(name, true);
+            return false;
+        }
+
+        /// <summary>Updater thread: a key was pressed that belongs to a command outside these groups. A chord with Ctrl, Shift or Alt of its
+        /// own counts for its command, also when a camera key is in it (Ctrl+S); Esc is left to what is going on.</summary>
+        public static bool PressedOtherThan(params string[] groups)
+        {
+            var now = CurrentMods();
+            bool Hit(KeyChord chord) => UserInput.IsKeyPressed(chord.Key) && ModsMatch(chord, now);
+            var own = new Lazy<bool>(() => All.Where(c => groups.Contains(c.Group)).Any(c => UsesOrts(c.Name, out var oc) ? UserInput.IsPressed(oc) : Binding(c.Name).Any(Hit)));
+            foreach (var command in All)
+            {
+                if (groups.Contains(command.Group)) continue;
+                foreach (var chord in Binding(command.Name))
+                    if (chord.Key != Keys.Escape && Hit(chord) && (!chord.Any && chord.Mods != KeyMods.None || !own.Value)) return true;
+            }
             return false;
         }
 

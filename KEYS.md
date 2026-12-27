@@ -213,6 +213,9 @@ Change history:
 - 2026-12-26 20:50 UTC  Plan view: tiles with map textures and heights are cream, terrain without map textures is pale blue.
 - 2026-12-26 23:05 UTC  F2: terrain object and shadow are saved on objects without a StaticFlags line; collision is a choice.
 - 2026-12-26 23:12 UTC  Lift and shift tile: objects past a border go to their new tile at the save, marked by the tile they started in; Finish shifting.
+- 2026-12-27 00:37 UTC  X and Shift+X look for the nearest open end in all three dimensions.
+- 2026-12-27 02:40 UTC  Spike path: tracks beside it (Left / Right, spacing), band edges visible through the ground, Edit spike path follows moved track, other keys and menu items cancel.
+- 2026-12-27 02:51 UTC  Straighten track (Tools, right-click > Track). Set grade of selected run: starting and ending elevation.
 
 ## Starting ORE
 
@@ -278,7 +281,7 @@ Change history:
 | Alt+Z | Whole track node: every piece of the selected pieces' track (vector) node(s) out of the database (when any is in); Alt+Z again = back as saved. Junction / crossing pieces whose other paths belong to other nodes are left alone (Z them by hand). Undoable |
 | Del | Edit > Delete: delete the selected objects (track pieces only when out of the TDB or waiting for Z; roads at any time, their RDB lines go with them) |
 | X | Place mode with a track shape: next attach end of the piece (the end that joins the open end) |
-| X (one unlocked track piece selected) | 1st press = its nearest end joins the nearest open end (within 50 m), taking that section's angle (and grade with Match grade); each further press flips it so the next end (pin) joins that open end, round and round |
+| X (one unlocked track piece selected) | 1st press = its nearest end joins the nearest open end (within 50 m, height included, so track on a bridge above or a line below is not taken for the one beside the piece), taking that section's angle (and grade with Match grade); each further press flips it so the next end (pin) joins that open end, round and round |
 | Shift+X (one unlocked track piece selected) | Join both ends, keeping the end attached now (e.g. a switch turned to its 2nd or 3rd pin): dynamic track is refitted to meet both seamlessly; a fixed shape keeps its heading and is tilted to land within the join gap |
 | NumPad 9 / 3 (spike path running) | Next spike 0.5 m higher / lower (Ctrl 0.1 m) |
 | Backspace (spike path running) | Remove the last spike added |
@@ -431,7 +434,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   spike removes the selected spike, Esc unselects it, Shift+click deletes any spike, Backspace removes the last added, NumPad 9 / 3 (or the pane's box) set the next spike's height above the ground, so track
   can be lofted over terrain or objects. The path is shown live as an orange band as wide as the gauge (track profile, else
   the .trk, else 1 m) and 0.1 m thick (0.3 to 0.4 m above the track line); red with the reason in the pane when it
-  crosses itself, doubles back or is longer than the maximum (2000 m) - such spikes are refused. Pause leaves the path
+  crosses itself, doubles back or is longer than the maximum (2000 m) - such spikes are refused. The edges of the band and
+  the spike posts are also drawn through the ground and objects, so a path that lies under the terrain can be seen. Pause leaves the path
   drawn while the mouse selects as usual; Apply makes it; Cancel leaves without building.
   Track / Road: small dynamic track steps (Settings > Track: step length 5 m, max curvature change 1 degree
   per step; grade per dynamic track within the max grade change), cut into dynamic tracks of up to 5 sections within 2
@@ -441,13 +445,26 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   the right (negative = left), facing along the path, at the spikes' height above the ground (poles, fences ...). Wires
   between poles are not made (Open Rails telepoles are a separate object kind).
   "Top-down view while spiking" turns the camera to look straight down while the tool runs (remembered).
+  **Another track** (Track only): tick Left and / or Right, as seen from the camera, for a parallel track on that side; up to
+  three tracks in all. Track spacing is the distance between the center lines (4 m; the default is Settings > Track). The
+  curves are concentric and the heights are those of the path beside it. Looked at from the other end, the ticks change places
+  and the tracks stay. All tracks are one spike path: one undo step, and Edit spike path opens, changes and replaces them together.
+  A path with a curve too tight for the inner track is refused. Paths of a dynamic switch keep a single track.
+  **Keys and menus**: while a path is being made or edited, any key of the key list (E, P, Q, Ctrl+S, Ctrl+Z, ...) and any menu
+  item outside the spike commands cancels the path without building, as Cancel does, and then does its own job. The camera
+  keys, the spike keys above and Esc don't cancel. While paused nothing cancels it.
 - **Smooth curve / Smooth angle** (Tools menu, right-click > Track): select a connected run of plain track and / or dynamic track (no junctions)
   first. The selected pieces are taken as one line: joints between them that are open, out of line or overlap (up to 100 m and
   60 degrees) are closed, and the message tells how many. Track lying side by side is refused. Its pieces become spikes in the Spike path pane with both ends fixed; adjust them if you like and press Stop.
   Smooth curve eases the curvature (and the grade within its limit), Smooth angle eases only the grade. The run is replaced
   by small dynamic track sections; pieces in the TDB are taken out (Z) automatically. One undo step.
-- **Right-click Edit spike path** (an object built by a spike path): its spikes go back in the pane; Stop rebuilds the path
-  and replaces what it built. **Right-click Track profile**: the selected dynamic tracks (not locked) get one of the route's
+- **Straighten track** (Tools menu, right-click > Track, below Smooth angle): the selected run, chosen as for Smooth curve, becomes
+  one straight line between its two ends, on one even grade. One curve at each end turns from the direction of the track there into
+  the line. Its radius is End curve radius in the Spike path pane (500 m; Settings > Track): larger is gentler and longer. Where
+  the line would be less than a third of the whole, a smaller radius is used and the pane says which. A spike added in between
+  bends the line to it. Apply replaces the run, one undo step; Edit spike path opens it again.
+- **Right-click Edit spike path** (an object built by a spike path): its spikes go back in the pane, on the track where it lies
+  now, also after it was moved, laid on the ground or regraded; Apply rebuilds the path and replaces what it built. **Right-click Track profile**: the selected dynamic tracks (not locked) get one of the route's
   track profiles (TrackProfiles folder) or the route default; one undo step.
 
 ## Track items and signals (P4)
@@ -985,7 +1002,7 @@ the Properties header says how many objects are under it. Dynamic track is selec
   Smooth curve, Smooth angle | placing (signals, gantries, consist) | the tile (Lift and shift, Create, Terrain grid, Repair
   drop-outs, Restore all triangles) | Cut and fill, Terrain to track, Import heights, Map imagery | Settings.
 - **Right-click**: Properties and Track items | switch, signal aspect, level crossing | **Track** (select the node, next piece, elevation
-  profile, Replace track piece, Smooth curve / angle, Set grade, Cut and fill, Terrain to track) | Spike path, Create dynamic
+  profile, Replace track piece, Smooth curve / angle, Straighten track, Set grade, Cut and fill, Terrain to track) | Spike path, Create dynamic
   switch, Make switch one object, Track profile | Align, Rotate 90, **Position and rotation** (copy and paste), Animate |
   Pick for placement, favorites | **Here**, the ground under the pointer (Paint, Add sound source, Posts at intervals,
   Measure, Save current location) | Delete. What does not fit the clicked object is not shown.
@@ -1028,8 +1045,11 @@ None of these has a key; they are menu items.
   distance in the route's miles or kilometres, direction. At switches it goes on along the straightest way. One Undo step.
 - **Right-click > Track > Replace track piece...**: the library shapes with the same track paths. Place, UiD, database nodes and
   items stay. Not for a piece still waiting to go into the database, and not for dynamic track.
-- **Tools > Set grade of selected run...** (also right-click > Track): one grade over the selected, connected pieces. Choose the end that stays; the
-  window tells how far the other end moves and how many pieces go along. Signals, posts and other items follow; roads,
+- **Tools > Set grade of selected run...** (also right-click > Track): one grade over the selected, connected pieces. Choose the end to
+  start at, then type a **Starting elevation** and an **Ending elevation**, or the starting elevation and the grade; the third value
+  follows. They begin with the elevations as they are now, so the run gets an even grade between its ends. The ending elevation is
+  that of the end furthest along. With the tick, the track joined before the start and after the end moves up or down with it. The
+  window tells how far both ends move and how many pieces go along. Signals, posts and other items follow; roads,
   scenery and the ground do not. Loops are refused.
 - **Tools > Find object...**: every object of the route by words of its file name, UiD or kind. Double-click or **Go to**
   moves the camera; **Select** and **Select all listed** (2,000 at most) select them.
@@ -1247,5 +1267,5 @@ items / active minutes (0 = off).
   loads the .dds); downloaded images `UserData\Imagery\<route>\<service>\` (or the cache setting);
   services `UserData\ImageryServices.ini`, keys `ImageryKeys.ini` beside it.
 - Placed consists: `<route>\ORE-consists.dat` (`.bak` kept).
-- Spike paths: `<route>\ORE-splines.dat` - per path its kind, profile, fixed ends, spikes and built objects (tile + UiD),
+- Spike paths: `<route>\ORE-splines.dat` - per path its kind, profile, tracks beside it and their spacing, fixed ends, spikes and built objects (tile + UiD),
   so a path can be edited again. Written by Ctrl+S, `.bak` first.

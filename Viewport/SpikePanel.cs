@@ -18,6 +18,8 @@
 //   2026-12-24 21:31 UTC  User: no more flicker while spiking. The measurements have their own lines with fixed room (nothing moves
 //                         when a number gets longer), are drawn at most about 3 times a second, and only when they changed.
 //   2026-12-26 17:11 UTC  User: no route-specific settings (text).
+//   2026-12-27 02:34 UTC  User: ticks for another track on the left / right of the path as the camera sees it, and the track spacing.
+//   2026-12-27 02:48 UTC  User: Straighten track: End curve radius, shown while it runs.
 
 using System;
 using System.Drawing;
@@ -37,7 +39,12 @@ namespace ORE
         readonly NumericUpDown SpacingBox, OffsetBox, HeightBox;
         readonly CheckBox TopDownBox;
         readonly Label ModeLabel, LengthLabel, ObjectLabel, StatusLabel, HelpLabel;
-        readonly Label ProfileCaption, SpacingCaption, OffsetCaption;
+        readonly Label ProfileCaption, SpacingCaption, OffsetCaption, SidesCaption, TrackSpacingCaption;
+        readonly CheckBox LeftBox, RightBox;
+        readonly FlowLayoutPanel SidesRow;
+        readonly UnitBox TrackSpacingBox;
+        readonly Label EndRadiusCaption;
+        readonly UnitBox EndRadiusBox;
         bool filling;
 
         /// <summary>User: measurements are drawn at most this often (milliseconds), so they can be read and don't flicker.</summary>
@@ -156,6 +163,32 @@ namespace ORE
             ProfileCaption = Caption("Track profile");
             Row(ProfileCaption, ProfileBox);
 
+            // User: more tracks beside the path, on the side the camera sees them.
+            CheckBox Side(string text, string tip, bool left)
+            {
+                var box = new CheckBox { Text = text, AutoSize = true, Margin = new Padding(0, 2, 10, 2) };
+                new ToolTip().SetToolTip(box, tip);
+                box.CheckedChanged += (s, e) => { if (!filling) SpikeTool.SetCameraSide(left, box.Checked); };
+                return box;
+            }
+            LeftBox = Side("Left", "One more track on the left of the path, as you see it now. The tracks stay where they are when you turn the camera; seen from the other end the ticks change places", true);
+            RightBox = Side("Right", "One more track on the right of the path, as you see it now. The tracks stay where they are when you turn the camera; seen from the other end the ticks change places", false);
+            SidesRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
+            SidesRow.Controls.Add(LeftBox);
+            SidesRow.Controls.Add(RightBox);
+            SidesCaption = Caption("Another track");
+            Row(SidesCaption, SidesRow);
+            TrackSpacingBox = new UnitBox { Minimum = 1, Maximum = 100, DecimalPlaces = 2, Increment = 0.1m, Value = (decimal)SpikeTool.TrackSpacing, Width = 80 };
+            TrackSpacingBox.ValueChanged += (s, e) => { if (!filling) SpikeTool.SetTrackSpacing((float)TrackSpacingBox.Value); };
+            new ToolTip().SetToolTip(TrackSpacingBox, "From the center line of the path to the center line of the track beside it");
+            TrackSpacingCaption = Caption("Track spacing (m)");
+            Row(TrackSpacingCaption, TrackSpacingBox);
+            EndRadiusBox = new UnitBox { Minimum = 20, Maximum = 20000, DecimalPlaces = 0, Increment = 50, Value = (decimal)SpikeTool.EndRadius, Width = 80 };
+            EndRadiusBox.ValueChanged += (s, e) => { if (!filling) SpikeTool.SetEndRadius((float)EndRadiusBox.Value); };
+            new ToolTip().SetToolTip(EndRadiusBox, "Straighten track: the curve at each end that leads into the straight line. Larger = gentler and longer");
+            EndRadiusCaption = Caption("End curve radius (m)");
+            Row(EndRadiusCaption, EndRadiusBox);
+
             ObjectLabel = new Label { AutoSize = true, MaximumSize = new Size(320, 0), Margin = new Padding(0, 4, 0, 2) };
             Row(ObjectLabel, null);
             SpacingBox = new UnitBox { Minimum = 0.5m, Maximum = 1000, DecimalPlaces = 1, Increment = 1, Value = (decimal)Math.Max(0.5f, SpikeTool.Spacing), Width = 80 };
@@ -196,9 +229,11 @@ namespace ORE
                     + "Click a spike: select it (white, ring, 3 arrows). Drag an arrow: move along that axis only (red X east, green up, blue Z north; Ctrl = 0.1 m steps); drag the white square or the spike: move along the ground\r\n"
                     + "Del or Delete spike: remove the selected spike   Shift+click: remove a spike   Backspace: remove the last added   Esc: unselect\r\n"
                     + "NumPad 9 / 3: next spike up / down 0.5 m (Ctrl 0.1 m)\r\n"
-                    + "The band shows the track; red = refused (crosses itself, doubles back, too long).\r\n"
+                    + "Another track, Left / Right: parallel tracks beside the path, built, edited and undone together with it\r\n"
+                    + "The orange band shows the track, its edges also through the ground; red = refused (crosses itself, doubles back, too long).\r\n"
                     + "Step length, curvature change and the maximum length are in Settings > Track.\r\n"
-                    + "Tools > Smooth curve / Smooth angle load a selected run here; right-click Edit spike path reopens a built path.",
+                    + "Tools > Smooth curve / Smooth angle / Straighten track load a selected run here; right-click Edit spike path reopens a built path.\r\n"
+                    + "Keys and menu items of other commands leave the path without building, as Cancel does; camera keys don't. Pause first to do something else in between.",
             };
             Row(HelpLabel, null);
 
@@ -295,6 +330,7 @@ namespace ORE
                 Put(PauseButton, SpikeTool.Paused ? "Resume" : "Pause");
                 Put(ModeLabel, !running ? "Not running: choose the kind, then Start."
                     : SpikeTool.Mode == SpikeMode.SmoothCurve ? "Smooth curve: easing the curvature of the selected run (ends fixed)"
+                    : SpikeTool.Mode == SpikeMode.Straighten ? "Straighten track: a straight line between the ends of the selected run"
                     : SpikeTool.Mode == SpikeMode.SmoothAngle ? "Smooth angle: easing the grade of the selected run (ends fixed)"
                     : SpikeTool.Paused ? "Paused" : "Spiking: click in the 3D view");
                 Put(LengthLabel, running && SpikeTool.SpikeCount >= 2
@@ -302,6 +338,14 @@ namespace ORE
                 var objects = KindBox.SelectedIndex == 2;
                 ProfileCaption.Visible = ProfileBox.Visible = !objects;
                 ObjectLabel.Visible = SpacingCaption.Visible = SpacingBox.Visible = OffsetCaption.Visible = OffsetBox.Visible = objects;
+                SidesCaption.Visible = SidesRow.Visible = TrackSpacingCaption.Visible = TrackSpacingBox.Visible = KindBox.SelectedIndex == 0;
+                LeftBox.Checked = SpikeTool.CameraLeft;
+                RightBox.Checked = SpikeTool.CameraRight;
+                var apart = (decimal)Math.Max(1f, Math.Min(100f, SpikeTool.TrackSpacing));
+                if (Math.Abs(TrackSpacingBox.Value - apart) > 0.001m) TrackSpacingBox.Value = Math.Round(apart, 3);
+                EndRadiusCaption.Visible = EndRadiusBox.Visible = running && SpikeTool.Mode == SpikeMode.Straighten;
+                var bend = (decimal)Math.Max(20f, Math.Min(20000f, SpikeTool.EndRadius));
+                if (Math.Abs(EndRadiusBox.Value - bend) > 0.001m) EndRadiusBox.Value = Math.Round(bend, 3);
                 var entry = PlaceTool.Entry;
                 Put(ObjectLabel, entry != null && entry.Placeable && !entry.IsTrackShape
                     ? "Object: " + entry.DisplayName

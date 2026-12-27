@@ -7,6 +7,7 @@
 //                         Settings > General > Log level: minimal (no warnings), normal, debug. Debug lines go to OreLog marked "[debug <topic>]"; when it is off
 //                         each hook costs one check of On. Topics: settings, key, menu, edit, select, tdb, dialog, message,
 //                         file, slow, state, exception.
+//   2026-12-27 02:36 UTC  Chosen: told of every menu item that is clicked (leaves a spike path).
 
 using System;
 using System.Collections.Generic;
@@ -90,6 +91,9 @@ namespace ORE
             }
         }
 
+        /// <summary>A menu item was chosen (with the log off too); comes before the item does its work.</summary>
+        public static event Action<ToolStripItem> Chosen;
+
         /// <summary>Write the menu items that are clicked, also in submenus that are filled when they open.</summary>
         public static void Watch(ToolStrip menu)
         {
@@ -112,7 +116,9 @@ namespace ORE
 
         static void Clicked(ToolStripItem item)
         {
-            if (!On || item == null || (item is ToolStripDropDownItem d && d.HasDropDownItems)) return;
+            if (item == null || !item.Enabled || (item is ToolStripDropDownItem d && d.HasDropDownItems)) return;
+            Chosen?.Invoke(item);
+            if (!On) return;
             var path = new List<string>();
             for (var i = item; i != null; i = i.OwnerItem) path.Insert(0, (i.Text ?? "").Replace("&", ""));
             Write("menu", string.Join(" > ", path));

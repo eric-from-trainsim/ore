@@ -200,6 +200,8 @@
 //   2026-12-26 17:11 UTC  User: no route-specific settings.
 //   2026-12-26 17:19 UTC  User: the grid origin is stored in the route folder, also when it came from the program's setting.
 //   2026-12-26 19:08 UTC  Leaving the route asks about a train path that is not saved (PlanPathTool).
+//   2026-12-27 02:36 UTC  User: any menu item that does not belong to spike paths cancels a spike path that is being edited.
+//   2026-12-27 02:48 UTC  User: Straighten track, next to Smooth curve and Smooth angle.
 
 using System;
 using System.Collections.Generic;
@@ -484,6 +486,9 @@ namespace Orts.Viewer3D.Processes
         ORE.PlanView PlanView;
         ORE.EditorLayout.DockHost PlanHost;        // P6 Plan view pane (F3)
         System.Windows.Forms.ContextMenuStrip ObjectMenu;
+        /// <summary>The menu items that belong to a spike path. User: any other one leaves the path that is being edited.</summary>
+        readonly System.Collections.Generic.HashSet<System.Windows.Forms.ToolStripItem> SpikeMenuItems = new System.Collections.Generic.HashSet<System.Windows.Forms.ToolStripItem>();
+        Action<System.Windows.Forms.ToolStripItem> MenuItemChosen;
 
         public GameStateOreEditor(Viewer viewer, OreRouteStart start)
         {
@@ -703,6 +708,7 @@ namespace Orts.Viewer3D.Processes
             var windows = new System.Windows.Forms.ToolStripMenuItem("&Windows");
             windows.DropDownItems.Add(toolPane);
             var spikePane = new System.Windows.Forms.ToolStripMenuItem("S&pike path", null, (s, e) => ShowSpikePanel(true));
+            SpikeMenuItems.Add(spikePane);
             view.DropDownOpening += (s, e) => spikePane.Checked = SpikeHost != null && SpikeHost.Visible;
             windows.DropDownItems.Add(spikePane);
             var consistPane = new System.Windows.Forms.ToolStripMenuItem("&Consist on track", null, (s, e) => ShowConsist(true)) { ToolTipText = "Place an equipment consist (.con) on the track, slide it, flip it. Nothing is saved" };
@@ -902,7 +908,8 @@ namespace Orts.Viewer3D.Processes
             Group(FindObjectItem());
             Group(checkTdb, CheckObjectsItem(), turntables, roundTrip);
             Group(rebuild, trackEdits.Grade);
-            Group(spike, trackEdits.SmoothCurve, trackEdits.SmoothAngle); // spike path and dynamic track together
+            SpikeMenuItems.Add(spike);
+            Group(spike, trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Straighten); // spike path and dynamic track together
             Group(autoSignals, gantry, consist);
             Group(shiftTile, createTile, grid, repair, restoreHoles);
             Group(trackEdits.CutFill, trackEdits.ToTrack, heights, imagery);
@@ -972,7 +979,7 @@ namespace Orts.Viewer3D.Processes
         }
 
         /// <summary>The commands for the selected track, for Tools and for right-click > Track (a menu item can only be in one menu).</summary>
-        (System.Windows.Forms.ToolStripMenuItem SmoothCurve, System.Windows.Forms.ToolStripMenuItem SmoothAngle, System.Windows.Forms.ToolStripMenuItem Grade, System.Windows.Forms.ToolStripMenuItem CutFill, System.Windows.Forms.ToolStripMenuItem ToTrack) TrackEditItems()
+        (System.Windows.Forms.ToolStripMenuItem SmoothCurve, System.Windows.Forms.ToolStripMenuItem SmoothAngle, System.Windows.Forms.ToolStripMenuItem Straighten, System.Windows.Forms.ToolStripMenuItem Grade, System.Windows.Forms.ToolStripMenuItem CutFill, System.Windows.Forms.ToolStripMenuItem ToTrack) TrackEditItems()
         {
             var smoothCurve = new System.Windows.Forms.ToolStripMenuItem("Smooth &curve", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothCurve))
             {
@@ -981,6 +988,10 @@ namespace Orts.Viewer3D.Processes
             var smoothAngle = new System.Windows.Forms.ToolStripMenuItem("Smooth &angle", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothAngle))
             {
                 ToolTipText = "As Smooth curve, easing the grade only (stepped grade within the grade change limit)"
+            };
+            var straighten = new System.Windows.Forms.ToolStripMenuItem("St&raighten track", null, (s, e) => SmoothSelected(ORE.SpikeMode.Straighten))
+            {
+                ToolTipText = "Replace the selected connected run by a straight line between its two ends, with one curve at each end into the direction of the track there"
             };
             var cutFill = new System.Windows.Forms.ToolStripMenuItem("Cut and &fill to track", null, (s, e) => Viewer.EditorSelection?.CutFillSelection(false))
             {
@@ -992,7 +1003,7 @@ namespace Orts.Viewer3D.Processes
                 ToolTipText = "Only the formation under the selected track, at once. Preview is on the Terrain pane, Height tab"
             };
             ORE.EditorKeys.Bind(toTrack, "TerrainToTrack", textOnly: true);
-            return (smoothCurve, smoothAngle, GradeItem(), cutFill, toTrack);
+            return (smoothCurve, smoothAngle, straighten, GradeItem(), cutFill, toTrack);
         }
 
         void CreateObjectMenu()
@@ -1122,6 +1133,7 @@ namespace Orts.Viewer3D.Processes
                 ToolTipText = "Render the selected dynamic track with one of the route's track profiles (TrackProfiles folder); undoable, Ctrl+S saves"
             };
             // User: the spike path's Pause, Stop / Apply and Cancel on the right-click menu while spiking.
+            // Other menu items leave a spike path that is being edited (SpikeMenuItems).
             var spikePause = new System.Windows.Forms.ToolStripMenuItem("Spike path: &Pause", null, (s, e) => { ORE.SpikeTool.Paused = !ORE.SpikeTool.Paused; ORE.SpikeTool.NotifyChanged(); });
             var spikeStop = new System.Windows.Forms.ToolStripMenuItem("Spike path: &Apply", null, (s, e) => ORE.SpikeTool.StopRequested = true) { ToolTipText = "Build the track, road or objects along the spikes (one undo step)" };
             var spikeCancel = new System.Windows.Forms.ToolStripMenuItem("Spike path: &Cancel", null, (s, e) => ORE.SpikeTool.CancelRequested = true) { ToolTipText = "Drop the spikes without building anything" };
@@ -1211,7 +1223,7 @@ namespace Orts.Viewer3D.Processes
             {
                 node.SelectNode, node.SelectNext, node.SelectPrevious, node.Profile, new System.Windows.Forms.ToolStripSeparator(),
                 gap.Replace, new System.Windows.Forms.ToolStripSeparator(),
-                trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Grade, new System.Windows.Forms.ToolStripSeparator(),
+                trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Straighten, trackEdits.Grade, new System.Windows.Forms.ToolStripSeparator(),
                 trackEdits.CutFill, trackEdits.ToTrack,
             });
             var poseMenu = new System.Windows.Forms.ToolStripMenuItem("Position and r&otation");
@@ -1231,6 +1243,7 @@ namespace Orts.Viewer3D.Processes
             Group(properties, trackItems);
             Group(throwSwitch, signalAspect, crossing);
             Group(trackMenu);
+            SpikeMenuItems.UnionWith(new System.Windows.Forms.ToolStripItem[] { spikeStart, spikePause, spikeStop, spikeCancel, editSpline, createSwitch });
             Group(spikeStart, spikePause, spikeStop, spikeCancel, editSpline, createSwitch, oneObject, trackProfile); // spike path and dynamic track together // EXPERIMENTAL-SPIKESWITCH: createSwitch, oneObject
             Group(align, rotate90, poseMenu, animate);
             Group(pick, favorite);
@@ -1336,7 +1349,7 @@ namespace Orts.Viewer3D.Processes
                 favorite.Tag = favoriteEntry;
                 if (favoriteEntry != null)
                     favorite.Text = ORE.PlaceTool.Lists.IsFavorite(favoriteEntry.Key) ? "Remove from &favorites" : "Add to &favorites";
-                foreach (var item in new[] { trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Grade, trackEdits.CutFill, trackEdits.ToTrack })
+                foreach (var item in new[] { trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Straighten, trackEdits.Grade, trackEdits.CutFill, trackEdits.ToTrack })
                     item.Available = selection.AnyTrackSelected;
                 // Last, when every item knows whether it shows.
                 trackMenu.Available = ORE.MenuGroups.Tidy(trackMenu.DropDownItems);
@@ -1528,17 +1541,18 @@ namespace Orts.Viewer3D.Processes
             }
         }
 
-        /// <summary>Tools > Smooth curve / Smooth angle on the selected run.</summary>
+        /// <summary>Tools > Smooth curve / Smooth angle / Straighten track on the selected run.</summary>
         void SmoothSelected(ORE.SpikeMode mode)
         {
+            var name = mode == ORE.SpikeMode.Straighten ? "Straighten track: " : "Smooth: ";
             var problem = Viewer.EditorSelection?.BeginSmooth(mode) ?? "No selection.";
             if (problem != null)
             {
-                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, "Smooth: " + problem);
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, name + problem);
                 return;
             }
             ShowSpikePanel(false);
-            Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Smooth: " + (Viewer.EditorSelection.SmoothNote is string note ? note + ". Adjust" : "adjust") + " the spikes if you like, then Apply in the Spike path pane");
+            Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, name + (Viewer.EditorSelection.SmoothNote is string note ? note + ". Adjust" : "adjust") + (mode == ORE.SpikeMode.Straighten ? " the end curve radius" : " the spikes") + " if you like, then Apply in the Spike path pane");
         }
 
         /// <summary>View > Windows: the tabbed tool pane (Objects, Terrain, Height, Map) on or off.</summary>
@@ -2886,6 +2900,11 @@ namespace Orts.Viewer3D.Processes
                 CreateMenu();
                 CreateObjectMenu();
                 ORE.DebugLog.Watch(ObjectMenu);
+                MenuItemChosen = item =>
+                {
+                    if (ORE.SpikeTool.Running && !ORE.SpikeTool.Paused && !SpikeMenuItems.Contains(item)) Viewer?.EditorSelection?.CancelSpikePath();
+                };
+                ORE.DebugLog.Chosen += MenuItemChosen;
                 ORE.DebugLog.Refresh(); // the route may have its own value
                 CreatePlacementPanel();
                 SaveReminder = new ORE.SaveReminderBar(GameForm, () => ORE.Formats.RouteAccess.ReadOnly ? 0 : UnsavedCount, () => Save());
@@ -3018,6 +3037,7 @@ namespace Orts.Viewer3D.Processes
 
         internal override void Dispose()
         {
+            ORE.DebugLog.Chosen -= MenuItemChosen;
             // Owned windows normally close with the 3D window; this covers leaving the state any other way.
             try
             {

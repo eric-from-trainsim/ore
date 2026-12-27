@@ -27,6 +27,7 @@
 //                         span on one grade, re-aimed per span until it lands on its spike (harness: all spikes within 1 mm).
 //   2026-12-24 21:26 UTC  Smooth curve / Smooth angle: grade changes are spread over the whole run (EaseGrades). The limit on each change let the
 //                         height fall behind the line, and the last piece made up all of it: grades of 15 % and more at the end.
+//   2026-12-27 02:48 UTC  User: Straighten: a straight line between two ends with one curve at each end.
 
 using System;
 using System.Collections.Generic;
@@ -143,7 +144,7 @@ namespace ORE.TrackDb
         /// With a catalog each span is laid from where the previous one really ends and re-aimed until it lands on its
         /// spike (grades bend the plan a little), so the spikes are met within a few mm.
         /// </summary>
-        public static SplineRun ThroughSpikes(int tileX, int tileZ, IList<Vector3> pts, float? startAY, float? endAY, out string problem, TsectionCatalog catalog = null, bool road = false)
+        public static SplineRun ThroughSpikes(int tileX, int tileZ, IList<Vector3> pts, float? startAY, float? endAY, out string problem, TsectionCatalog catalog = null, bool road = false, IList<float> headings = null)
         {
             problem = null;
             var run = new SplineRun();
@@ -180,6 +181,7 @@ namespace ORE.TrackDb
                 h[0] = startAY ?? Heading(Mirror(Dir(h[1]), u[0]));
                 h[n - 1] = endAY ?? Heading(Mirror(Dir(h[n - 2]), u[n - 2]));
             }
+            if (headings != null) for (var i = 0; i < n; i++) h[i] = headings[i];
             float? lastRise = null;
             run.Start = new TrackPose(tileX, tileZ, pts[0], 0, h[0], 0);
             var at = run.Start;
@@ -227,6 +229,63 @@ namespace ORE.TrackDb
             run.End = at;
             return run;
         }
+
+        /// <summary>
+        /// Straighten track (user): a straight line between two ends, with one curve at each end that turns from the direction of the
+        /// joining track into the line. The curves have the given radius; where the line would then be less than a third of the
+        /// whole, a smaller one that fits (used). One even grade from end to end. An end without a direction gets no curve.
+        /// </summary>
+        public static SplineRun Straighten(int tileX, int tileZ, Vector3 start, float? startAY, Vector3 end, float? endAY, float radius, out float used, out string problem, TsectionCatalog catalog = null, bool road = false)
+        {
+            used = Math.Max(SmallestEndRadius, radius);
+            problem = null;
+            var way = new Vector2(end.X - start.X, end.Z - start.Z);
+            if (way.Length() < 1) { problem = "the ends are too close together"; return null; }
+            // A curve: its turn, length and the way across it. One that hardly turns is made wider, so that it is not shorter than 2 m.
+            (float Turn, float Length, Vector2 Across) Bend(float from, float to, float r)
+            {
+                var turn = MathHelper.WrapAngle(to - from);
+                if (Math.Abs(turn) < 1e-4f) return (0, 0, Vector2.Zero);
+                r = Math.Max(r, 2 / Math.Abs(turn));
+                var middle = from + turn / 2;
+                return (turn, r * Math.Abs(turn), new Vector2((float)Math.Sin(middle), (float)Math.Cos(middle)) * (2 * r * (float)Math.Sin(Math.Abs(turn) / 2)));
+            }
+            for (; ; used = Math.Max(SmallestEndRadius, used * 0.9f))
+            {
+                // The line's heading: what is left of the way when both curves are taken off.
+                var heading = (float)Math.Atan2(way.X, way.Y);
+                var straight = way;
+                var steady = false;
+                (float Turn, float Length, Vector2 Across) first = default, last = default;
+                for (var i = 0; i < 60 && !steady; i++)
+                {
+                    first = Bend(startAY ?? heading, heading, used);
+                    last = Bend(heading, endAY ?? heading, used);
+                    straight = way - first.Across - last.Across;
+                    var next = (float)Math.Atan2(straight.X, straight.Y);
+                    var off = Math.Abs(MathHelper.WrapAngle(next - heading));
+                    if (off > 1.5f) break;
+                    heading = next;
+                    steady = off < 1e-6f;
+                }
+                var length = straight.Length();
+                var total = first.Length + length + last.Length;
+                if (steady && Math.Abs(first.Turn) < 1.6f && Math.Abs(last.Turn) < 1.6f && Vector2.Dot(straight, way) > 0 && length >= total / 3)
+                {
+                    var points = new List<Vector3> { start };
+                    var headings = new List<float> { startAY ?? heading };
+                    Vector3 On(Vector2 off, float along) => new Vector3(start.X + off.X, start.Y + (end.Y - start.Y) * along / total, start.Z + off.Y);
+                    if (first.Turn != 0) { points.Add(On(first.Across, first.Length)); headings.Add(heading); }
+                    if (last.Turn != 0) { points.Add(On(first.Across + straight, first.Length + length)); headings.Add(heading); }
+                    points.Add(end);
+                    headings.Add(endAY ?? heading);
+                    return ThroughSpikes(tileX, tileZ, points, startAY, endAY, out problem, catalog, road, headings);
+                }
+                if (used <= SmallestEndRadius) { problem = "the ends point too far away from the straight line between them"; return null; }
+            }
+        }
+
+        const float SmallestEndRadius = 20;
 
         /// <summary>Dense points (about every spacing metres) on a centripetal Catmull-Rom line through pts (relative
         /// coordinates). startDir / endDir (horizontal, unit) fix the direction at the ends.</summary>

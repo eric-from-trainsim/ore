@@ -61,6 +61,7 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-25 23:32 UTC  User: the far end of a dragged piece did not snap. The end that came near other track joins it, before the joint the
 //                         piece was dragged from (TrackSnap.BestPair). Open ends near the camera have their cyan posts while a piece is dragged.
+//   2026-12-27 00:37 UTC  User: X and Shift+X pick the nearest open end in all three dimensions (TrackSnap.NearestPair), not only by horizontal distance.
 
 using System;
 using System.Collections.Generic;
@@ -571,27 +572,15 @@ namespace Orts.Viewer3D
             }
             else
             {
-                PieceEnd? best = null;
-                var bestEnd = -1;
-                var bestD = XSnapSearch;
-                foreach (var open in OpenEndsWithout(piece.Key))
-                {
-                    if (open.IsRoad != piece.IsRoad || open.Piece.Equals(piece.Key)) continue;
-                    for (var k = 0; k < ends.Count; k++)
-                    {
-                        var d = TrackGeometry.Delta(ends[k].Outward, open.Outward);
-                        var h = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z);
-                        if (h < bestD) { bestD = h; best = open; bestEnd = k; }
-                    }
-                }
-                if (best == null)
+                // Height included (user): track above or below does not win over the track beside the piece.
+                if (!TrackSnap.NearestPair(ends, OpenEndsWithout(piece.Key).Where(e => !e.Piece.Equals(piece.Key)), XSnapSearch, piece.IsRoad, -1, null, false, out var bestEnd, out var best))
                 {
                     XObject = null;
                     Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "Not snapped: no open {0} end within {1:0.#} m", piece.IsRoad ? "road" : "track", XSnapSearch));
                     return;
                 }
-                XTarget = best.Value;
+                XTarget = best;
                 XEnd = bestEnd;
                 XFirstEnd = bestEnd;
                 XStep = 0;
@@ -625,19 +614,13 @@ namespace Orts.Viewer3D
             var reach = piece.IsDynamic ? Math.Max(PlaceTool.TrackSnapRadius, piece.DynamicSections.Sum(d => d.Length)) : PlaceTool.TrackSnapRadius;
             PieceEnd? second = null;
             var farEnd = -1;
-            var secondD = reach;
-            foreach (var open in OpenEndsWithout(piece.Key))
+            // User: only Shift+X joins both ends. The reach is horizontal, as the piece is tilted onto a higher or lower end; of the ends
+            // in reach the nearest one counts, height included.
+            if (bothStep && TrackSnap.NearestPair(snappedEnds, OpenEndsWithout(piece.Key).Where(e => !e.Piece.Equals(piece.Key)), reach, piece.IsRoad, XEnd, XTarget, true, out var secondEnd, out var secondOpen))
             {
-                if (open.IsRoad != piece.IsRoad || open.Piece.Equals(piece.Key) || open.Piece.Equals(XTarget.Piece) && open.End == XTarget.End) continue;
-                for (var k = 0; k < snappedEnds.Count; k++)
-                {
-                    if (k == XEnd) continue;
-                    var d = TrackGeometry.Delta(snappedEnds[k].Outward, open.Outward);
-                    var h = (float)Math.Sqrt(d.X * d.X + d.Z * d.Z);
-                    if (h < secondD) { secondD = h; second = open; farEnd = k; }
-                }
+                farEnd = secondEnd;
+                second = secondOpen;
             }
-            if (!bothStep) second = null;   // user: only Shift+X joins both ends
             if (bothStep && !second.HasValue)
                 Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, "Shift+X: no second open end near the piece's other end, so only one end is joined");
             if (second.HasValue && piece.IsDynamic && obj.Source is DyntrackObj)

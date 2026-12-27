@@ -20,6 +20,7 @@
 //   2026-12-25 23:32 UTC  User: some track ends had no post. OpenEnds: an end is only met by one that faces it (30 degrees, the most Rebuild
 //                         TDB can join), not by any end lying there. BestPair: which end of a moved piece joins which open end (user: the far end
 //                         did not snap): ends that came closer in the move go before the joint the piece came from.
+//   2026-12-27 00:37 UTC  User: X looks in all three dimensions. NearestPair: the open end nearest an end of a piece, height included.
 
 using System;
 using System.Collections.Generic;
@@ -115,6 +116,32 @@ namespace ORE.TrackDb
                     if (rank > bestRank || rank == bestRank && h >= distance) continue;
                     bestRank = rank;
                     distance = h;
+                    end = k;
+                    target = o;
+                }
+            }
+            return end >= 0;
+        }
+
+        /// <summary>
+        /// The end of a piece (index into ends) and the open end nearest to it, height included, so track on a bridge does not take the
+        /// place of the track beside the piece. radius limits the distance; with flatRadius only its horizontal part (a piece that
+        /// is to be tilted onto a higher or lower end). notEnd and notOpen are left out (-1 / null = none). False when none is in reach.
+        /// </summary>
+        public static bool NearestPair(IList<PieceEnd> ends, IEnumerable<PieceEnd> open, float radius, bool road, int notEnd, PieceEnd? notOpen, bool flatRadius, out int end, out PieceEnd target)
+        {
+            end = -1;
+            target = default;
+            var best = float.MaxValue;
+            foreach (var o in open)
+            {
+                if (o.IsRoad != road || notOpen.HasValue && o.Piece.Equals(notOpen.Value.Piece) && o.End == notOpen.Value.End) continue;
+                for (var k = 0; k < ends.Count; k++)
+                {
+                    if (k == notEnd) continue;
+                    var d = TrackGeometry.Distance(ends[k].Outward, o.Outward);
+                    if (d >= best || (flatRadius ? Flat(ends[k], o) : d) >= radius) continue;
+                    best = d;
                     end = k;
                     target = o;
                 }

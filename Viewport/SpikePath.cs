@@ -64,6 +64,11 @@
 //   2026-12-24 21:31 UTC  User (flicker): a path with a warning no longer redraws the Spike path pane on every frame.
 //   2026-12-24 22:47 UTC  User: the library entries Spike track and Spike road start a spike path (StartSpikeEntry).
 //   2026-12-25 22:53 UTC  User: Smooth curve / angle take selected pieces with open or crooked joints between them (TrackRun.Join) instead of refusing.
+//   2026-12-27 02:34 UTC  User: Edit spike path shows the orange ribbon on the track where it lies now (FollowTrack: the spikes go along with track that was
+//                         moved, graded or laid on the ground since), and its edges are seen through the ground. More tracks beside the path, on the left and
+//                         / or right as the camera sees it, with a track spacing; one path, one undo step. Keys of other commands and other menu items cancel a path.
+//   2026-12-27 02:48 UTC  User: Straighten track, as Smooth curve / Smooth angle: the selected run becomes a straight line from end to end, with one
+//                         curve of EndRadius at each end (SplinePath.Straighten).
 
 using System;
 using System.Collections.Generic;
@@ -85,7 +90,7 @@ namespace ORE
 {
     public enum SpikeKind { Track, Road, Objects }
 
-    public enum SpikeMode { Path, SmoothCurve, SmoothAngle }
+    public enum SpikeMode { Path, SmoothCurve, SmoothAngle, Straighten }
 
     /// <summary>Shared state of the Spike path tool (UI thread sets, updater thread reads).</summary>
     public static class SpikeTool
@@ -96,6 +101,90 @@ namespace ORE
         /// <summary>Track profile name (ShapeTemplate) for built dynamic track, or null for the route default.</summary>
         public static volatile string Profile;
         public static float Spacing = 50, SideOffset;
+        /// <summary>User: more tracks beside the spiked one, this far from it (centre to centre).</summary>
+        public static float TrackSpacing = 4;
+        /// <summary>Straighten track: the radius of the curve at each end.</summary>
+        public static float EndRadius = 500;
+        // The sides are kept as left / right of the path's own direction, so turning the camera never moves a track; the pane's
+        // ticks are left / right as the camera sees the path. Before there is a path the two are the same.
+        static readonly object SideLock = new object();
+        static bool pathLeft, pathRight, viewReversed, wayKnown;
+        /// <summary>Counts changes that need a new plan (sides, spacing).</summary>
+        public static volatile int TracksVersion;
+
+        public static bool PathLeft { get { lock (SideLock) return pathLeft; } }
+        public static bool PathRight { get { lock (SideLock) return pathRight; } }
+        /// <summary>The ticks: a track on the left / right as seen from the camera.</summary>
+        public static bool CameraLeft { get { lock (SideLock) return viewReversed ? pathRight : pathLeft; } }
+        public static bool CameraRight { get { lock (SideLock) return viewReversed ? pathLeft : pathRight; } }
+
+        public static void SetCameraSide(bool left, bool on)
+        {
+            lock (SideLock)
+                if (left != viewReversed) pathLeft = on; else pathRight = on;
+            TracksVersion++;
+            NotifyChanged();
+        }
+
+        /// <summary>The sides of a stored path (left / right of its direction), or none (Smooth).</summary>
+        public static void SetPathSides(bool left, bool right, bool known)
+        {
+            lock (SideLock)
+            {
+                pathLeft = left;
+                pathRight = right;
+                viewReversed = false;
+                wayKnown = known;
+            }
+            TracksVersion++;
+        }
+
+        public static void SetTrackSpacing(float metres)
+        {
+            TrackSpacing = metres;
+            TracksVersion++;
+            NotifyChanged();
+        }
+
+        public static void SetEndRadius(float metres)
+        {
+            EndRadius = metres;
+            TracksVersion++;
+            NotifyChanged();
+        }
+
+        /// <summary>How far the path's right is the camera's right (1 = the camera looks along the path, -1 = against it), null = no path yet.
+        /// The first time, the ticks stay as they are and the tracks take the side that was asked for; later the tracks stay and the ticks
+        /// follow the camera.</summary>
+        public static void SeenFrom(float? alike)
+        {
+            lock (SideLock)
+            {
+                var reversed = alike.HasValue && (wayKnown && Math.Abs(alike.Value) < 0.2f ? viewReversed : alike.Value < 0);
+                if (alike.HasValue == wayKnown && reversed == viewReversed) return;
+                if (alike.HasValue != wayKnown && reversed != viewReversed)
+                {
+                    (pathLeft, pathRight) = (pathRight, pathLeft);
+                    TracksVersion++;
+                }
+                wayKnown = alike.HasValue;
+                viewReversed = reversed;
+            }
+            NotifyChanged();
+        }
+
+        /// <summary>When a command's key cancelled the path: the same key must not start the next one.</summary>
+        static long keyCancelled;
+        public static bool JustCancelledByKey => DateTime.UtcNow.Ticks - System.Threading.Interlocked.Read(ref keyCancelled) < TimeSpan.TicksPerSecond;
+
+        /// <summary>User: the key of another command leaves a spike path that is being edited, as Cancel does.</summary>
+        public static bool CancelByKey()
+        {
+            if (!Running || Paused) return false;
+            System.Threading.Interlocked.Exchange(ref keyCancelled, DateTime.UtcNow.Ticks);
+            CancelRequested = true;
+            return true;
+        }
         public static volatile bool TopDown;
         /// <summary>Height of the next spike above the ground (NumPad 9 / 3 or typed in the pane).</summary>
         public static float HeightAboveGround;
@@ -127,6 +216,8 @@ namespace ORE
             if (Use("spikeTopDown")) TopDown = s.GetBool("spikeTopDown", false);
             if (Use("spikeObjectSpacing")) Spacing = Math.Max(0.5f, s.GetFloat("spikeObjectSpacing", 50f));
             if (changed != null && Use("spikeTopDown") && Running) Orts.Viewer3D.OreEditorCamera.TopDownRequest = TopDown ? 1 : -1;
+            if (Use("spikeTrackSpacing")) { TrackSpacing = Math.Max(1f, Math.Min(100f, s.GetFloat("spikeTrackSpacing", 4f))); TracksVersion++; }
+            if (Use("straightenRadius")) { EndRadius = Math.Max(20f, Math.Min(20000f, s.GetFloat("straightenRadius", 500f))); TracksVersion++; }
             if (Use("spikeObjectSideOffset")) SideOffset = s.GetFloat("spikeObjectSideOffset", 0f);
         }
 
@@ -165,6 +256,7 @@ namespace ORE
             Paused = false;
             SpikeCount = 0;
             SelectedSpike = 0;
+            SeenFrom(null);
             if (TopDown) Orts.Viewer3D.OreEditorCamera.TopDownRequest = -1;
             NotifyChanged();
         }
@@ -179,6 +271,11 @@ namespace ORE
         public string Profile;
         public string ObjectFile;
         public float Spacing, SideOffset;
+        /// <summary>More tracks on the left / right of the path's direction, TrackSpacing apart.</summary>
+        public int TracksLeft, TracksRight;
+        public float TrackSpacing;
+        /// <summary>Straighten track: radius of the curves at the ends; 0 = not stored.</summary>
+        public float EndRadius;
         public TrackPose? Start, End;
         public readonly List<Spike> Spikes = new List<Spike>();
         /// <summary>Built objects as read from the file (tile, UiD), resolved to EditorObjects on use.</summary>
@@ -215,12 +312,14 @@ namespace Orts.Viewer3D
         /// <summary>The selected spike's gizmo place (camera-relative), drawn in PrepareSpikeFrame (under Lock).</summary>
         Vector3? SpikeGizmoOrigin;
         int SpikeLastAdded = -1;
-        int SpikeVersion, SpikePlannedVersion = -1;
+        int SpikeVersion, SpikePlannedVersion = -1, SpikePlannedTracks = -1;
         Vector3 SpikePlannedGhost;
         bool SpikePlannedGhostValid;
         SpikePlan SpikePreview;
         readonly List<VertexPositionColor> SpikeLines = new List<VertexPositionColor>();
         readonly List<VertexPositionColor> SpikeBand = new List<VertexPositionColor>();
+        /// <summary>The ribbon's edges and the spikes' posts, drawn over everything: they are seen when the ground covers them (user).</summary>
+        readonly List<VertexPositionColor> SpikeOutline = new List<VertexPositionColor>();
         bool SpikeWasRunning;
 
         static readonly List<SplineRecord> SplineRecords = new List<SplineRecord>();
@@ -244,6 +343,9 @@ namespace Orts.Viewer3D
             public readonly List<PlacePose> ObjectPoses = new List<PlacePose>();
             /// <summary>Centre line points for drawing (with heights).</summary>
             public readonly List<TrackPose> Line = new List<TrackPose>();
+            /// <summary>The tracks beside the path (left, right of its direction) and their centre lines.</summary>
+            public readonly List<DynObjectPlan> Beside = new List<DynObjectPlan>();
+            public readonly List<List<TrackPose>> BesideLines = new List<List<TrackPose>>();
             public float Length;
         }
 
@@ -285,7 +387,8 @@ namespace Orts.Viewer3D
             if (entry?.IsSpike != true) return false;
             PlaceTool.Repeat = false;
             PlaceTool.Mode = ToolMode.Select;
-            if (SpikeTool.Running)
+            if (SpikeTool.JustCancelledByKey) { }   // the key left the path that was being edited: it does not start a new one
+            else if (SpikeTool.Running)
                 Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, "A spike path is being edited: Apply or Cancel it first");
             else
             {
@@ -295,6 +398,24 @@ namespace Orts.Viewer3D
             }
             PlaceTool.NotifyChanged();
             return true;
+        }
+
+        /// <summary>UI thread: leave the path that is being edited, as Cancel does, at once (a menu command comes right after).</summary>
+        public void CancelSpikePath()
+        {
+            if (!SpikeTool.Running) return;
+            List<EditorObject> back;
+            lock (Lock) back = SpikeReplace.Where(o => o.Deleted).ToList();
+            if (back.Count > 0)
+            {
+                SetDeleted(back, false);
+                EditHistory.Done(new PlaceAction(this, back, "spike path cancelled: " + back.Count + " piece(s) restored"));
+            }
+            SwitchAfterBuild = null; // EXPERIMENTAL-SPIKESWITCH
+            ClearSpikes();
+            SpikeTool.Status = "Spike path cancelled";
+            SpikeTool.Ended();
+            Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Spike path cancelled");
         }
 
         void ClearSpikes()
@@ -312,6 +433,7 @@ namespace Orts.Viewer3D
                 SpikePreview = null;
                 SpikeLines.Clear();
                 SpikeBand.Clear();
+                SpikeOutline.Clear();
                 SpikeVersion++;
                 SwitchPoint = null; // EXPERIMENTAL-SPIKESWITCH
                 SwitchClearZone = null; // EXPERIMENTAL-SPIKESWITCH
@@ -352,6 +474,7 @@ namespace Orts.Viewer3D
                 SwitchAfterBuild = null; // EXPERIMENTAL-SPIKESWITCH
                 ClearSpikes();
                 SpikeTool.Status = "Spike path cancelled";
+                if (SpikeTool.JustCancelledByKey) Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Spike path cancelled");
                 SpikeTool.Ended();
                 SpikeWasRunning = false;
                 return false;
@@ -777,7 +900,22 @@ namespace Orts.Viewer3D
             }
             SplineRun run;
             TrackPose start;
-            if (SpikeTool.Mode == SpikeMode.Path)
+            // Straighten track: from end to end while there are no spikes in between; with some it goes through them, as any spike path.
+            var straight = SpikeTool.Mode == SpikeMode.Straighten;
+            if (straight && pts.Count == 2)
+            {
+                Vector3 On(TrackPose? end, Vector3 spike) => end.HasValue ? SplinePath.Rel(end.Value.TileX, end.Value.TileZ, end.Value.P, o.TileX, o.TileZ) : spike;
+                run = SplinePath.Straighten(o.TileX, o.TileZ, On(fixedStart, pts[0]), fixedStart?.AY, On(fixedEnd, pts[1]), fixedEnd?.AY, SpikeTool.EndRadius, out var used, out var straightProblem, catalog, kind == SpikeKind.Road);
+                if (run == null)
+                {
+                    plan.Problem = plan.Problem ?? straightProblem;
+                    return plan;
+                }
+                if (used < SpikeTool.EndRadius * 0.99f)
+                    plan.Warnings.Add(string.Format(CultureInfo.InvariantCulture, "the curves at the ends need a smaller radius to fit: {0:0} m", used));
+                start = run.Start;
+            }
+            else if (SpikeTool.Mode == SpikeMode.Path || straight)
             {
                 // User: the spikes are points ON the track: it runs through every one (seamless biarcs between them).
                 var through = new List<Vector3>(pts);
@@ -836,17 +974,25 @@ namespace Orts.Viewer3D
             if (plan.Dyn == null)
                 plan.Problem = plan.Problem ?? splitProblem ?? "the path can't be cut into dynamic tracks";
             else
-                foreach (var dyn in plan.Dyn)
+                AddCentreLine(plan.Line, plan.Dyn);
+            // More tracks beside it (user). A dynamic switch path stays a single track.
+            if (plan.Dyn != null && kind == SpikeKind.Track && !SwitchPoint.HasValue) // EXPERIMENTAL-SPIKESWITCH
+                foreach (var side in new[] { SpikeTool.PathLeft ? -1 : 0, SpikeTool.PathRight ? 1 : 0 })
                 {
-                    if (dyn.Layout == null || dyn.Layout.Problem != null) continue;
-                    foreach (var s in dyn.Layout.Segments)
+                    if (side == 0) continue;
+                    var beside = SpikeTracks.Beside(plan.Dyn, side * SpikeTool.TrackSpacing, catalog, false, out var besideProblem);
+                    if (beside == null)
                     {
-                        var steps = Math.Max(1, (int)Math.Ceiling(s.Length / 2f));
-                        for (var i = plan.Line.Count == 0 ? 0 : 1; i <= steps; i++)
-                            plan.Line.Add(i == steps ? s.End : TrackGeometry.Advance(s.Start, s.Geom, s.Length * i / steps));
+                        plan.Problem = plan.Problem ?? besideProblem ?? "the track beside the path can't be made";
+                        continue;
                     }
+                    plan.Beside.AddRange(beside);
+                    var line = new List<TrackPose>();
+                    AddCentreLine(line, beside);
+                    plan.BesideLines.Add(line);
+                    foreach (var r in beside.SelectMany(d => d.Sections).Where(s => s.Curve)) run.MinRadius = Math.Min(run.MinRadius, r.R);
                 }
-            if (SpikeTool.Mode == SpikeMode.Path && fixedEnd.HasValue && plan.Dyn != null && plan.Dyn.Count > 0)
+            if ((SpikeTool.Mode == SpikeMode.Path || straight) && fixedEnd.HasValue && plan.Dyn != null && plan.Dyn.Count > 0)
             {
                 var end = plan.Dyn[plan.Dyn.Count - 1].End;
                 run.EndErrorM = TrackGeometry.Distance(end, fixedEnd.Value);
@@ -856,11 +1002,52 @@ namespace Orts.Viewer3D
                 plan.Warnings.Add(string.Format(CultureInfo.InvariantCulture, "tightest radius {0:0} m is under the {1:0} m minimum (allowed)", run.MinRadius, SpikeTool.MinRadius));
             if (run.MaxGradeChange > PlaceTool.MaxGradeChangeRise + 1e-5f)
                 plan.Warnings.Add("grade changes more than the limit (allowed)");
-            if (SpikeTool.Mode != SpikeMode.Path && run.LineLength > 1 && run.Length > run.LineLength * 1.3f)
+            if (SpikeTool.Mode != SpikeMode.Path && !straight && run.LineLength > 1 && run.Length > run.LineLength * 1.3f)
                 plan.Warnings.Add("the curvature limit makes the track wander off the spikes: add spikes or raise Settings > Track > curvature change");
             if (fixedEnd.HasValue && (run.EndErrorM > 0.05f || run.EndErrorDeg > 0.5f))
                 plan.Warnings.Add(string.Format(CultureInfo.InvariantCulture, "end misses the open end by {0:0.00} m / {1:0.0} deg", run.EndErrorM, run.EndErrorDeg));
             return plan;
+        }
+
+        static void AddCentreLine(List<TrackPose> line, List<DynObjectPlan> pieces)
+        {
+            foreach (var dyn in pieces)
+            {
+                if (dyn.Layout == null || dyn.Layout.Problem != null) continue;
+                foreach (var s in dyn.Layout.Segments)
+                {
+                    var steps = Math.Max(1, (int)Math.Ceiling(s.Length / 2f));
+                    for (var i = line.Count == 0 ? 0 : 1; i <= steps; i++)
+                        line.Add(i == steps ? s.End : TrackGeometry.Advance(s.Start, s.Geom, s.Length * i / steps));
+                }
+            }
+        }
+
+        /// <summary>Which way the camera sees the path: 1 = its right is on the right of the screen, -1 = on the left; null = no path yet.
+        /// Taken where the path is nearest to the camera.</summary>
+        float? PathSeenFromCamera(SpikePlan plan)
+        {
+            if (plan == null || plan.Line.Count < 2) return null;
+            var best = 0;
+            var bestD = float.MaxValue;
+            for (var i = 0; i + 1 < plan.Line.Count; i++)
+            {
+                var d = CameraRelative(plan.Line[i]) - CameraPlace();
+                var h = d.X * d.X + d.Z * d.Z;
+                if (h < bestD) { bestD = h; best = i; }
+            }
+            var forward = CameraRelative(plan.Line[best + 1]) - CameraRelative(plan.Line[best]);
+            forward.Y = 0;
+            if (forward.LengthSquared() < 1e-8f) return null;
+            var right = Vector3.Cross(Vector3.Normalize(forward), Vector3.Up);
+            var view = Viewer.Camera.XnaView;
+            return Vector3.Dot(right, new Vector3(view.M11, view.M21, view.M31));
+        }
+
+        Vector3 CameraPlace()
+        {
+            var c = Viewer.Camera;
+            return CameraRelative(new TrackPose(c.TileX, c.TileZ, new Vector3(c.Location.X, c.Location.Y, c.Location.Z), 0, 0, 0));
         }
 
         /// <summary>Updater thread: recompute the preview when the spikes or the ghost changed, and redraw.</summary>
@@ -901,7 +1088,8 @@ namespace Orts.Viewer3D
                     ghost = KeepClear(ghost);
             }
             var ghostPos = ghost != null ? SplinePath.Rel(ghost.TileX, ghost.TileZ, ghost.P, 0, 0) : Vector3.Zero;
-            var replan = version != SpikePlannedVersion;
+            var tracks = SpikeTool.TracksVersion;
+            var replan = version != SpikePlannedVersion || tracks != SpikePlannedTracks;
             if (replan)
             {
                 try
@@ -914,10 +1102,12 @@ namespace Orts.Viewer3D
                     Trace.TraceWarning("ORE spike path: {0}", error);
                 }
                 SpikePlannedVersion = version;
+                SpikePlannedTracks = tracks;
                 SpikePlannedGhost = ghostPos;
                 SpikePlannedGhostValid = ghost != null;
             }
             var plan = SpikePreview;
+            SpikeTool.SeenFrom(spikes.Count < 2 ? null : PathSeenFromCamera(plan));
             SpikeTool.SpikeCount = spikes.Count;
             SpikeTool.PathLengthM = SplinePath.Length(spikes);
             var bad = plan?.Problem != null;
@@ -927,7 +1117,8 @@ namespace Orts.Viewer3D
             if (plan != null && plan.Length > 0)
             {
                 status.AppendFormat(CultureInfo.InvariantCulture, ", {0:0} m of {1}", plan.Length, kindText);
-                if (plan.Dyn != null) status.AppendFormat(CultureInfo.InvariantCulture, " in {0} dynamic track{1}", plan.Dyn.Count, plan.Dyn.Count == 1 ? "" : "s");
+                if (plan.BesideLines.Count > 0) status.AppendFormat(CultureInfo.InvariantCulture, ", {0} tracks {1:0.0#} m apart", plan.BesideLines.Count + 1, SpikeTool.TrackSpacing);
+                if (plan.Dyn != null) status.AppendFormat(CultureInfo.InvariantCulture, " in {0} dynamic track{1}", plan.Dyn.Count + plan.Beside.Count, plan.Dyn.Count + plan.Beside.Count == 1 ? "" : "s");
                 if (SpikeTool.Kind == SpikeKind.Objects) status.AppendFormat(CultureInfo.InvariantCulture, ", {0} object{1}", plan.ObjectPoses.Count, plan.ObjectPoses.Count == 1 ? "" : "s");
             }
             if (selected >= 0) status.AppendFormat(CultureInfo.InvariantCulture, ". Spike {0} selected ({1:0.0} m above ground): drag its arrows, Del deletes", selected + 1, selectedAbove);
@@ -950,6 +1141,7 @@ namespace Orts.Viewer3D
             // Drawing: spikes as posts, the path as a band (track / road) or a line with posts (objects).
             var lines = new List<VertexPositionColor>();
             var band = new List<VertexPositionColor>();
+            var outline = new List<VertexPositionColor>();
             for (var i = 0; i < spikes.Count; i++)
             {
                 var s = spikes[i];
@@ -971,6 +1163,8 @@ namespace Orts.Viewer3D
                     lines.Add(new VertexPositionColor(top, color));
                 }
                 AddCylinder(band, top, 0.5f, 1f, color);
+                outline.Add(new VertexPositionColor(top, color));
+                outline.Add(new VertexPositionColor(top + new Vector3(0, 1f, 0), color));
                 if (isSelected)
                 {
                     // A ring round the selected spike's foot.
@@ -1020,7 +1214,11 @@ namespace Orts.Viewer3D
                     }
                 }
                 else
-                    AddBand(band, plan.Line, SpikeGauge(), bandColor);
+                    foreach (var line in new[] { plan.Line }.Concat(plan.BesideLines))
+                    {
+                        AddBand(band, line, SpikeGauge(), bandColor);
+                        AddEdges(outline, line, SpikeGauge(), bandColor);
+                    }
             }
             lock (Lock)
             {
@@ -1028,6 +1226,8 @@ namespace Orts.Viewer3D
                 SpikeLines.AddRange(lines);
                 SpikeBand.Clear();
                 SpikeBand.AddRange(band);
+                SpikeOutline.Clear();
+                SpikeOutline.AddRange(outline);
             }
         }
 
@@ -1088,6 +1288,29 @@ namespace Orts.Viewer3D
             }
         }
 
+        /// <summary>The two upper edges of the ribbon, as lines.</summary>
+        void AddEdges(List<VertexPositionColor> lines, List<TrackPose> line, float width, Color color)
+        {
+            var before = (L: Vector3.Zero, R: Vector3.Zero);
+            var any = false;
+            for (var i = 0; i < line.Count && i < 6000; i++)
+            {
+                var c = CameraRelative(line[i]);
+                var forward = i + 1 < line.Count ? CameraRelative(line[i + 1]) - c : c - CameraRelative(line[i - 1]);
+                forward.Y = 0;
+                if (forward.LengthSquared() < 1e-8f) continue;
+                var right = Vector3.Cross(Vector3.Normalize(forward), Vector3.Up) * (width / 2);
+                var now = (L: c - right + new Vector3(0, 0.4f, 0), R: c + right + new Vector3(0, 0.4f, 0));
+                if (any)
+                {
+                    lines.Add(new VertexPositionColor(before.L, color)); lines.Add(new VertexPositionColor(now.L, color));
+                    lines.Add(new VertexPositionColor(before.R, color)); lines.Add(new VertexPositionColor(now.R, color));
+                }
+                before = now;
+                any = true;
+            }
+        }
+
         /// <summary>A solid upright cylinder (sides and top) with its base centre at foot.</summary>
         static void AddCylinder(List<VertexPositionColor> list, Vector3 foot, float radius, float height, Color color)
         {
@@ -1125,6 +1348,8 @@ namespace Orts.Viewer3D
                 frame.AddPrimitive(BoxMaterial, new TrianglePrimitive(SpikeBand.ToArray()), RenderPrimitiveGroup.World, ref identity);
             if (SpikeLines.Count >= 2)
                 frame.AddPrimitive(BoxMaterial, new LinePrimitive(SpikeLines.ToArray()), RenderPrimitiveGroup.World, ref identity);
+            if (SpikeOutline.Count >= 2)
+                frame.AddPrimitive(OutlineMaterial, new LinePrimitive(SpikeOutline.ToArray()), RenderPrimitiveGroup.Overlay, ref identity);
             if (SpikeGizmoOrigin.HasValue)
             {
                 var tris = new List<VertexPositionColor>();
@@ -1236,12 +1461,14 @@ namespace Orts.Viewer3D
             else
             {
                 label = string.Format(CultureInfo.InvariantCulture, "{0}: {1:0} m of {2} in {3} dynamic track{4}",
-                    mode == SpikeMode.Path ? "spike path" : mode == SpikeMode.SmoothCurve ? "smooth curve" : "smooth angle",
-                    plan.Length, kind == SpikeKind.Road ? "road" : "track", plan.Dyn.Count, plan.Dyn.Count == 1 ? "" : "s");
+                    mode == SpikeMode.Path ? "spike path" : mode == SpikeMode.Straighten ? "straighten track" : mode == SpikeMode.SmoothCurve ? "smooth curve" : "smooth angle",
+                    plan.Length, kind == SpikeKind.Road ? "road" : plan.BesideLines.Count > 0 ? plan.BesideLines.Count + 1 + " tracks" : "track", plan.Dyn.Count + plan.Beside.Count, plan.Dyn.Count + plan.Beside.Count == 1 ? "" : "s");
+                // The path's own pieces first, then those of the tracks beside it: FollowTrack counts on that order.
+                var pieces = plan.Dyn.Concat(plan.Beside).ToList();
                 request = new PlaceRequest
                 {
-                    Poses = plan.Dyn.Select(d => new PlacePose { TileX = d.TileX, TileZ = d.TileZ, P = d.Position, Hpr = d.Hpr }).ToList(),
-                    DynSections = plan.Dyn.Select(d => d.Sections.ToList()).ToList(),
+                    Poses = pieces.Select(d => new PlacePose { TileX = d.TileX, TileZ = d.TileZ, P = d.Position, Hpr = d.Hpr }).ToList(),
+                    DynSections = pieces.Select(d => d.Sections.ToList()).ToList(),
                     DynRoad = kind == SpikeKind.Road,
                     DynProfile = string.IsNullOrEmpty(profile) ? DefaultDynProfileId(kind == SpikeKind.Road) : profile,
                     Label = label,
@@ -1251,6 +1478,9 @@ namespace Orts.Viewer3D
             var entryFile = request.Entry?.Filename;
             var spacing = SpikeTool.Spacing;
             var offset = SpikeTool.SideOffset;
+            var many = kind == SpikeKind.Track;
+            var endRadius = SpikeTool.EndRadius;
+            var (tracksLeft, tracksRight, trackSpacing) = (many && SpikeTool.PathLeft ? 1 : 0, many && SpikeTool.PathRight ? 1 : 0, SpikeTool.TrackSpacing);
             request.OnPlaced = placed => FinishSpikeBuild(placed, replace, record, label, r =>
             {
                 r.Kind = kind;
@@ -1259,6 +1489,10 @@ namespace Orts.Viewer3D
                 r.ObjectFile = entryFile;
                 r.Spacing = spacing;
                 r.SideOffset = offset;
+                r.TracksLeft = tracksLeft;
+                r.TracksRight = tracksRight;
+                r.TrackSpacing = trackSpacing;
+                r.EndRadius = mode == SpikeMode.Straighten ? endRadius : 0;
                 r.Start = start;
                 r.End = end;
                 r.Spikes.Clear();
@@ -1310,7 +1544,8 @@ namespace Orts.Viewer3D
         /// <summary>What the last Smooth did about open joints, or null.</summary>
         public string SmoothNote { get; private set; }
 
-        /// <summary>Smooth curve / Smooth angle: the selected pieces become spikes along one line, with fixed ends.</summary>
+        /// <summary>Smooth curve / Smooth angle: the selected pieces become spikes along one line, with fixed ends. Straighten track: only the
+        /// two ends of that line are left.</summary>
         public string BeginSmooth(SpikeMode mode)
         {
             var catalog = TdbSession.Catalog;
@@ -1357,7 +1592,7 @@ namespace Orts.Viewer3D
             var along = new float[run.Count];
             for (var i = 1; i < run.Count; i++) along[i] = along[i - 1] + Flat(run[i - 1], run[i]);
             bool AtBridge(float place) => joined.Bridged.Any(b => place > along[b - 1] - spacing / 2 && place < along[b] + spacing / 2);
-            for (var i = 1; i + 1 < run.Count; i++)
+            for (var i = 1; i + 1 < run.Count && mode != SpikeMode.Straighten; i++)
             {
                 travelled += Flat(run[i - 1], run[i]);
                 if (AtBridge(travelled)) continue;
@@ -1370,6 +1605,7 @@ namespace Orts.Viewer3D
             spikes.Add(SpikeOf(run[run.Count - 1]));
             var startPose = run[0];
             var endPose = run[run.Count - 1];
+            SpikeTool.SetPathSides(false, false, false);
             BeginSpikeEdit(spikes, startPose, endPose, chains.Select(c => c.Obj).ToList(), null, road == true ? SpikeKind.Road : SpikeKind.Track, mode);
             return null;
         }
@@ -1406,8 +1642,55 @@ namespace Orts.Viewer3D
                 var entry = record.ObjectFile != null ? PlaceTool.EntryForFile(record.ObjectFile) : null;
                 if (entry != null) PlaceTool.Entry = entry;
             }
-            BeginSpikeEdit(record.Spikes, record.Start, record.End, objects, record, record.Kind, record.Mode);
+            var spikes = record.Spikes.Select(s => s.Copy()).ToList();
+            var start = record.Start;
+            var end = record.End;
+            if (record.EndRadius > 0) SpikeTool.EndRadius = record.EndRadius;
+            if (record.Kind == SpikeKind.Track)
+            {
+                if (record.TracksLeft + record.TracksRight > 0) SpikeTool.TrackSpacing = record.TrackSpacing;
+                SpikeTool.SetPathSides(record.TracksLeft > 0, record.TracksRight > 0, true);
+            }
+            if (record.Kind != SpikeKind.Objects)
+                try
+                {
+                    var moved = FollowTrack(record, spikes, ref start, ref end);
+                    if (moved > 0)
+                    {
+                        OreLog.Step(string.Format(CultureInfo.InvariantCulture, "Edit spike path {0}: spikes taken along to where the track lies now, up to {1:0.00} m", record.Id, moved));
+                        Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "The spikes are on the track where it lies now (moved up to " + Units.Length(moved, 1) + ")");
+                    }
+                }
+                catch (Exception error)
+                {
+                    Trace.TraceWarning("ORE spike path: the spikes stay where they were set: {0}", error);
+                }
+            BeginSpikeEdit(spikes, start, end, objects, record, record.Kind, record.Mode);
             return null;
+        }
+
+        /// <summary>User: the ribbon of a path opened again was not to be seen: the track had been moved, graded or laid on the ground since
+        /// it was built, and the spikes were still at the old place, under the ground. They go to where the track is now.</summary>
+        float FollowTrack(SplineRecord record, List<Spike> spikes, ref TrackPose? start, ref TrackPose? end)
+        {
+            var catalog = TdbSession.Catalog;
+            if (catalog == null) return 0;
+            // The pieces in the order they were built, null where one is gone.
+            var pieces = record.Objects.Select(o => o.Deleted ? null : o).ToList();
+            foreach (var key in record.Keys)
+            {
+                var obj = ObjectsInTile(key.TileX, key.TileZ).FirstOrDefault(o => o.Source?.UID == key.UiD && !o.Deleted);
+                if (obj == null || !pieces.Contains(obj)) pieces.Add(obj);
+            }
+            PieceLayout LayoutOf(EditorObject obj) => obj != null && TdbSession.PieceOf(obj) is TrackPiece piece ? TrackPieces.Layout(piece, catalog) : null;
+            var now = pieces.Select(LayoutOf).ToList();
+            SpikeTool.Kind = record.Kind;
+            SpikeTool.Mode = record.Mode;
+            var plan = PlanSpikes(spikes, start, end);
+            // Each piece is known by its place in the order, as long as the path still gives the same pieces.
+            var same = plan.Dyn != null && plan.Dyn.Count + plan.Beside.Count == now.Count
+                && Enumerable.Range(0, plan.Dyn.Count).All(i => now[i] == null || now[i].Problem == null && now[i].Paths.Count > 0 && Math.Abs(now[i].Paths[0].Sum(s => s.Length) - plan.Dyn[i].Length) < 0.5f);
+            return same ? SpikeTracks.Follow(plan.Dyn, now.Take(plan.Dyn.Count).ToList(), spikes, ref start, ref end) : SpikeTracks.FollowNearest(now, spikes, 25);
         }
 
         List<EditorObject> ResolveSplineObjects(SplineRecord record)
@@ -1542,6 +1825,8 @@ namespace Orts.Viewer3D
                         case "profile" when current != null: current.Profile = parts.Count > 1 && parts[1].Length > 0 ? parts[1] : null; break;
                         case "object" when current != null: current.ObjectFile = parts.Count > 1 ? parts[1] : null; break;
                         case "spacing" when current != null: current.Spacing = F(1); current.SideOffset = parts.Count > 2 ? F(2) : 0; break;
+                        case "endradius" when current != null: current.EndRadius = F(1); break;
+                        case "tracks" when current != null: current.TracksLeft = I(1); current.TracksRight = I(2); current.TrackSpacing = F(3); break;
                         case "start" when current != null: current.Start = new TrackPose(I(1), I(2), new Vector3(F(3), F(4), F(5)), F(7), F(6), 0); break;
                         case "end" when current != null: current.End = new TrackPose(I(1), I(2), new Vector3(F(3), F(4), F(5)), F(7), F(6), 0); break;
                         case "spike" when current != null: current.Spikes.Add(new Spike { TileX = I(1), TileZ = I(2), P = new Vector3(F(3), F(4), F(5)) }); break;
@@ -1587,6 +1872,7 @@ namespace Orts.Viewer3D
             EnsureSplinesLoaded();
             var text = new StringBuilder();
             text.AppendLine("# ORE spike paths (Other Route Editor). One block per path: its spikes, fixed ends and the objects it built.");
+            text.AppendLine("# tracks: more tracks on the left and right of the path's direction, and their spacing in metres.");
             text.AppendLine("# start / end: tileX tileZ x y z heading pitch (radians, facing along the path). built: tileX tileZ UiD.");
             lock (SplineRecords)
             {
@@ -1611,6 +1897,8 @@ namespace Orts.Viewer3D
                         text.AppendLine("  object \"" + (r.ObjectFile ?? "") + "\"");
                         text.AppendLine(string.Format(Inv, "  spacing {0:0.###} {1:0.###}", r.Spacing, r.SideOffset));
                     }
+                    if (r.EndRadius > 0) text.AppendLine(string.Format(Inv, "  endradius {0:0.###}", r.EndRadius));
+                    if (r.TracksLeft + r.TracksRight > 0) text.AppendLine(string.Format(Inv, "  tracks {0} {1} {2:0.###}", r.TracksLeft, r.TracksRight, r.TrackSpacing));
                     if (r.Start.HasValue) text.AppendLine("  start " + PoseText(r.Start.Value));
                     if (r.End.HasValue) text.AppendLine("  end " + PoseText(r.End.Value));
                     foreach (var s in r.Spikes) text.AppendLine("  spike " + s);

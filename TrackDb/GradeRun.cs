@@ -7,6 +7,8 @@
 //                         track joined after the run is moved along unturned (carried). ApplyTo gives the TDB sections,
 //                         junctions, ends and items of the moved pieces their new places without rebuilding any node.
 //   2026-12-25 23:32 UTC  Joints of a run may be crooked (OpenEnds now looks at the headings too).
+//   2026-12-27 02:48 UTC  User: starting and ending elevation: lift raises the first end (track joined there is carried by it), RiseTo finds the
+//                         grade for a height of the far end, Far / FarHeight tell which end that is and where it comes.
 
 using System;
 using System.Collections.Generic;
@@ -31,6 +33,10 @@ namespace ORE.TrackDb
         public float RunLength;
         /// <summary>Largest height change of a run end.</summary>
         public float EndShift;
+        /// <summary>The end that is furthest from the first one along the run, its height now and before.</summary>
+        public PieceEnd Far;
+        public float FarHeight, FarHeightBefore;
+        float farAlong = -1;
         /// <summary>Joints left open because nothing is carried.</summary>
         public int OpenJoints;
         public int RunCount => Pieces.Values.Count(p => p.InRun);
@@ -49,8 +55,9 @@ namespace ORE.TrackDb
         public static List<PieceEnd> EndsOf(IEnumerable<TrackPiece> run, TsectionCatalog catalog) =>
             TrackSnap.OpenEnds(run.Select(p => TrackPieces.Layout(p, catalog)), Joint, 180f);
 
-        /// <summary>Plans the new places. rise = metres per metre along, up when leaving the fixed end. tile gives a tile's pieces (as they are now).</summary>
-        public static GradeRun Plan(IList<TrackPiece> run, PieceEnd fixedEnd, float rise, bool carry, Func<int, int, IEnumerable<TrackPiece>> tile, TsectionCatalog catalog, int maxCarried = 20000)
+        /// <summary>Plans the new places. rise = metres per metre along, up when leaving the fixed end. tile gives a tile's pieces (as they are now).
+        /// lift: the first end goes up by this much too, and the track joined there is carried by it.</summary>
+        public static GradeRun Plan(IList<TrackPiece> run, PieceEnd fixedEnd, float rise, bool carry, Func<int, int, IEnumerable<TrackPiece>> tile, TsectionCatalog catalog, int maxCarried = 20000, float lift = 0)
         {
             var plan = new GradeRun();
             var layouts = new Dictionary<PieceKey, (TrackPiece Piece, PieceLayout Layout, List<PieceEnd> Ends)>();
@@ -94,7 +101,13 @@ namespace ORE.TrackDb
             var ax = -(float)Math.Asin(MathHelper.Clamp(rise / (float)Math.Sqrt(1 + rise * rise), -1, 1));
             var work = new Queue<(PieceEnd Entry, TrackPose Target)>();
             var carryFrom = new List<(PieceEnd End, Vector3 Shift)>();
-            work.Enqueue((fixedEnd, TrackGeometry.Reverse(layouts[fixedEnd.Piece].Ends.First(e => e.End == fixedEnd.End).Outward)));
+            var along = new Dictionary<PieceKey, float> { [fixedEnd.Piece] = 0 };
+            var first = layouts[fixedEnd.Piece].Ends.First(e => e.End == fixedEnd.End);
+            var from = TrackGeometry.Reverse(first.Outward);
+            from.P.Y += lift;
+            work.Enqueue((fixedEnd, from));
+            plan.EndShift = lift;
+            if (lift != 0) carryFrom.AddRange(Meeting(first).Where(e => !inRun.Contains(e.Piece)).ToList().Select(e => (e, new Vector3(0, lift, 0))));
             while (work.Count > 0)
             {
                 var (entry, target) = work.Dequeue();
@@ -108,16 +121,19 @@ namespace ORE.TrackDb
                 var now = Copy(piece, position, TrackSnap.MstsRotation(snap.Hpr));
                 var moved = new Moved { Old = piece, New = now, OldLayout = layout, NewLayout = TrackPieces.Layout(now, catalog), InRun = true, Shift = position - piece.Position };
                 plan.Pieces[piece.Key] = moved;
+                var reach = along[piece.Key] + (layout.Paths.Count > 0 ? layout.Paths[0].Sum(s => s.Length) : 0);
                 plan.RunLength += layout.Paths.Count > 0 ? layout.Paths[0].Sum(s => s.Length) : 0;
                 var newEnds = TrackSnap.Ends(moved.NewLayout);
                 for (var i = 0; i < ends.Count; i++)
                 {
                     if (i == index) continue;
                     var shift = TrackGeometry.Delta(ends[i].Outward, newEnds[i].Outward);
+                    if (reach > plan.farAlong) { plan.farAlong = reach; plan.Far = ends[i]; plan.FarHeightBefore = ends[i].Outward.P.Y; plan.FarHeight = newEnds[i].Outward.P.Y; }
                     foreach (var next in Meeting(ends[i]).ToList())
                     {
                         if (!inRun.Contains(next.Piece)) { carryFrom.Add((next, shift)); continue; }
                         if (plan.Pieces.ContainsKey(next.Piece) || work.Any(w => w.Entry.Piece == next.Piece)) { plan.Problem = "the selected pieces form a loop"; return plan; }
+                        along[next.Piece] = reach;
                         work.Enqueue((next, newEnds[i].Outward));
                     }
                     if (Math.Abs(shift.Y) > Math.Abs(plan.EndShift)) plan.EndShift = shift.Y;
@@ -127,7 +143,7 @@ namespace ORE.TrackDb
             if (!carry) { plan.OpenJoints = carryFrom.Count(c => c.Shift.Length() > 0.05f); return plan; }
 
             // Carried track: everything joined after the run, moved without turning.
-            var stay = new HashSet<PieceKey>(Meeting(layouts[fixedEnd.Piece].Ends.First(e => e.End == fixedEnd.End)).Select(e => e.Piece));
+            var stay = lift != 0 ? new HashSet<PieceKey>() : new HashSet<PieceKey>(Meeting(layouts[fixedEnd.Piece].Ends.First(e => e.End == fixedEnd.End)).Select(e => e.Piece));
             var queue = new Queue<(PieceKey Piece, Vector3 Shift)>(carryFrom.Select(c => (c.End.Piece, c.Shift)));
             while (queue.Count > 0)
             {
@@ -155,6 +171,33 @@ namespace ORE.TrackDb
                     }
             }
             return plan;
+        }
+
+        /// <summary>User: the grade that brings the far end to a height, with the first end lifted by lift. Null with a reason when the run is
+        /// too short for it.</summary>
+        public static float? RiseTo(IList<TrackPiece> run, PieceEnd fixedEnd, float lift, float height, TsectionCatalog catalog, out string problem)
+        {
+            problem = null;
+            const float Steepest = 0.5f;
+            IEnumerable<TrackPiece> None(int x, int z) => Enumerable.Empty<TrackPiece>(); // the run alone tells the height
+            float x0 = 0, y0 = 0, x1 = 0;
+            for (var i = 0; i < 12; i++)
+            {
+                var plan = Plan(run, fixedEnd, x1, false, None, catalog, 0, lift);
+                if (plan.Problem != null) { problem = plan.Problem; return null; }
+                var off = height - plan.FarHeight;
+                if (Math.Abs(off) < 0.0005f) return x1;
+                // The first step from the length, then along the last two results.
+                var slope = i == 0 || Math.Abs(x1 - x0) < 1e-7f ? plan.farAlong : (plan.FarHeight - y0) / (x1 - x0);
+                (x0, y0) = (x1, plan.FarHeight);
+                if (Math.Abs(slope) < 0.01f) break;
+                x1 += off / slope;
+                if (Math.Abs(x1) > Steepest) { problem = "the run is too short for that height difference (steeper than 50 %)"; return null; }
+            }
+            var last = Plan(run, fixedEnd, x1, false, None, catalog, 0, lift);
+            if (last.Problem == null && Math.Abs(last.FarHeight - height) < 0.01f) return x1;
+            problem = last.Problem ?? "no grade found for that height";
+            return null;
         }
 
         /// <summary>New places in the database for everything on the moved pieces. Returns the shift of each item that moved.</summary>

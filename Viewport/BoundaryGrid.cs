@@ -8,6 +8,7 @@
 //                         same edge), and the patch squares inside each terrain tile. The lines follow the ground.
 //   2026-12-23 18:49 UTC  WideLineMaterial is also used for the boxes round selected objects.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 02:34 UTC  WideLineMaterial can draw over everything (edges of the spike path ribbon).
 
 using System;
 using System.Collections.Generic;
@@ -215,9 +216,12 @@ namespace Orts.Viewer3D
             readonly BasicEffect Effect;
             public volatile int Width = 1;
 
-            public WideLineMaterial(Viewer viewer, string name)
+            readonly bool OnTop;
+
+            public WideLineMaterial(Viewer viewer, string name, bool onTop = false)
                 : base(viewer, "ORE " + name)
             {
+                OnTop = onTop;
                 Effect = new BasicEffect(viewer.RenderProcess.GraphicsDevice) { VertexColorEnabled = true, LightingEnabled = false, TextureEnabled = false };
                 SetSortingEffectId(Effect.CurrentTechnique);
             }
@@ -225,7 +229,7 @@ namespace Orts.Viewer3D
             public override void SetState(GraphicsDevice graphicsDevice, Material previousMaterial)
             {
                 graphicsDevice.BlendState = BlendState.Opaque;
-                graphicsDevice.DepthStencilState = DepthStencilState.Default;
+                graphicsDevice.DepthStencilState = OnTop ? DepthStencilState.None : DepthStencilState.Default;
                 graphicsDevice.RasterizerState = RasterizerState.CullNone;
             }
 

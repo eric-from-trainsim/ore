@@ -13,7 +13,8 @@
 //   2026-12-15 20:07 UTC  Follow the track: moving forward/back within 1 m (horizontally) of a TDB line locks the
 //                         camera to the track (Open Rails Traveller), along curves and through junctions on the
 //                         straighter (non-diverging) route; A/D or right-drag looking breaks away.
-//   2026-12-15 20:52 UTC  Snaps onto the track at once: looks for track every frame using the drawn TDB lines
+//   2026-12-15 20:52 UTC  Snaps onto the track at once: looks for track every frame
+//   2026-12-27 02:34 UTC  User: the key of any command but the camera's and the spikes' own cancels a spike path that is being edited. using the drawn TDB lines
 //                         (TrackLines.FindTrack), then builds the Traveller on that node only.
 //   2026-12-15 20:55 UTC  T turns track snap on/off (off by default).
 //   2026-12-15 20:56 UTC  Snap key is C (camera snap) instead of T.
@@ -349,6 +350,10 @@ namespace Orts.Viewer3D
             if (ORE.EditorKeys.Pressed("TdbToggleNode"))
                 ToggleTdbNodeRequested = true;
 
+            // User: any other command's key leaves a spike path that is being edited, then does what it does; only the camera and the
+            // spikes have their keys meanwhile.
+            if (ORE.SpikeTool.Running && !ORE.SpikeTool.Paused && ORE.EditorKeys.PressedOtherThan("Camera", "Spike path"))
+                ORE.SpikeTool.CancelByKey();
             // P2 placement keys: P = Place mode, R = Rotate drag mode, Ctrl+G = grid snap on/off.
             if (ORE.EditorKeys.Pressed("PlaceToggle"))
                 TogglePlaceRequested = true;

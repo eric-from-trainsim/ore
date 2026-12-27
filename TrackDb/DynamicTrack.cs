@@ -34,6 +34,7 @@
 //                         numbers (Open Rails could not follow such track nodes; a crossing on one stopped the route from loading).
 //                         Reserve: new numbers go above numbers in use that the file does not have.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 02:50 UTC  Split cuts a long section that touches three tiles instead of refusing the path (Straighten track, spike paths).
 
 using System;
 using System.Collections.Generic;
@@ -391,6 +392,7 @@ namespace ORE.TrackDb
         public static List<DynObjectPlan> Split(TrackPose start, IList<(DynSection Section, float Rise)> run, TsectionCatalog catalog, bool road, out string problem)
         {
             problem = null;
+            run = run.ToList(); // sections may be cut below
             var result = new List<DynObjectPlan>();
             var at = start;
             var i = 0;
@@ -427,6 +429,15 @@ namespace ORE.TrackDb
                         else high = mid - 1;
                     }
                     if (count != low) { best = Try(low); count = low; }
+                }
+                // A long section over the corner of a tile touches three: cut in half until each part keeps to two.
+                if (best == null && run[i].Section.Length > 10)
+                {
+                    var (whole, rise) = run[i];
+                    var half = whole.Curve ? DynSection.Arc(whole.A / 2, whole.R) : DynSection.Straight(whole.A / 2);
+                    run[i] = (half, rise);
+                    run.Insert(i, (half, rise));
+                    continue;
                 }
                 if (best == null)
                 {
