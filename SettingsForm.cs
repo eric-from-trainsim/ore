@@ -27,6 +27,7 @@
 //                         setting, are no longer used. The latitude / longitude origin row is the chosen route's.
 //   2026-12-27 13:41 UTC  User: grade unit 1 in X. Choosing another grade unit converts Max grade change with it.
 //   2026-12-27 15:25 UTC  User: tab Services, the addresses of the internet services; below them the imagery services' addresses, the same list as on the Map tab.
+//   2026-12-27 20:17 UTC  User: Imagery service is a list of the saved services instead of a text box.
 
 using System;
 using System.Collections.Generic;
@@ -559,6 +560,8 @@ namespace ORE
             CheckBox Check;
             TextBox Box;
             ComboBox Choice;
+            /// <summary>Imagery service: the names of the services the Map tab has now.</summary>
+            ComboBox Service;
             TextBox Box2;
             Panel Swatch;
             /// <summary>What was set or chosen last: the value before when another one is chosen by hand.</summary>
@@ -655,6 +658,18 @@ namespace ORE
                         }
                         return Choice;
 
+                    case SettingType.String when Definition.Key.Equals("imagerySource", StringComparison.OrdinalIgnoreCase):
+                        Service = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340 };
+                        try
+                        {
+                            var store = new ORE.Imagery.ImageryServiceStore();
+                            store.Load();
+                            Service.Items.AddRange(store.Services.Select(s => (object)s.Name).ToArray());
+                        }
+                        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { OreLog.Write("Settings: " + error.Message); }
+                        Service.SelectedIndexChanged += (s, e) => Changed();
+                        return Service;
+
                     default: // String
                         Box = new TextBox { Width = 340 };
                         Box.TextChanged += (s, e) => Changed();
@@ -668,6 +683,8 @@ namespace ORE
                     return Check.Checked ? "true" : "false";
                 if (Choice != null)
                     return Choice.SelectedItem as string ?? Definition.DefaultText;
+                if (Service != null)
+                    return Service.SelectedItem as string ?? Definition.DefaultText;
                 if (Box2 != null)
                     return Box.Text.Trim() + ", " + Box2.Text.Trim();
                 return Box.Text;
@@ -686,6 +703,13 @@ namespace ORE
                         index = Array.FindIndex(Definition.Choices, c => c == ORE.Geo.GridOrigin.Alternate);
                     if (index < 0) index = Array.FindIndex(Definition.Choices, c => c == Definition.DefaultText);
                     Choice.SelectedIndex = Math.Max(0, index);
+                }
+                else if (Service != null)
+                {
+                    var name = text.Trim().Length > 0 ? text.Trim() : Definition.DefaultText;
+                    var index = Service.Items.Cast<string>().ToList().FindIndex(n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
+                    // A name that is not in the list (removed, or just imported and not saved yet) stays as it is.
+                    Service.SelectedIndex = index >= 0 ? index : Service.Items.Add(name);
                 }
                 else if (Box2 != null)
                 {

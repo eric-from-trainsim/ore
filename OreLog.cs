@@ -73,6 +73,17 @@ namespace ORE
         /// <summary>UserData\Logs\OreLog-YYYYMMDD-HHMM.txt for this run (start time, local), not yet used.</summary>
         static string NewFilePath()
         {
+            var folder = Folder();
+            var stem = "OreLog-" + DateTime.Now.ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture);
+            var path = Path.Combine(folder, stem + ".txt");
+            for (var n = 2; File.Exists(path) && n < 100; n++)
+                path = Path.Combine(folder, stem + "-" + n + ".txt");
+            return path;
+        }
+
+        /// <summary>Where logs go: UserData\Logs, or the folder chosen in the settings.</summary>
+        public static string Folder()
+        {
             var folder = Path.Combine(ProgramFolders.UserData, "Logs");
             // Settings > General > Logfile folder (empty = UserData\Logs).
             try
@@ -88,11 +99,7 @@ namespace ORE
             {
                 // A folder that can't be used falls back to the default one.
             }
-            var stem = "OreLog-" + DateTime.Now.ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture);
-            var path = Path.Combine(folder, stem + ".txt");
-            for (var n = 2; File.Exists(path) && n < 100; n++)
-                path = Path.Combine(folder, stem + "-" + n + ".txt");
-            return path;
+            return folder;
         }
 
         static bool Started;

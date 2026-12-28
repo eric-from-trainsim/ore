@@ -14,6 +14,8 @@
 //                         as WGS84; the 1-2 m difference is below the height sample spacing).
 //   2026-12-23 11:59 UTC  The grid's origin follows the route's setting (GridOrigin).
 //   2026-12-23 22:16 UTC  Canada Atlas Lambert (EPSG 3978 / 3979) and NAD83(CSRS) latitude / longitude: Canada's own HRDEM files.
+//   2026-12-27 18:53 UTC  AdjustLon no longer loops forever for a place far off the map (the plan view locked up with the pointer over it as it
+//                         opened); OnMap() tells such places apart.
 
 using System;
 using System.Collections.Generic;
@@ -69,6 +71,13 @@ namespace ORE.Geo
             GoodeForward(p.Lat * Math.PI / 180, p.Lon * Math.PI / 180, out double gx, out double gy);
             worldX = gx - UlX - 16384.0 * TileSize + GridOrigin.East;
             worldZ = gy - UlY + 16384.0 * TileSize + GridOrigin.North;
+        }
+
+        /// <summary>False for a place outside the world map (its latitude and longitude mean nothing).</summary>
+        public static bool OnMap(int tileX, int tileZ, double x, double z)
+        {
+            LatLonToWorld(ToLatLon(tileX, tileZ, x, z), out double east, out double north);
+            return Math.Abs(east - (tileX * TileSize + x)) < 1 && Math.Abs(north - (tileZ * TileSize + z)) < 1;
         }
 
         static int Region(double gx, double gy)
@@ -142,9 +151,8 @@ namespace ORE.Geo
 
         static double AdjustLon(double x)
         {
-            while (x > Math.PI) x -= 2 * Math.PI;
-            while (x < -Math.PI) x += 2 * Math.PI;
-            return x;
+            // In one step: taking 2 pi off a very large number again and again never changes it.
+            return Math.Abs(x) <= Math.PI ? x : Math.IEEERemainder(x, 2 * Math.PI);
         }
     }
 

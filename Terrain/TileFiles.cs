@@ -8,12 +8,16 @@
 //                         TileFileList keeps the files that go at the next save: until then undo keeps them. No backups are
 //                         made of them (user: the point is to use less space), and the .w file of a tile stays (user).
 //   2026-12-27 14:03 UTC  A save with many cleared or removed tiles stood still for minutes: the pictures still in use are looked up once (UsedPictures), not for every file.
+//   2026-12-27 19:16 UTC  Delete() works on several files at a time, tells how far it is and no longer keeps the list locked meanwhile (user: the save
+//                         froze). A file written again since is kept. WaitingTiles for the plan view.
 
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace ORE.Terrain
 {
@@ -159,25 +163,46 @@ namespace ORE.Terrain
             }
         }
 
-        /// <summary>The save: deletes the waiting files, without backups. inUse = the route uses the file again, so it stays.</summary>
-        public static (int Gone, List<string> Problems) Delete(Func<LeavingFile, bool> inUse)
+        /// <summary>The tiles with files that wait, for the plan view.</summary>
+        public static HashSet<(int X, int Z)> WaitingTiles { get { lock (Lock) return new HashSet<(int X, int Z)>(List.Select(f => (f.TileX, f.TileZ))); } }
+
+        /// <summary>The save: the waiting files that go now. inUse = the route uses the file again, so it stays and no longer waits.</summary>
+        public static List<LeavingFile> ToDelete(Func<LeavingFile, bool> inUse)
         {
-            var gone = 0;
+            List<LeavingFile> all;
+            lock (Lock) all = List.ToList();
+            var stay = new HashSet<LeavingFile>(all.Where(inUse));
+            if (stay.Count > 0) lock (Lock) List.RemoveAll(stay.Contains);
+            return all.Where(f => !stay.Contains(f)).ToList();
+        }
+
+        /// <summary>Deletes these files, without backups, several at a time. A file that can't be deleted goes on waiting.</summary>
+        public static (int Gone, List<string> Problems) Delete(List<LeavingFile> files, Action<int> progress = null)
+        {
+            int gone = 0, looked = 0;
             var problems = new List<string>();
-            lock (Lock)
-                foreach (var f in List.ToList())
-                    try
+            var done = new HashSet<LeavingFile>();
+            var start = DateTime.UtcNow;
+            bool Between(DateTime t) => t >= start && t <= DateTime.UtcNow.AddSeconds(2);
+            Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = 4 }, f =>
+            {
+                try
+                {
+                    var file = new FileInfo(f.Path);
+                    // Written after the save began: it is a new file, not the one that was taken out.
+                    if (file.Exists && !Between(file.LastWriteTimeUtc) && !Between(file.CreationTimeUtc))
                     {
-                        if (File.Exists(f.Path) && !inUse(f))
-                        {
-                            ORE.Formats.RouteAccess.Demand(f.Path);
-                            File.Delete(f.Path);
-                            f.Gone = true;
-                            gone++;
-                        }
-                        List.Remove(f);
+                        ORE.Formats.RouteAccess.Demand(f.Path);
+                        file.Delete();
+                        f.Gone = true;
+                        Interlocked.Increment(ref gone);
                     }
-                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { problems.Add(Path.GetFileName(f.Path) + ": " + e.Message); }
+                    lock (done) done.Add(f);
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { lock (problems) problems.Add(Path.GetFileName(f.Path) + ": " + e.Message); }
+                progress?.Invoke(Interlocked.Increment(ref looked));
+            });
+            lock (Lock) List.RemoveAll(done.Contains);
             return (gone, problems);
         }
     }

@@ -18,6 +18,7 @@
 
 //   2026-12-20 15:05 UTC  User: ORE logo (transparent icon) 150x150 in the lower left corner (LogoBox, SelectionsPanel last row);
 //                         form a little taller (ClientSize 924x450, MinimumSize 700x490). Image loaded in LaunchForm.cs.
+//   2026-12-28 06:36  User: Shape viewer button beside Settings.
 namespace ORE
 {
     partial class LaunchForm
@@ -68,6 +69,7 @@ namespace ORE
             this.LogoBox = new System.Windows.Forms.PictureBox();
             this.ButtonsPanel = new System.Windows.Forms.FlowLayoutPanel();
             this.SettingsButton = new System.Windows.Forms.Button();
+            this.ShapeViewerButton = new System.Windows.Forms.Button();
             this.OpenButton = new System.Windows.Forms.Button();
             this.NewRouteButton = new System.Windows.Forms.Button();
             this.ReadOnlyBox = new System.Windows.Forms.CheckBox();
@@ -334,12 +336,21 @@ namespace ORE
             //
             this.ButtonsPanel.Anchor = System.Windows.Forms.AnchorStyles.Right;
             this.ButtonsPanel.AutoSize = true;
+            this.ButtonsPanel.Controls.Add(this.ShapeViewerButton);
             this.ButtonsPanel.Controls.Add(this.SettingsButton);
             this.ButtonsPanel.Controls.Add(this.ExitButton);
             this.ButtonsPanel.Margin = new System.Windows.Forms.Padding(3, 8, 0, 0);
             this.ButtonsPanel.Name = "ButtonsPanel";
             this.ButtonsPanel.TabIndex = 3;
             this.ButtonsPanel.WrapContents = false;
+            //
+            // ShapeViewerButton
+            //
+            this.ShapeViewerButton.AutoSize = true;
+            this.ShapeViewerButton.Name = "ShapeViewerButton";
+            this.ShapeViewerButton.TabIndex = 1;
+            this.ShapeViewerButton.Text = "Shape viewer...";
+            this.ShapeViewerButton.Click += new System.EventHandler(this.ShapeViewerButton_Click);
             //
             // SettingsButton
             //
@@ -441,6 +452,7 @@ namespace ORE
         private System.Windows.Forms.PictureBox LogoBox;
         private System.Windows.Forms.FlowLayoutPanel ButtonsPanel;
         private System.Windows.Forms.Button SettingsButton;
+        private System.Windows.Forms.Button ShapeViewerButton;
         private System.Windows.Forms.Button OpenButton;
         private System.Windows.Forms.Button NewRouteButton;
         private System.Windows.Forms.CheckBox ReadOnlyBox;

@@ -91,6 +91,12 @@ Change history:
 - 2026-12-25 22:18 UTC  Lift and shift tile; Tools and right-click menus regrouped.
 - 2026-12-25 22:54 UTC  Select next track piece; Smooth closes open joints.
 - 2026-12-26 01:54 UTC  Ctrl+N selects track pieces the other way.
+- 2026-12-27 22:19 UTC  Content folder: asks for Sound (as MSTS and Open Rails name it), not Sounds.
+- 2026-12-28 04:58 UTC  Tools > Shape viewer, Tools > Unused and missing files.
+- 2026-12-28 06:04 UTC  Height downloads: a dead connection is given up after a minute and tried again; LIDAR pieces come six at a time.
+- 2026-12-28 06:16 UTC  Shape viewer: track under the model (dynamic track or a track shape), offsets with sliders for every shown shape.
+- 2026-12-28 06:43 UTC  Shape viewer: tree of parts and textures, animations, key bar, own program ORE-ShapeViewer.exe with a button on the launcher, own log.
+- 2026-12-28 12:43 UTC  Shape viewer: track 0.3 m lower, overhead wire, several files start in one place, Browse button.
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build
@@ -165,7 +171,7 @@ Laid out like the Open Rails menu (Menu.exe):
 * **Content folder** can be typed or picked with Browse.
 * **Folder** lists the content folders set up in Open Rails, then recently used folders
   (the list length is the numRecentItems setting).
-* Required: Global, Global\Shapes, Global\Textures, Sounds, Trains,
+* Required: Global, Global\Shapes, Global\Textures, Sound, Trains,
   Trains\Trainset, Trains\Consists, Routes, and the file Global\tsection.dat. When a chosen
   folder is missing required subfolders, ORE offers to create them; a missing tsection.dat is reported.
   The status line says how many are missing (there is no list on the page).

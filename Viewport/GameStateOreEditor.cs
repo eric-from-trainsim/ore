@@ -209,6 +209,14 @@
 //   2026-12-27 13:52 UTC  User: camera height lock as a setting; the . key keeps it and says on or off.
 //   2026-12-27 14:30 UTC  User: icon bar under the menu shows the tool the pointer has, a click changes it (ToolIconBar.cs, ChooseTool); View > Tool icons.
 //   2026-12-27 16:01 UTC  Leaving with tiles in the plan view's queue: they can go on in the download program (ORE-Downloads.exe), and are taken back when the route is opened.
+//   2026-12-27 17:55 UTC  User: status bar with tile, x, z, latitude, longitude and altitude under the pointer (PointerBar.cs); View > Status bar.
+//   2026-12-27 17:59 UTC  The save reminder opens above the status bar, which stays where it is.
+//   2026-12-27 18:09 UTC  WheelGuard: the mouse wheel no longer changes closed lists and number boxes.
+//   2026-12-27 19:16 UTC  Save: progress window while the files of removed tiles are deleted.
+//   2026-12-27 19:51 UTC  The list of shifted tiles is written at every save, also when a file could not be saved.
+//   2026-12-27 20:12 UTC  The pointer's last place over the 3D view is kept every frame.
+//   2026-12-28 04:42 UTC  User: Tools > Shape viewer (ShapeViewerWindow.cs).
+//   2026-12-28 04:54 UTC  Tools > Unused and missing files (RouteCleanupWindow.cs).
 
 using System;
 using System.Collections.Generic;
@@ -829,6 +837,15 @@ namespace Orts.Viewer3D.Processes
                 Game.RenderProcess.EditorResizeRequested = true;
             };
             view.DropDownItems.Add(ToolIconsItem);
+            StatusBarItem = new System.Windows.Forms.ToolStripMenuItem("Status &bar") { CheckOnClick = true, Checked = ORE.EditorSettings.Current.GetBool("showStatusBar", true), ToolTipText = "The bar along the bottom: tile, x, z, latitude, longitude and altitude under the pointer" };
+            StatusBarItem.CheckedChanged += (s, e) =>
+            {
+                if (StatusBar != null) StatusBar.Visible = StatusBarItem.Checked;
+                KeepSetting("showStatusBar", StatusBarItem.Checked ? "true" : "false");
+                ORE.EditorLayout.KeepViewLast();
+                Game.RenderProcess.EditorResizeRequested = true;
+            };
+            view.DropDownItems.Add(StatusBarItem);
             view.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
             // User (12-22): the pink flags apart from the track items; the choice is remembered.
             var locationFlags = new System.Windows.Forms.ToolStripMenuItem("Show location &flags (pink)") { CheckOnClick = true, Checked = ORE.EditorSettings.Current.GetBool("showLocationFlags", true), ToolTipText = "Named flags at the places of the route's .mkr and .kml files" };
@@ -922,8 +939,16 @@ namespace Orts.Viewer3D.Processes
                 if (tools.DropDownItems.Count > 0) tools.DropDownItems.Add(new System.Windows.Forms.ToolStripSeparator());
                 tools.DropDownItems.AddRange(items);
             }
-            Group(FindObjectItem());
-            Group(checkTdb, CheckObjectsItem(), turntables, roundTrip);
+            var shapeViewer = new System.Windows.Forms.ToolStripMenuItem("Shape &viewer...", null, (s, e) => ShowShapeViewer(null))
+            {
+                ToolTipText = "A window of its own for shapes, engines, wagons and consists from any folder: turn, zoom, move the focal point"
+            };
+            Group(FindObjectItem(), shapeViewer);
+            var unusedFiles = new System.Windows.Forms.ToolStripMenuItem("&Unused and missing files...", null, (s, e) => ShowRouteCleanup())
+            {
+                ToolTipText = "Files of the route that nothing uses (backups, shapes, textures, terrain, sounds, services) to move or delete, and files the route asks for that are missing"
+            };
+            Group(checkTdb, CheckObjectsItem(), turntables, roundTrip, unusedFiles);
             Group(rebuild, trackEdits.Grade);
             SpikeMenuItems.Add(spike);
             Group(spike, trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Straighten); // spike path and dynamic track together
@@ -1408,7 +1433,7 @@ namespace Orts.Viewer3D.Processes
             // Track shapes named in tsection.dat (global + route), listed for track laying as MSTS RE does.
             var trackShapes = TrackShapeInfos();
             System.Threading.Tasks.Task.Run(() => ORE.PlaceTool.LoadRoute(routePath, trackShapes));
-            PlacementPanel = new ORE.PlacementPanel(Viewer);
+            PlacementPanel = new ORE.PlacementPanel(Viewer) { ViewShape = ShowShapeViewer };
             try
             {
                 ORE.TerrainSession.Open(Start.RoutePath);
@@ -1987,11 +2012,11 @@ namespace Orts.Viewer3D.Processes
             KeepQuadTree();
             var tdbOk = SaveTrackDatabase(offerReopen && worldOk && otherOk);
             var allOk = worldOk && otherOk && tdbOk;
+            // The .w files that were written have the shift in them, whatever became of the others.
+            try { ORE.TrackDb.TileShiftStore.Save(WorldEdits.Snapshot().Keys); }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { Trace.TraceWarning("ORE save: the list of shifted tiles was not written: {0}", error.Message); }
             if (allOk)
-            {
                 SaveReminder?.Saved();
-                ORE.TrackDb.TileShiftStore.Save();
-            }
             return allOk;
         }
 
@@ -2059,9 +2084,11 @@ namespace Orts.Viewer3D.Processes
                     return false;
                 }
             }
+            // Files that only go are not opened one by one: one that is in use stays, and the save says so.
+            var leaving = ORE.Terrain.TileFileList.WaitingFiles;
             while (true)
             {
-                var locked = SaveChecks.LockedFiles(files);
+                var locked = SaveChecks.LockedFiles(files.Except(leaving, StringComparer.OrdinalIgnoreCase));
                 if (locked.Count == 0) break;
                 var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm,
                     "Another program has these files open (Open Rails with this route loaded, or an editor):" + Environment.NewLine + Environment.NewLine
@@ -2240,7 +2267,9 @@ namespace Orts.Viewer3D.Processes
         bool SaveTerrain()
         {
             if (ORE.TerrainSession.UnsavedCount == 0) return true;
-            var (ok, backups, problem) = ORE.TerrainSession.Save();
+            var (ok, backups, problem) = ORE.TerrainSession.Save((count, work) =>
+                AskModal(() => ORE.ProgressWait.Run(GameForm, "Deleting the files of removed tiles", count, work)));
+            ORE.TileJobs.Version++;   // the plan view takes the crosses off
             foreach (var backup in backups)
                 ORE.OreLog.Step("Save: backup " + backup);
             if (ok)
@@ -2249,7 +2278,7 @@ namespace Orts.Viewer3D.Processes
                 return true;
             }
             Trace.TraceWarning("ORE save: terrain: {0}", problem);
-            ReportWindow.Show(GameForm, "ORE", "The terrain was not saved: " + problem, System.Windows.Forms.MessageBoxIcon.Warning);
+            ReportWindow.Show(GameForm, "ORE", problem, System.Windows.Forms.MessageBoxIcon.Warning);
             return false;
         }
 
@@ -2723,6 +2752,46 @@ namespace Orts.Viewer3D.Processes
             });
         }
 
+        ORE.ShapeViewerWindow ShapeViewerWindow;
+
+        /// <summary>Tools > Shape viewer; file = shown at once.</summary>
+        void ShowShapeViewer(string file)
+        {
+            RunGuarded(() =>
+            {
+                if (ShapeViewerWindow == null || ShapeViewerWindow.IsDisposed)
+                {
+                    var samples = new[] { 0, 0, 2, 4, 8, 8, 8 };
+                    ShapeViewerWindow = new ORE.ShapeViewerWindow(Start.RoutePath, Viewer.Simulator.BasePath, samples[Math.Max(0, Math.Min(samples.Length - 1, Game.Settings.AntiAliasing))],
+                        Viewer.Simulator.TSectionDat, () => TRPFile.ResolveDynamicTrackProfile(Viewer.TRPs, null, false));
+                    ShapeViewerWindow.Modal = show => AskModal(show, "shape viewer folder");
+                    ShapeViewerWindow.Show(GameForm);
+                    if (file == null) ShapeViewerWindow.Start();
+                }
+                if (file != null) ShapeViewerWindow.Open(file);
+                ShapeViewerWindow.Activate();
+            });
+        }
+
+        ORE.RouteCleanupWindow RouteCleanupWindow;
+
+        /// <summary>Tools > Unused and missing files.</summary>
+        void ShowRouteCleanup()
+        {
+            RunGuarded(() =>
+            {
+                if (RouteCleanupWindow == null || RouteCleanupWindow.IsDisposed)
+                {
+                    RouteCleanupWindow = new ORE.RouteCleanupWindow(Start.RoutePath, Viewer.Simulator.BasePath,
+                        () => UnsavedCount > 0 ? "Save first (Ctrl+S): the look reads the files on disk, and " + UnsavedCount + " changes are not in them yet."
+                            : ORE.TileJobs.Count > 0 ? "Tiles are still in the plan view's queue. Wait until it is empty, save, then look again." : null,
+                        show => AskModal(show, "ShowRouteCleanup"), ShowShapeViewer);
+                    RouteCleanupWindow.Show(GameForm);
+                }
+                RouteCleanupWindow.Activate();
+            });
+        }
+
         ORE.TileShiftWindow TileShiftWindow;
 
         /// <summary>Tools > Lift and shift tile.</summary>
@@ -2988,6 +3057,8 @@ namespace Orts.Viewer3D.Processes
                 CreatePlacementPanel();
                 ToolIcons = new ORE.ToolIconBar(GameForm, ChooseTool, RunCommand, () => ORE.Formats.RouteAccess.ReadOnly ? 0 : UnsavedCount) { Visible = ToolIconsItem.Checked };
                 SaveReminder = new ORE.SaveReminderBar(GameForm, () => ORE.Formats.RouteAccess.ReadOnly ? 0 : UnsavedCount, () => Save());
+                // After the reminder: the bar added last is the lowest, so the reminder opens above the status bar.
+                StatusBar = new ORE.PointerBar(GameForm, Viewer) { Visible = StatusBarItem.Checked };
                 StartBackupCleanup(30);
                 CloseHook = new CloseInterceptor(this, GameForm.Handle);
                 TdbSession.StartLoading(Viewer.Simulator);
@@ -3007,6 +3078,7 @@ namespace Orts.Viewer3D.Processes
                 }
                 EscapeHook = new EscapeFilter(this);
                 System.Windows.Forms.Application.AddMessageFilter(EscapeHook);
+                System.Windows.Forms.Application.AddMessageFilter(new ORE.WheelGuard());
                 FirstFrame = false;
             }
             if (Viewer.EditorCamera != null && Viewer.EditorCamera.TogglePositionWindowRequested)
@@ -3046,6 +3118,8 @@ namespace Orts.Viewer3D.Processes
             TdbSession.FlushHistory();
             SaveReminder?.Update();
             ToolIcons?.Update();
+            ORE.EditorLayout.FollowPointer();
+            StatusBar?.Update();
             DebugFrame();
             if (Viewer.EditorCamera != null && Viewer.EditorCamera.ToggleTdbRequested)
             {
@@ -3095,6 +3169,8 @@ namespace Orts.Viewer3D.Processes
 
         /// <summary>Icon bar under the menu: the tool the pointer has.</summary>
         ORE.ToolIconBar ToolIcons;
+        ORE.PointerBar StatusBar;
+        System.Windows.Forms.ToolStripMenuItem StatusBarItem;
         System.Windows.Forms.ToolStripMenuItem ToolIconsItem;
 
         /// <summary>UI thread: Open, Save, Undo, Redo and Settings on the icon bar, the same as in the menus.</summary>

@@ -42,6 +42,7 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-26 20:38 UTC  The log says what the launcher found: window shown, content folder, what is missing, routes, errors that were
 //                         passed over before (testers' logs ended at "Launcher: opening").
+//   2026-12-28 06:36  User: Shape viewer button (ORE-ShapeViewer.exe).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -161,6 +162,14 @@ namespace ORE
         }
 
         void SettingsButton_Click(object sender, EventArgs e) => ShowSettings();
+
+        /// <summary>Its own program: the launcher stays, and the viewer stays when a route is opened.</summary>
+        void ShapeViewerButton_Click(object sender, EventArgs e)
+        {
+            var problem = ShapeViewerProgram.Start(FolderTextBox.Text.Trim(), (RouteCombo.SelectedItem as Route)?.Path);
+            OreLog.Step("Launcher: shape viewer " + (problem ?? "started"));
+            if (problem != null) MessageBox.Show(this, "The shape viewer did not start:\n" + problem, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
 
         void OpenButton_Click(object sender, EventArgs e) => OpenSelectedRoute();
 

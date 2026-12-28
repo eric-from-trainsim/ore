@@ -8,6 +8,7 @@
 //   2026-12-15 17:40 UTC  Added CreateMissingFolders.
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 22:18 UTC  Testers: ORE asked for a Sounds folder in complete content folders. MSTS and Open Rails read the folder Sound; that is what is asked for now.
 
 using System.Collections.Generic;
 using System.IO;
@@ -28,7 +29,7 @@ namespace ORE
             "Global",
             @"Global\Shapes",
             @"Global\Textures",
-            "Sounds",
+            "Sound",
             "Trains",
             @"Trains\Trainset",
             @"Trains\Consists",

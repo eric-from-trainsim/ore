@@ -31,6 +31,7 @@
 //   2026-12-26 03:27 UTC  User: water did not show. Turning water on in a tile without a water level gives it one that shows (same undo step), and a
 //                         message says when the water lies under the ground.
 //   2026-12-27 14:03 UTC  An edit the 3D view can't show is said once, and tried again.
+//   2026-12-27 20:12 UTC  TerrainTileHere: with the pointer over a pane the tile where it was last in the 3D view, not the ground behind the button clicked.
 
 using System;
 using System.Collections.Generic;
@@ -603,10 +604,11 @@ namespace Orts.Viewer3D
             TerrainMessage("New terrain tile " + t?.BaseName + " (heights blended from its neighbours, added to TD\\td_idx.dat on save). Ctrl+S saves.");
         }
 
+        /// <summary>The tile under the pointer (or where it was last over the 3D view), else the camera's.</summary>
         public (int, int) TerrainTileHere()
         {
-            if (TerrainPointerValid) return (MstsTerrainStore.TileOf(TerrainPointerX), MstsTerrainStore.TileOf(TerrainPointerZ));
-            var ground = GroundAtScreen(UserInput.MouseX, UserInput.MouseY);
+            EditorLayout.FollowPointer();
+            var ground = EditorLayout.LastViewPoint is System.Drawing.Point at ? GroundAtScreen(at.X, at.Y) : null;
             if (ground != null) return (MstsTerrainStore.TileOf(ground.Value.TileX * 2048.0 + ground.Value.Location.X), MstsTerrainStore.TileOf(ground.Value.TileZ * 2048.0 + ground.Value.Location.Z));
             var c = Viewer.Camera;
             return (c.TileX, c.TileZ);

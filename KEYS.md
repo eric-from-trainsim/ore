@@ -229,6 +229,21 @@ Change history:
 - 2026-12-27 15:30 UTC  Settings > Services: the addresses of all internet services. Plan view > OpenStreetMap > Download map data.
 - 2026-12-27 15:38 UTC  Canadian HRDEM heights come from Canada's new height files; the old service is closing.
 - 2026-12-27 16:05 UTC  Tile jobs of the plan view: the downloads can go on in a program of their own (ORE-Downloads.exe) after ORE is closed.
+- 2026-12-27 17:57 UTC  Plan view: year of the map texture, four-way arrow on shifted tiles. Status bar with the place under the pointer (View > Status bar).
+- 2026-12-27 18:12 UTC  Lists and number boxes in the panes no longer change with the wheel or the arrow keys by accident.
+- 2026-12-27 18:22 UTC  Packed and binary .w files can be edited; a save writes them as text.
+- 2026-12-27 18:55 UTC  Plan view: no longer locks up when it opens under the pointer with the status bar on.
+- 2026-12-27 19:19 UTC  Save: a progress window while the files of many removed tiles are deleted.
+- 2026-12-27 19:30 UTC  Position window: To tile jumps to a typed tile.
+- 2026-12-27 19:52 UTC  Lift and shift: the list of moved tiles is kept at a save that could not write one of the files.
+- 2026-12-27 20:11 UTC  Map tab: Area starts with the tile under the pointer. Height and Map tabs name that tile.
+- 2026-12-27 20:18 UTC  Settings > Imagery > Imagery service is a list of the saved services.
+- 2026-12-27 20:24 UTC  Plan view: a click on a map line offers to make it a spike path. No new keys.
+- 2026-12-27 21:02 UTC  Lift and shift tile: Find shifted tiles. No new keys.
+- 2026-12-28 04:58 UTC  Tools > Shape viewer, Tools > Unused and missing files.
+- 2026-12-28 06:16 UTC  Shape viewer: track and offsets.
+- 2026-12-28 06:43 UTC  Shape viewer: parts, animations, key bar, ORE-ShapeViewer.exe, log.
+- 2026-12-28 12:43 UTC  Shape viewer: height of the track, wire, Browse, several files in one place.
 
 ## Starting ORE
 
@@ -248,6 +263,7 @@ Change history:
    - **Read-only** (beside Open Route): changes can be tried in the 3D view, nothing is written to the route.
    - **Settings...**: ORE settings (saved in `ORE.ini` beside ORE.exe). They are the same for
      every route. Only the latitude / longitude origin (Route Files tab) belongs to the chosen route and is kept in its `ORE-route.ini`, so it goes with the route folder.
+   - **Shape viewer...**: starts `ORE-ShapeViewer.exe` without opening a route (see Tools > Shape viewer).
    - **Open Route**: opens the 3D viewport.
 
 ## 3D viewport keys
@@ -663,8 +679,9 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 
 - **Tools > Map imagery...** makes an aerial-photo texture for each terrain tile and lays it on the tile's patches. Nothing
   is typed in: each tile's latitude / longitude comes from the MSTS tile grid.
-- **Area**: tile under the pointer, tiles within N m of the track, a rectangle of tiles, or every tile with terrain
-  (default). Only tiles that have terrain get imagery.
+- **Area**: tile under the pointer (default), tiles within N m of the track, a rectangle of tiles, or every tile with
+  terrain; Settings > Imagery > Default area chooses what it starts with, and Imagery service there, a list of the saved services, the service. The tile
+  is named beside the choice; with the pointer over a pane it is the tile where the pointer was last in the 3D view. Only tiles that have terrain get imagery.
 - **Service**: USGS NAIP (public domain, no key), Google Maps (key), Mapbox (key, zoom offset -1), OpenStreetMap (for the
   overlay), Canadian HRDEM (elevation of Canada as a colored picture, no key; with dtm-hillshade instead of dtm in the URL
   it shows shaded relief), or your own: any URL with {lat} {lon} {zoom} {res} (static images), {x} {y} {z} (map tiles) or {xmin} {ymin}
@@ -700,6 +717,9 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   **Microtex grain** off lays the plain picture without that grain, also in Open Rails (a small grey ORE_flat.ace goes into
   TERRTEX). To change imagery already on the ground: tick or untick it, then **Use source** (no download). The starting value
   is in Settings > Imagery.
+- **Status bar** (along the bottom; View > Status bar hides it): the tile, X and Z, latitude and longitude, and the altitude of the ground under the pointer, in the 3D view and in the plan view. X and Z are metres from the middle of the tile. Away from both, the last place stays. The save reminder opens above it.
+- **Wheel and keys over a pane**: the wheel scrolls the pane, also over a list or a number box. A list changes with the wheel only while it is open, a number box only after it was clicked. After a choice from a list, and after a button that starts a job, the keys go to the 3D view again.
+- **Packed and binary .w files** (MSTS wrote its world files that way, also the empty ones): ORE reads them, and the save writes the ones you changed as text. The original goes to the backups. A file with something ORE does not know in it is left alone, and the save says so.
 - **Icon bar** (under the menu; View > Tool icons hides it): **Open**, **Save**, **Undo**, **Redo**, then the tools, and a gear for **Settings** at the right.
   The lit tool is the one the pointer has: select, place, auto-place, rotate; terrain height, samples, patch, materials, holes, water; spike path; consist.
   A click on an icon changes to that tool, a click on the lit one goes back to Select (the spike path's icon only shows its pane). Changing to another
@@ -885,6 +905,11 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 wider than track. Only the part in the window is asked for, once the map has stood still; the top right corner says when it is loading or the server gives no
 answer (asked again after a minute). They follow the route's imagery offset and latitude / longitude origin.
 
+### Marks on the tiles in the plan view
+
+- **Year** at the bottom of a tile: the date of its map texture file in TERRTEX (not the date the picture was taken). Two years, such as 2019-2024, when the tile shows several files. The line under the map has the whole date for the tile under the pointer. Zoom in when no years show.
+- **Four-way arrow** at the top right of a tile: it was moved with Lift and shift tile. The arrow goes away with Finish shifting there, or when the move is undone. The line under the map says how far the tile was moved.
+
 ### Tile jobs in the plan view
 
 **Several tiles at once**: hold **Shift** and draw a box, every tile it touches is selected; hold **Ctrl** and click to select or let go single tiles. Both add to
@@ -922,6 +947,8 @@ Plan view, right-click > **OpenStreetMap (experimental)**. Try it on a copy of a
   The files are kept in `UserData\OpenStreetMap` and used again for a week.
 - **Get a map file** (by hand, when the service does not answer): opens openstreetmap.org's export page in your browser with the map at the tile you clicked. Choose Export there (small areas only).
 - **Open map file (.osm)**: the file you downloaded. Until map data is there, the entries below are grey. The map's railways are drawn violet, its switches as diamonds, its woods green.
+- **Click on a map line**: a small menu offers to make it a spike path. It works on the violet lines and on the lines of the OpenRailwayMap tick; there ORE downloads the tile's map data first and
+  opens the path when it is there. On a switch it offers the dynamic switch too. A click on the route's own track selects it as before.
 - **Spike path along this map line** (right-click on a violet line): the line in that tile becomes spikes, with heights from the ground, smoothed and never steeper than the setting (1.5 %). It joins open track ends it meets. Change the spikes as you like; Apply builds the track. Go on in the next tile.
 - **Existing track**: a map line that runs beside track within 25 m is taken for that track, placed a little off, and nothing is built there. Settings > Track >
   "OpenStreetMap: distance from existing track" changes it; 0 counts only track that lies on the line. A second track or siding close beside is therefore not
@@ -970,7 +997,7 @@ Before anything is written:
 - **File > Save** (Ctrl+S): writes every edited object into its .w file. Only the
   changed lines of those objects are rewritten; the rest of the file is untouched. Before writing, the original is
   copied beside it as `<file>.YYYYMMDD-HHMM.bak` (local time of the save), and the route's .tdb and .rdb are backed
-  up the same way. Compressed/binary .w files are refused with a message.
+  up the same way. Packed and binary .w files are written as text.
 - **File > Open...**: close the route and go back to the launcher (asks to save first).
 - **File > Reopen**: open the same route again where the camera is, abandoning unsaved changes (asks first).
 - **File > Exit**: close ORE (asks to save first). Closing the window does the same.
@@ -1077,7 +1104,7 @@ the Properties header says how many objects are under it. Dynamic track is selec
 
 ### Order of the Tools and right-click menus
 
-- **Tools**: Find object | checks (TDB, route objects, turntables, round-trip) | track (Rebuild TDB, Set grade) | Spike path,
+- **Tools**: Find object, Shape viewer | checks (TDB, route objects, turntables, round-trip, unused and missing files) | track (Rebuild TDB, Set grade) | Spike path,
   Smooth curve, Smooth angle | placing (signals, gantries, consist) | the tile (Lift and shift, Create, Terrain grid, Repair
   drop-outs, Restore all triangles) | Cut and fill, Terrain to track, Import heights, Map imagery | Settings.
 - **Right-click**: Properties and Track items | switch, signal aspect, level crossing | **Track** (select the node, next piece, elevation
@@ -1085,6 +1112,57 @@ the Properties header says how many objects are under it. Dynamic track is selec
   switch, Make switch one object, Track profile | Align, Rotate 90, **Position and rotation** (copy and paste), Animate |
   Pick for placement, favorites | **Here**, the ground under the pointer (Paint, Add sound source, Posts at intervals,
   Measure, Save current location) | Delete. What does not fit the clicked object is not shown.
+
+### Tools > Shape viewer...
+
+A window of its own that shows shapes (`.s`), engines and wagons (`.eng`, `.wag`) and consists (`.con`) from any folder. The list on
+the left goes anywhere: **Browse...**, **Up** or Backspace, or a folder typed in the box.
+Click a file to show it; Ctrl or Shift click shows several, **Keep the shown ones and add** also takes files of other folders. They
+stand in one place, or side by side when you choose that. An entry of the Objects tab opens there too: right-click > **Show in the shape viewer**, or
+double-click its picture.
+
+- **Left drag**: orbit. **Wheel**: zoom (Shift faster, Ctrl slower).
+- **Right or middle drag, Shift + left drag**: move the focal point, the place the view turns round. **Double-click on the model**
+  puts it there.
+- **Arrow keys**: orbit; with Shift they move the focal point. **PgUp / PgDn** or **+ / -**: zoom. **F** or **Home**: everything in view.
+- Buttons for the views from six sides, the texture version (season, night), the detail level, grid, wireframe, back faces, light and
+  background. Below the picture: size, triangles, texture files and what is missing.
+- **Track**: none, **Dynamic track** (with the track profile of the route), or the **Track shape** named in Settings > Track > Shape
+  viewer track shape. It is repeated until it is as long as the model. Another one: right-click a straight track shape in the list >
+  **Use as the track shape**. The track lies 0.3 m lower than the model, so the top of its rails is height 0 of the model.
+- **Wire**: an overhead wire above the model, with its height beside it (also Settings > Track > Shape viewer wire height, 6 m at first).
+  The height counts from the foot of the track, as OverheadWireHeight in the route's `.trk` file.
+- **More shapes**: right-click a file in the list > **Add to the shown shapes**. The pane on the right then has a slider and a number for
+  the offset of each one: **Side** (+ to the right of the model), **Up**, **Along** (+ forward). The track stays where it is when a
+  shape is moved. A new shape starts with all its offsets at 0. **Remove** takes one out. Choosing **Side by side** or **In one place** again puts them all back.
+- **Animations** are below the offsets, one line for each: **Off** (at rest), **On** (goes to its other end and stays there; wheels keep
+  turning) or **Loop** (over and over), with a slider and a number for the speed in percent (100 = as Open Rails plays it).
+- **Parts**: a tree of the files, their shapes, the named parts and the textures of each part. Untick one to take it out of the picture;
+  what hangs on a part goes with it. Under **Textures** a texture is switched off everywhere in the shape: its faces are then plain, or
+  not drawn (**Texture off**). A chosen entry gets a box in the picture. Right-click: **Show only this**, **Everything on**, **Expand
+  all below**. **All on** brings everything back. The detail level that is shown is the one in the tree.
+- **Bar at the bottom**: a button for each moving part that Open Rails works with a key (pantographs 1 to 4, doors, windows, mirrors,
+  wipers, bell, items 1 and 2, unloading, hand brake, brakes), with the key from your Open Rails settings; **Wheels** has none. The keys
+  work while the picture has the focus. A button is grey when nothing shown has such a part.
+- **By itself**: `ORE-ShapeViewer.exe` in ORE's folder, or **Shape viewer...** on the launcher. It takes the content folder and route chosen
+  last in the launcher, and a file dropped on it or given behind its name is shown. No route is opened and nothing is written to one.
+- **Log**: `ORE-ShapeViewer.txt` in the log folder (button **Log**) lists errors and warnings of the shapes, engines, wagons and consists
+  that were shown, each once per start: files that can't be read, missing shapes, engines, wagons and textures.
+
+### Tools > Unused and missing files...
+
+Reads the saved files of the route, from the .trk to the .w files, shapes, tiles, sounds, activities, services, paths and consists.
+Save first; nothing is changed by the look.
+
+- **Not used**: files that showing and playing the route, activities included, does not need, by kind: ORE backups and other backups,
+  heights and maps in TILES whose .t file is gone, tiles without a .w file, map pictures and ground textures in TERRTEX that no tile uses,
+  shapes that are not placed, textures, sounds, environments, services and traffic, paths, a second .ace beside a used .dds, files only
+  the editor's library names, and other files. Nothing is ticked at first. Tick a kind or single files (Space ticks the selected ones).
+- **Move ticked files...** puts them in a new folder outside the route, with their subfolders. To undo it, copy them back.
+  **Delete ticked files...** deletes them for good, without backups. Moving first and running the route is the safer way.
+- **Missing**: files the route asks for that are not there, with the files that ask for them. They are written to the log too.
+- Double-click a shape to see it in the shape viewer, another file to see it in its folder. **Save list...** writes both lists as text.
+- When a file of the route can't be read, a line in bold says so: files that only it uses are then listed as not used.
 
 ### Tools > Lift and shift tile...
 
@@ -1109,6 +1187,9 @@ signals, forests and sounds, and its places in the track and road databases.
   tells how many there are.
 - These stay in their .w file and still move once: signals, platforms and other objects with track items, sounds, turntables.
 - A new object placed in a tile that is still to be shifted moves with that tile.
+- **Find shifted tiles**: for tiles that are missing in the list. Compares the .w files saved in the last days (2 to start with) with their
+  backups; a tile whose objects nearly all moved by the same distance was shifted. It shows what it found and asks before it adds them.
+  No object is moved. It needs the backups; tiles that were finished are found too.
 - **Finish shifting...**: after the last tile, its save and the joint repair. Takes the marks off and empties the list.
 - **Not moved**: terrain and its textures, paths (.pat), activities, the start position in the .trk, markers, consists placed in
   ORE, and the start and end points of telegraph pole lines. Not while a spike path is being edited.
@@ -1145,6 +1226,8 @@ None of these has a key; they are menu items.
   Save or undo changes first. The files replaced are kept as new backups, and the route reopens.
 - **View > Show location flags (pink)**: shows or hides the named flags at the places of the route's .mkr and .kml files.
   ORE remembers the choice.
+- **Position window (F5) > To tile**: type a tile's X and Z (-12308 14105, with or without a comma), then Enter or
+  Jump. The camera goes to the middle of the tile.
 - **Position window (F5) > Place**: type latitude longitude (36.0123 -106.0456), or tile x z and metres in the tile
   (-12308 14105 250 -430; "tile" in front for small numbers), then Enter or Jump.
 - **Edit window (F2)**, table under the boxes: shadow, terrain object, collision and detail level of an object; width and
@@ -1253,6 +1336,7 @@ items / active minutes (0 = off).
 - **Delete backups older than (days)** (30, 0 = never) and **Ask before deleting backups** (on): when a route is opened, ORE
   asks about its older backups, once in 30 days for each route. With the tick off they are deleted in the background.
 - **File > Clean up backups...** shows count and size and deletes at once. The newest backup of every file is always kept.
+  Tools > Unused and missing files lists them one by one, the newest ones too.
 - **Settings > General > Log level**: *minimal* = ORE's own steps and errors, no warnings (F10 still lists them);
   *normal* = warnings too; *debug* = also settings in use, keys, menu clicks, edits, selections, track database states,
   dialogs, files written, slow frames, memory and every exception, marked `[debug ...]` in the same log.
@@ -1311,7 +1395,7 @@ items / active minutes (0 = off).
 - **Position (F5)** (top left), compact: **Pointer** = x / y / z and tile of the ground
   under the mouse (captions above the boxes); **Geo** = its latitude / longitude; **View** = camera heading, pitch,
   camera snap. Boxes can be selected and copied. **Go to**: one list with the path starts ("Path: ...") and the
-  stations, platforms and sidings, plus **Jump**. **Saved**: the saved locations, plus **Jump**. Closing it only
+  stations, platforms and sidings, plus **Jump**. **To tile**: a typed tile. **Saved**: the saved locations, plus **Jump**. Closing it only
   hides it.
 - **Warnings (F10)**: every warning and error since ORE started, grouped by kind with counts (numbers shown as #).
   Open a group to see each different message once (xN = repeated). Click a message to move the camera to its
@@ -1320,7 +1404,7 @@ items / active minutes (0 = off).
 
 ## Files
 
-- Program folder: `ORE.exe`, `ORE-Downloads.exe` (tile downloads after ORE is closed), `INSTALL.txt`, `Reference\` (this file and the beta test script), `Libraries\` (everything
+- Program folder: `ORE.exe`, `ORE-Downloads.exe` (tile downloads after ORE is closed), `ORE-ShapeViewer.exe` (the shape viewer by itself), `INSTALL.txt`, `Reference\` (this file and the beta test script), `Libraries\` (everything
   the program needs, nothing to change there) and
   `UserData\` (everything ORE writes for you: settings, map services and keys, logs, downloads). Keep `UserData` when
   you update. Files of earlier versions in %AppData%\Open Rails\ORE and an ORE.ini beside ORE.exe are moved there at

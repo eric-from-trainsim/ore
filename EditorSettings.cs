@@ -19,6 +19,7 @@
 //   2026-12-23 18:34 UTC  The age type went: the backup age is a number of days (user).
 //   2026-12-23 22:36 UTC  User: libraries in a subfolder; program files are looked for there (ProgramFolders).
 //   2026-12-26 17:11 UTC  User: no route-specific settings. The route overrides are gone; every setting comes from ORE.ini.
+//   2026-12-28 06:36 UTC  Save(key) writes a single setting (shape viewer in a program of its own).
 
 using System;
 using System.Collections.Generic;
@@ -238,6 +239,13 @@ namespace ORE
         /// read back from the file with a fresh Open Rails INI store; if any did not stick an IOException
         /// lists them, so a failed save is never silent.
         /// </summary>
+        /// <summary>Writes one setting only: another ORE program may have changed the others since this one read them.</summary>
+        public void Save(string key)
+        {
+            OreSettings.EnsureFileExists();
+            foreach (var definition in Definitions.Where(d => d.Key.Equals(key, StringComparison.OrdinalIgnoreCase))) Stores[definition.Section].Save(definition.Key);
+        }
+
         public void Save()
         {
             OreSettings.EnsureFileExists();

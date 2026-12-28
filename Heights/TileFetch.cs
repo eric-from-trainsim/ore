@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-27 16:00 UTC  Created from TileJobs.PrepareHeights: gets the height files of one tile. Used by the plan view's queue and by
 //                         the download program that goes on after ORE is closed.
+//   2026-12-28 06:02 UTC  Notes of the downloader (tries again) can go to a log.
 
 using System;
 using System.Collections.Generic;
@@ -26,10 +27,10 @@ namespace ORE.Heights
         /// <summary>Downloads the height files a tile still needs into the library's first folder. True when files came in.
         /// What did not work goes into troubles.</summary>
         public static bool Heights(int x, int z, IEnumerable<DownloadKind> kinds, double lidarMetres, HeightLibrary library, Action<string> step, Action<double> progress,
-            List<string> troubles, CancellationToken cancel)
+            List<string> troubles, CancellationToken cancel, Action<string> log = null)
         {
             var got = false;
-            using (var loader = new HeightDownloader(library.Folders[0]))
+            using (var loader = new HeightDownloader(library.Folders[0]) { Log = log ?? (_ => { }) })
                 foreach (var kind in kinds)
                 {
                     cancel.ThrowIfCancellationRequested();

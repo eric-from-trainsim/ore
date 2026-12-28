@@ -17,6 +17,7 @@
 //   2026-12-23 22:56 UTC  SettingsChanged: values changed in Settings show here at once.
 //   2026-12-23 23:09 UTC  Tick "Repair drop-outs and spikes" (on; Settings > Terrain).
 //   2026-12-27 04:37 UTC  Choice: the settings shown, for the tile jobs of the plan view; one waits for the other.
+//   2026-12-27 20:12 UTC  The tile under the pointer is named beside the choice.
 
 using System;
 using System.Collections.Generic;
@@ -68,6 +69,7 @@ namespace ORE
             var area = new GroupBox { Text = "Area", Dock = DockStyle.Fill, AutoSize = true };
             var af = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
             rbHere = new RadioButton { Text = "Tile under the pointer", AutoSize = true };
+            ToolTabs.FollowTile(rbHere, hereTile);
             var trackRow = Row();
             rbTrack = new RadioButton { Text = "Tiles within", AutoSize = true, Checked = true };
             numTrack = Num(0, 20000, (decimal)Math.Max(0, set.GetFloat("terrainImportTrackArea", 1000f)), 0, 70);

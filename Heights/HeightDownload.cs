@@ -23,6 +23,9 @@
 //                         one file per route tile; tiles the mosaic does not cover are found first with a coarse request.
 //   2026-12-27 15:25 UTC  User: the services' addresses are settings (Settings > Services, ServiceAddresses.cs), with the keywords of the imagery services.
 //   2026-12-27 15:36 UTC  User: Canadian HRDEM heights from the files that replace the coverage service (it refuses requests and closes on 2027-04-01): the search service names the file for a tile, CloudTiff.cs reads the tile's part of it.
+//   2026-12-28 06:02 UTC  User: one file in five hours. A dead connection held the download forever and Stop did not end it: every read now has a time
+//                         //                         limit (Silence), is tried three times and can be stopped. LIDAR pieces come six at a time. A project without
+//                         //                         points over a tile is remembered and no longer counts as a problem of the tile.
 
 using System;
 using System.Collections.Generic;
@@ -33,6 +36,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using laszip.net;
 using ORE.Geo;
 using ORE.Imagery;
@@ -284,24 +288,68 @@ namespace ORE.Heights
             Replace(item.Target);
         }
 
-        /// <summary>Part of a file. A server that would send the whole file is refused: these have hundreds of GB.</summary>
-        byte[] FetchPart(string url, long from, int length, CancellationToken ct)
+        /// <summary>A server that sends nothing for this long is given up. Without it a dead connection (the computer slept, the line
+        /// was cut) holds the download forever: HttpClient's own time limit ends when the answer begins.</summary>
+        public static TimeSpan Silence = TimeSpan.FromSeconds(60);
+        /// <summary>Pauses before the next tries of one file.</summary>
+        public static TimeSpan[] Again = { TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10) };
+        /// <summary>LIDAR pieces fetched at the same time.</summary>
+        const int AtOnce = 6;
+
+        /// <summary>One file or a part of one, tried again after a dead or cut line and after a busy server. Stop works at any moment.</summary>
+        async Task<byte[]> FetchAsync(string url, (long From, int Length)? part, Action<double> progress, CancellationToken ct)
         {
-            for (var again = 0; ; again++)
-                try
-                {
-                    using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+            for (var tries = 0; ; tries++)
+            {
+                string problem;
+                using (var silence = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                    try
                     {
-                        request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(from, from + length - 1);
-                        using (var resp = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).GetAwaiter().GetResult())
+                        silence.CancelAfter(Silence);
+                        using (var request = new HttpRequestMessage(HttpMethod.Get, url))
                         {
-                            if (resp.StatusCode != System.Net.HttpStatusCode.PartialContent) throw new InvalidDataException(resp.IsSuccessStatusCode ? "the server does not send parts of " + url : $"{(int)resp.StatusCode} {resp.ReasonPhrase} for {url}");
-                            return resp.Content.ReadAsByteArrayAsync(ct).GetAwaiter().GetResult();
+                            if (part != null) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(part.Value.From, part.Value.From + part.Value.Length - 1);
+                            using (var resp = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, silence.Token).ConfigureAwait(false))
+                            {
+                                if (part != null && resp.IsSuccessStatusCode && resp.StatusCode != System.Net.HttpStatusCode.PartialContent) throw new InvalidDataException("the server does not send parts of " + url);
+                                if (!resp.IsSuccessStatusCode)
+                                {
+                                    problem = $"{(int)resp.StatusCode} {resp.ReasonPhrase} for {url}";
+                                    if ((int)resp.StatusCode < 500 && (int)resp.StatusCode != 429 && (int)resp.StatusCode != 408) throw new InvalidDataException(problem);
+                                    throw new IOException(problem);
+                                }
+                                long total = resp.Content.Headers.ContentLength ?? -1;
+                                using (var s = await resp.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                                using (var ms = new MemoryStream())
+                                {
+                                    var buf = new byte[81920];
+                                    while (true)
+                                    {
+                                        silence.CancelAfter(Silence);
+                                        var n = await s.ReadAsync(buf, 0, buf.Length, silence.Token).ConfigureAwait(false);
+                                        if (n == 0) break;
+                                        ms.Write(buf, 0, n);
+                                        if (total > 0) progress?.Invoke(ms.Length / (double)total);
+                                    }
+                                    return ms.ToArray();
+                                }
+                            }
                         }
                     }
-                }
-                catch (Exception ex) when (again < 2 && !ct.IsCancellationRequested && (ex is HttpRequestException || ex is IOException && !(ex is InvalidDataException))) { Thread.Sleep(1000 * (again + 1)); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (OperationCanceledException) { problem = "the server sent nothing for " + Silence.TotalSeconds.ToString("0", CultureInfo.InvariantCulture) + " s: " + url; }
+                    catch (InvalidDataException) { throw; }
+                    catch (Exception ex) when (ex is IOException || ex is HttpRequestException) { problem = ex.Message; }
+                if (tries >= Again.Length) throw new IOException(problem);
+                Log("Trying again: " + problem);
+                await Task.Delay(Again[tries], ct).ConfigureAwait(false);
+            }
         }
+
+        byte[] Fetch(string url, Action<double> progress, CancellationToken ct) => Task.Run(() => FetchAsync(url, null, progress, ct)).GetAwaiter().GetResult();
+
+        /// <summary>Part of a file. A server that would send the whole file is refused: these have hundreds of GB.</summary>
+        byte[] FetchPart(string url, long from, int length, CancellationToken ct) => Task.Run(() => FetchAsync(url, (from, length), null, ct)).GetAwaiter().GetResult();
 
         static void CheckTiff(byte[] data)
         {
@@ -314,7 +362,7 @@ namespace ORE.Heights
         sealed class LidarProject { public string Name = "", Url = ""; public GeoBox Box; public List<List<(double, double)>> Rings = new List<List<(double, double)>>(); }
         List<LidarProject> projects;
 
-        List<LidarProject> LidarProjects()
+        List<LidarProject> LidarProjects(CancellationToken ct = default)
         {
             if (projects != null) return projects;
             string path = Path.Combine(Folder, "LIDAR", "resources.geojson");
@@ -322,8 +370,8 @@ namespace ORE.Heights
             {
                 Log("Downloading the USGS LIDAR project index");
                 Directory.CreateDirectory(Path.GetDirectoryName(path));
-                try { File.WriteAllBytes(path + ".tmp", http.GetByteArrayAsync(ServiceAddresses.Get(ServiceAddresses.Lidar)).GetAwaiter().GetResult()); File.Copy(path + ".tmp", path, true); File.Delete(path + ".tmp"); }
-                catch (Exception ex) { if (!File.Exists(path)) throw new IOException("LIDAR project index not available: " + ex.Message); }
+                try { File.WriteAllBytes(path + ".tmp", Fetch(ServiceAddresses.Get(ServiceAddresses.Lidar), null, ct)); File.Copy(path + ".tmp", path, true); File.Delete(path + ".tmp"); }
+                catch (Exception ex) when (!ct.IsCancellationRequested) { if (!File.Exists(path)) throw new IOException("LIDAR project index not available: " + ex.Message); }
             }
             var list = new List<LidarProject>();
             using (var doc = JsonDocument.Parse(File.ReadAllBytes(path)))
@@ -362,11 +410,11 @@ namespace ORE.Heights
         }
 
         /// <summary>LIDAR projects whose outline touches the tile.</summary>
-        public List<(string Name, string EptUrl)> LidarProjectsFor(int tileX, int tileZ)
+        public List<(string Name, string EptUrl)> LidarProjectsFor(int tileX, int tileZ, CancellationToken ct = default)
         {
             var b = TileBox(tileX, tileZ);
             var res = new List<(string, string)>();
-            foreach (var p in LidarProjects())
+            foreach (var p in LidarProjects(ct))
             {
                 if (!p.Box.Intersects(b)) continue;
                 bool hit = false;
@@ -378,18 +426,22 @@ namespace ORE.Heights
             return res;
         }
 
+        /// <summary>Beside the name of a LIDAR grid: this project was fetched and has no points over the tile, so it is not asked again.</summary>
+        const string Empty = ".empty";
+
         IEnumerable<DownloadItem> PlanLidar(List<(int X, int Z)> tiles, double metres, CancellationToken ct)
         {
             foreach (var t in tiles)
             {
                 if (ct.IsCancellationRequested) yield break;
-                var found = LidarProjectsFor(t.X, t.Z);
+                var found = LidarProjectsFor(t.X, t.Z, ct);
                 foreach (var (name, url) in found)
                 {
                     string target = Path.Combine(Folder, "LIDAR", string.Format(CultureInfo.InvariantCulture, "{0}_{1}_{2}_{3:0.#}m{4}.oregrid", name, t.X, t.Z, metres, ImageryOffset.FileTag));
-                    if (File.Exists(target)) continue;
+                    if (File.Exists(target) || File.Exists(target + Empty)) continue;
                     DownloadItem item = null;
-                    try { item = PlanEpt(name, url, t.X, t.Z, metres); }
+                    try { item = PlanEpt(name, url, t.X, t.Z, metres, ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                     catch (Exception ex) { Log($"LIDAR {name}: {ex.Message}"); }
                     if (item == null || item.EptNodes.Count == 0) continue;
                     item.Target = target;
@@ -401,21 +453,21 @@ namespace ORE.Heights
         readonly Dictionary<string, JsonDocument> eptInfo = new Dictionary<string, JsonDocument>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, Dictionary<string, long>> hierarchy = new Dictionary<string, Dictionary<string, long>>(StringComparer.OrdinalIgnoreCase);
 
-        Dictionary<string, long> Hierarchy(string baseUrl, string key)
+        Dictionary<string, long> Hierarchy(string baseUrl, string key, CancellationToken ct)
         {
             string url = baseUrl + "ept-hierarchy/" + key + ".json";
             if (hierarchy.TryGetValue(url, out var h)) return h;
             h = new Dictionary<string, long>();
-            using (var doc = JsonDocument.Parse(http.GetByteArrayAsync(url).GetAwaiter().GetResult()))
+            using (var doc = JsonDocument.Parse(Fetch(url, null, ct)))
                 foreach (var p in doc.RootElement.EnumerateObject()) h[p.Name] = p.Value.GetInt64();
             return hierarchy[url] = h;
         }
 
-        public DownloadItem PlanEpt(string name, string eptJsonUrl, int tileX, int tileZ, double metres)
+        public DownloadItem PlanEpt(string name, string eptJsonUrl, int tileX, int tileZ, double metres, CancellationToken ct = default)
         {
             string baseUrl = eptJsonUrl.Substring(0, eptJsonUrl.LastIndexOf('/') + 1);
             if (!eptInfo.TryGetValue(eptJsonUrl, out var info))
-                eptInfo[eptJsonUrl] = info = JsonDocument.Parse(http.GetByteArrayAsync(eptJsonUrl).GetAwaiter().GetResult());
+                eptInfo[eptJsonUrl] = info = JsonDocument.Parse(Fetch(eptJsonUrl, null, ct));
             var root = info.RootElement;
             var cube = root.GetProperty("bounds").EnumerateArray().Select(e => e.GetDouble()).ToArray();
             int span = root.GetProperty("span").GetInt32();
@@ -437,7 +489,7 @@ namespace ORE.Heights
             long points = 0;
             void Walk(string hkey, int d, int x, int y, int z)
             {
-                var h = Hierarchy(baseUrl, hkey);
+                var h = Hierarchy(baseUrl, hkey, ct);
                 string key = $"{d}-{x}-{y}-{z}";
                 if (!h.TryGetValue(key, out long n)) return;
                 double w = (cube[3] - cube[0]) / (1 << d);
@@ -500,28 +552,6 @@ namespace ORE.Heights
             File.Move(target + ".tmp", target);
         }
 
-        byte[] Fetch(string url, Action<double> progress, CancellationToken ct)
-        {
-            using (var resp = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).GetAwaiter().GetResult())
-            {
-                if (!resp.IsSuccessStatusCode) throw new IOException($"{(int)resp.StatusCode} {resp.ReasonPhrase} for {url}");
-                long total = resp.Content.Headers.ContentLength ?? -1;
-                using (var s = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
-                using (var ms = new MemoryStream())
-                {
-                    var buf = new byte[81920];
-                    int n;
-                    while ((n = s.Read(buf, 0, buf.Length)) > 0)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        ms.Write(buf, 0, n);
-                        if (total > 0) progress?.Invoke(ms.Length / (double)total);
-                    }
-                    return ms.ToArray();
-                }
-            }
-        }
-
         void RunLidar(DownloadItem item, Action<double> progress, CancellationToken ct)
         {
             var crs = Crs.FromEpsg(item.EptSrs, out string err) ?? throw new InvalidDataException(err);
@@ -531,31 +561,57 @@ namespace ORE.Heights
             var box = item.EptBox;
             var g = new LidarGridder(box[0], box[1], box[2], box[3], step);
             int done = 0;
-            foreach (var key in item.EptNodes)
+            // The next pieces are on their way while one is read; they are used in their order, so the grid is always the same.
+            var coming = new Queue<Task<byte[]>>();
+            int asked = 0;
+            using (var ours = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                ct.ThrowIfCancellationRequested();
-                var data = Fetch(item.EptBase + "ept-data/" + key + ".laz", null, ct);
-                var las = new laszip_dll();
-                bool compressed = false;
-                if (las.laszip_open_reader(new MemoryStream(data), ref compressed, false) != 0) throw new InvalidDataException("EPT piece " + key + ": " + las.laszip_get_error());
                 try
                 {
-                    var h = las.header;
-                    long count = h.number_of_point_records != 0 ? h.number_of_point_records : (long)h.extended_number_of_point_records;
-                    bool ext = h.point_data_format >= 6;
-                    var xyz = new double[3];
-                    for (long i = 0; i < count; i++)
+                    foreach (var key in item.EptNodes)
                     {
-                        if (las.laszip_read_point() != 0) break;
-                        las.laszip_get_coordinates(xyz);
-                        var p = las.point;
-                        g.Add(new LidarPoint { X = xyz[0], Y = xyz[1], Z = xyz[2], Class = ext ? p.extended_classification : (byte)(p.classification & 31) });
+                        ct.ThrowIfCancellationRequested();
+                        while (coming.Count < AtOnce && asked < item.EptNodes.Count)
+                        {
+                            var url = item.EptBase + "ept-data/" + item.EptNodes[asked++] + ".laz";
+                            coming.Enqueue(Task.Run(() => FetchAsync(url, null, null, ours.Token)));
+                        }
+                        var data = coming.Dequeue().GetAwaiter().GetResult();
+                        var las = new laszip_dll();
+                        bool compressed = false;
+                        if (las.laszip_open_reader(new MemoryStream(data), ref compressed, false) != 0) throw new InvalidDataException("EPT piece " + key + ": " + las.laszip_get_error());
+                        try
+                        {
+                            var h = las.header;
+                            long count = h.number_of_point_records != 0 ? h.number_of_point_records : (long)h.extended_number_of_point_records;
+                            bool ext = h.point_data_format >= 6;
+                            var xyz = new double[3];
+                            for (long i = 0; i < count; i++)
+                            {
+                                if (las.laszip_read_point() != 0) break;
+                                las.laszip_get_coordinates(xyz);
+                                var p = las.point;
+                                g.Add(new LidarPoint { X = xyz[0], Y = xyz[1], Z = xyz[2], Class = ext ? p.extended_classification : (byte)(p.classification & 31) });
+                            }
+                        }
+                        finally { las.laszip_close_reader(); }
+                        progress?.Invoke(++done / (double)item.EptNodes.Count);
                     }
                 }
-                finally { las.laszip_close_reader(); }
-                progress?.Invoke(++done / (double)item.EptNodes.Count);
+                finally
+                {
+                    // After an error or Stop: nothing goes on behind the back, and no error is left unseen.
+                    ours.Cancel();
+                    try { Task.WaitAll(coming.ToArray()); } catch (AggregateException) { }
+                }
             }
-            if (g.GroundPoints + g.OtherPoints == 0) throw new InvalidDataException("no LIDAR points over this tile");
+            if (g.GroundPoints + g.OtherPoints == 0)
+            {
+                // The project's outline is wider than its points. Not a problem of the tile: other projects or services have its heights.
+                File.WriteAllText(item.Target + Empty, "no LIDAR points over this tile");
+                Log(item.Description + ": no LIDAR points over this tile");
+                return;
+            }
             var grid = g.Finish();
             string name = Path.GetFileNameWithoutExtension(item.Target);
             var mg = new MemoryGrid(name, crs, "EPSG:" + item.EptSrs, g.W, g.H, g.X0, g.Y0, step, -step, grid, 1) { Lidar = true };

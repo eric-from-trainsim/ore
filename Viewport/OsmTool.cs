@@ -15,6 +15,7 @@
 //   2026-12-27 14:03 UTC  User: no way seen to use it on a tile. The entries are in the menu before a map file is open (greyed, the tip says why), and one opens openstreetmap.org's export page at the tile.
 //   2026-12-27 14:12 UTC  User: map track beside track that is there may only be placed a little off: a line within 25 m of it counts as laid (setting osmTrackBuffer); track is led over to a map line beside it.
 //   2026-12-27 15:05 UTC  User: is there no service to pull the map file from? Download map data for the tile or the selected tiles (Osm/OsmDownload.cs), opened at once.
+//   2026-12-27 20:19 UTC  User: a click on a map line in the plan view offers to make it a spike path (Offer). On an OpenRailwayMap line without map data it is downloaded first, then the path opens (StartWanted).
 
 using System;
 using System.Collections.Generic;
@@ -50,11 +51,12 @@ namespace ORE
         public static Action<string, bool> Tell = (text, warning) => { };
         public const string Credit = "Map data \u00a9 OpenStreetMap contributors";
 
-        public static void Reset() { loading?.Cancel(); loading = null; turn++; File = null; Tracks = null; Busy = false; made = null; }
+        public static void Reset() { loading?.Cancel(); loading = null; wanted = null; turn++; File = null; Tracks = null; Busy = false; made = null; }
 
         /// <summary>Read a file in the background; Tick takes it over.</summary>
         public static void Open(string path)
         {
+            wanted = null;
             var mine = ++turn; Busy = true;
             Task.Run(() =>
             {
@@ -66,7 +68,7 @@ namespace ORE
         /// <summary>Download the map data of the tiles in the background and read it; Tick takes it over. A map file that is open stays until then.</summary>
         public static void Download(IList<(int X, int Z)> tiles)
         {
-            loading?.Cancel();
+            loading?.Cancel(); wanted = null;
             var mine = ++turn; Busy = true;
             var stop = loading = new CancellationTokenSource();
             var service = ServiceAddresses.Get(ServiceAddresses.OsmData); var folder = Path.Combine(ProgramFolders.UserData, "OpenStreetMap");
@@ -85,7 +87,7 @@ namespace ORE
         }
 
         /// <summary>Stop a download; a map file that is open stays.</summary>
-        static void StopDownload() { loading?.Cancel(); loading = null; turn++; Busy = false; made = null; Tell("Download of map data stopped.", false); }
+        static void StopDownload() { loading?.Cancel(); loading = null; wanted = null; turn++; Busy = false; made = null; Tell("Download of map data stopped.", false); }
 
         /// <summary>True when a file was taken over.</summary>
         public static bool Tick()
@@ -95,7 +97,7 @@ namespace ORE
             made = null;
             if (ready.Turn != turn) return false;
             Busy = false; var download = loading != null; loading = null;
-            if (ready.Problem != null) { Tell((download ? "Map data not downloaded: " : "Map file not read: ") + ready.Problem, true); return true; }
+            if (ready.Problem != null) { wanted = null; Tell((download ? "Map data not downloaded: " : "Map file not read: ") + ready.Problem, true); return true; }
             File = ready.File; Tracks = ready.Tracks;
             Tell(string.Format(CultureInfo.InvariantCulture, "Map file read: {0} railway lines with {1} switches, {2} woods. Its data is under the Open Database License (OpenStreetMap contributors).",
                 Tracks.Tracks.Count, Tracks.Switches.Count, File.Areas.Count(a => a.Kind == OsmKind.Wood)) + ready.Note, false);
@@ -139,9 +141,9 @@ namespace ORE
                 menu.DropDownItems.Add(item);
             }
             void Say((bool Ok, string Text) result) => Tell(result.Text, !result.Ok);
-            var wanted = tiles != null && tiles.Count > 1 ? tiles.ToList() : new List<(int X, int Z)> { (at.TileX, at.TileZ) };
+            var chosen = tiles != null && tiles.Count > 1 ? tiles.ToList() : new List<(int X, int Z)> { (at.TileX, at.TileZ) };
             if (Downloading) Item("Stop downloading map data", StopDownload);
-            else Item(wanted.Count > 1 ? "Download map data for these " + wanted.Count + " tiles" : "Download map data for this tile", () => Download(wanted), !Busy && OsmDownload.TilesIn(wanted) <= OsmDownload.MostTiles,
+            else Item(chosen.Count > 1 ? "Download map data for these " + chosen.Count + " tiles" : "Download map data for this tile", () => Download(chosen), !Busy && OsmDownload.TilesIn(chosen) <= OsmDownload.MostTiles,
                 "Railways, roads, water, woods and buildings from the service in Settings > Services, opened here at once. " + OsmDownload.MostTiles + " tiles at most, counted over the box around the selected ones.");
             Item(Busy && !Downloading ? "Reading the map file..." : "Open map file (.osm)...", () =>
             {
@@ -164,6 +166,64 @@ namespace ORE
                 none + "Forest objects over the map's woods, with random entries of the route's forests.dat, clear of track, roads, water and buildings. One undo step for a tile.");
             menu.DropDownItems.Add(new ToolStripSeparator());
             Item("Close map file", Reset, File != null);
+            return menu;
+        }
+
+        /// <summary>A place on a line whose map data is on its way: it becomes a spike path once the data is there.</summary>
+        static MapPoint? wanted;
+
+        /// <summary>After Tick took map data over: the spike path that was asked for before the data was there.</summary>
+        public static void StartWanted(ObjectSelection selection, Action<MapPoint> look)
+        {
+            if (wanted == null || Tracks == null || Busy) return;
+            var at = wanted.Value; wanted = null;
+            // OpenRailwayMap's lines are read from pictures and lie a few metres off the data.
+            var line = Tracks.At(at, 40);
+            if (line == null) { Tell("The map data has no railway in use at the place you clicked.", true); return; }
+            StartPath(selection, line.Value.Track, line.Value.Index, look);
+        }
+
+        static void StartPath(ObjectSelection selection, OsmTrack track, int index, Action<MapPoint> look)
+        {
+            var (ok, text) = selection.StartOsmPath(track, index);
+            Tell(text, !ok);
+            if (ok) look(track.Line.Points[index]);
+        }
+
+        /// <summary>
+        /// The menu for a click on a map line, null when there is none within metres. onRailwayMap = the click is on a line of OpenRailwayMap.
+        /// under = the object at the same place, which the click would have selected, with what selects it.
+        /// </summary>
+        public static ContextMenuStrip Offer(ObjectSelection selection, MapPoint at, double metres, bool onRailwayMap, Action<MapPoint> look, Action redraw, string under, Action select)
+        {
+            if (!On || RouteAccess.ReadOnly) return null;
+            var line = Tracks?.At(at, metres);
+            var point = Tracks?.Switches.OrderBy(s => s.At.DistanceTo(at)).FirstOrDefault(s => s.At.DistanceTo(at) < metres);
+            if (line == null && !onRailwayMap) return null;
+            var menu = new ContextMenuStrip();
+            var editing = SpikeTool.Running;
+            void Item(string text, Action action, bool on, string tip)
+            {
+                var item = new ToolStripMenuItem(text) { Enabled = on, ToolTipText = tip };
+                item.Click += (s, e) =>
+                {
+                    try { action(); }
+                    catch (Exception error) { Trace.TraceWarning("ORE OpenStreetMap: {0}", error); Tell("OpenStreetMap: " + error.Message, true); }
+                    redraw();
+                };
+                menu.Items.Add(item);
+            }
+            menu.Items.Add(new ToolStripMenuItem(editing ? "Apply or cancel the open spike path first" : line != null && line.Value.Track.Name.Length > 0 ? line.Value.Track.Name : "Map line") { Enabled = false });
+            if (line != null)
+                Item("Make this line a spike path", () => StartPath(selection, line.Value.Track, line.Value.Index, look), !editing,
+                    "The line in this tile as spikes, on the ground's heights. Change them as you like, then Apply builds the track.");
+            else
+                Item(Busy ? "Map data is being read..." : "Make this line a spike path (downloads the tile's map data)", () => { Download(new[] { (at.TileX, at.TileZ) }); wanted = at; }, !editing && !Busy,
+                    "The spikes come from OpenStreetMap's data, which is fetched first from the service in Settings > Services. The path opens when it is there.");
+            if (point != null)
+                Item("Make a dynamic switch here", () => { var (ok, text) = selection.StartOsmSwitch(point); Tell(text, !ok); if (ok) look(point.At); }, !editing,
+                    "A switch path from the track that is there onto the map's branch. Lay the through line first.");
+            if (under != null) { menu.Items.Add(new ToolStripSeparator()); Item("Select " + under, select, true, null); }
             return menu;
         }
 

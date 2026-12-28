@@ -7,6 +7,7 @@
 //                         map pictures on flat ground, or plain terrain. Files are read once, in the background, without the
 //                         height and flag buffers; tiles that are being edited are taken from memory.
 //   2026-12-27 04:36 UTC  TakeLoaded: tiles taken out of the route lose their color.
+//   2026-12-27 17:52 UTC  User: the year of a tile's map texture in the plan view. PicturesOf: the dates of the texture files a tile shows.
 
 using System;
 using System.Collections.Concurrent;
@@ -33,13 +34,24 @@ namespace ORE.Terrain
         readonly string tilesFolder;
         readonly ConcurrentDictionary<(int, int), GroundCover> tiles = new ConcurrentDictionary<(int, int), GroundCover>();
         readonly ConcurrentDictionary<(int, int), byte> onDisk = new ConcurrentDictionary<(int, int), byte>();
+        readonly ConcurrentDictionary<(int, int), (DateTime First, DateTime Last)> dates = new ConcurrentDictionary<(int, int), (DateTime, DateTime)>();
+        readonly string texturesFolder;
         volatile int version;
         volatile bool stop;
 
         /// <summary>Goes up when a tile was added or changed.</summary>
         public int Version => version;
 
-        public TerrainCover(string routePath) { tilesFolder = TerrainTile.FindTilesFolder(routePath); }
+        public TerrainCover(string routePath)
+        {
+            tilesFolder = TerrainTile.FindTilesFolder(routePath);
+            texturesFolder = Directory.Exists(routePath) ? Directory.GetDirectories(routePath).FirstOrDefault(d => string.Equals(Path.GetFileName(d), "TERRTEX", StringComparison.OrdinalIgnoreCase)) : null;
+        }
+
+        /// <summary>The oldest and newest file date (local time) of the map pictures a tile shows; null without any.</summary>
+        public (DateTime First, DateTime Last)? PicturesOf(int tileX, int tileZ) => dates.TryGetValue((tileX, tileZ), out var d) ? d : ((DateTime, DateTime)?)null;
+
+        public bool AnyPictures => !dates.IsEmpty;
 
         /// <summary>Null = no terrain there (or not read yet).</summary>
         public GroundCover? Of(int tileX, int tileZ) => tiles.TryGetValue((tileX, tileZ), out var cover) ? cover : (GroundCover?)null;
@@ -48,11 +60,38 @@ namespace ORE.Terrain
 
         public void Stop() => stop = true;
 
-        void Set(int tileX, int tileZ, GroundCover cover)
+        void Set(int tileX, int tileZ, GroundCover cover, (DateTime, DateTime)? pictures)
         {
-            if (tiles.TryGetValue((tileX, tileZ), out var was) && was == cover) return;
-            tiles[(tileX, tileZ)] = cover;
-            version++;
+            var key = (tileX, tileZ);
+            var same = tiles.TryGetValue(key, out var was) && was == cover;
+            tiles[key] = cover;
+            if (pictures == null) same &= !dates.TryRemove(key, out _);
+            else
+            {
+                same &= dates.TryGetValue(key, out var before) && before.Equals(pictures.Value);
+                dates[key] = pictures.Value;
+            }
+            if (!same) version++;
+        }
+
+        static (DateTime, DateTime)? Span(IEnumerable<DateTime> found)
+        {
+            var list = found.ToList();
+            return list.Count == 0 ? ((DateTime, DateTime)?)null : (list.Min(), list.Max());
+        }
+
+        static string BaseName(string texture) => Path.GetFileNameWithoutExtension(texture.Replace('\\', '/'));
+
+        /// <summary>The date of the file a texture name stands for: Open Rails takes the .dds when there is one.</summary>
+        DateTime? DateOf(string texture)
+        {
+            if (texturesFolder == null) return null;
+            foreach (var file in new[] { BaseName(texture) + ".dds", Path.GetFileName(texture.Replace('\\', '/')) })
+            {
+                var info = new FileInfo(Path.Combine(texturesFolder, file));
+                if (info.Exists) return info.LastWriteTime;
+            }
+            return null;
         }
 
         /// <summary>Reads every tile of the route. offline tells which files would have to be downloaded first; those are not opened.</summary>
@@ -66,6 +105,16 @@ namespace ORE.Terrain
                 if (string.Equals(file.Extension, ".t", StringComparison.OrdinalIgnoreCase)) found.Add(file);
                 else if (file.Name.EndsWith("_y.raw", StringComparison.OrdinalIgnoreCase)) heights[file.Name.Substring(0, file.Name.Length - 6)] = file;
             }
+            // Only the folder's list is read, no texture is opened.
+            var textures = new Dictionary<string, (bool Dds, DateTime Date)>(StringComparer.OrdinalIgnoreCase);
+            if (texturesFolder != null)
+                foreach (var file in new DirectoryInfo(texturesFolder).EnumerateFiles())
+                {
+                    var dds = string.Equals(file.Extension, ".dds", StringComparison.OrdinalIgnoreCase);
+                    if (!dds && !string.Equals(file.Extension, ".ace", StringComparison.OrdinalIgnoreCase) && !string.Equals(file.Extension, ".png", StringComparison.OrdinalIgnoreCase)) continue;
+                    var texture = Path.GetFileNameWithoutExtension(file.Name);
+                    if (dds || !textures.TryGetValue(texture, out var there) || !there.Dds) textures[texture] = (dds, file.LastWriteTime);
+                }
             // The small tiles last: they win where a 4096 m tile lies under them.
             foreach (var file in found.OrderBy(f => f.Name.StartsWith("-", StringComparison.Ordinal) ? 1 : 0))
             {
@@ -73,12 +122,15 @@ namespace ORE.Terrain
                 if (!TerrainTile.TryParseName(file.Name, out var tileX, out var tileZ, out var level)) continue;
                 var name = Path.GetFileNameWithoutExtension(file.Name);
                 var cover = GroundCover.Unknown;
+                (DateTime, DateTime)? pictures = null;
                 try
                 {
                     if (!offline(file))
                     {
                         var tile = new TerrainTile(tileX, tileZ) { TFile = SimisFile.Read(file.FullName, TerrainTile.Containers) };
-                        cover = !HasMap(tile, name) ? GroundCover.Plain
+                        var maps = MapsOf(tile, name);
+                        pictures = Span(maps.Where(m => textures.ContainsKey(BaseName(m))).Select(m => textures[BaseName(m)].Date));
+                        cover = maps.Count == 0 ? GroundCover.Plain
                             : !heights.TryGetValue(name, out var raw) || offline(raw) || HasHeights(raw.FullName) ? GroundCover.Map : GroundCover.MapFlat;
                     }
                 }
@@ -87,7 +139,7 @@ namespace ORE.Terrain
                     for (var z = tileZ; z < tileZ + level; z++)
                     {
                         onDisk[(x, z)] = 1;
-                        Set(x, z, cover);
+                        Set(x, z, cover, pictures);
                     }
             }
         }
@@ -99,30 +151,32 @@ namespace ORE.Terrain
             foreach (var tile in loaded)
             {
                 GroundCover cover;
+                List<string> maps;
                 lock (gate)
-                    cover = !HasMap(tile, TerrainTile.NameOf(tile.TileX, tile.TileZ)) ? GroundCover.Plain : tile.Raw.Any(h => h != tile.Raw[0]) ? GroundCover.Map : GroundCover.MapFlat;
+                    cover = (maps = MapsOf(tile, TerrainTile.NameOf(tile.TileX, tile.TileZ))).Count == 0 ? GroundCover.Plain : tile.Raw.Any(h => h != tile.Raw[0]) ? GroundCover.Map : GroundCover.MapFlat;
                 seen.Add((tile.TileX, tile.TileZ));
                 if (!tile.IsNew) onDisk[(tile.TileX, tile.TileZ)] = 1;
-                Set(tile.TileX, tile.TileZ, cover);
+                Set(tile.TileX, tile.TileZ, cover, Span(maps.Select(DateOf).Where(d => d != null).Select(d => d.Value)));
             }
             foreach (var gone in TileFileList.RemovedTiles)
-                if (!seen.Contains(gone) && tiles.TryRemove(gone, out _)) version++;
+                if (!seen.Contains(gone) && tiles.TryRemove(gone, out _)) { dates.TryRemove(gone, out _); version++; }
             // A new tile that was taken back again.
             foreach (var key in tiles.Keys.Where(k => !seen.Contains(k) && !onDisk.ContainsKey(k)).ToList())
-                if (tiles.TryRemove(key, out _)) version++;
+                if (tiles.TryRemove(key, out _)) { dates.TryRemove(key, out _); version++; }
         }
 
-        /// <summary>One of the patches shows a picture made for this tile.</summary>
-        public static bool HasMap(TerrainTile tile, string tileName)
+        /// <summary>The pictures made for this tile that its patches show.</summary>
+        public static List<string> MapsOf(TerrainTile tile, string tileName)
         {
             var shaders = tile.Shaders();
             var pictures = new HashSet<int>(Enumerable.Range(0, shaders.Count).Where(i => IsPicture(shaders[i].MainTexture, tileName)));
-            if (pictures.Count == 0) return false;
+            if (pictures.Count == 0) return new List<string>();
             var n = tile.PatchCount;
+            var used = new HashSet<int>();
             for (var z = 0; z < n; z++)
                 for (var x = 0; x < n; x++)
-                    if (pictures.Contains(tile.GetPatch(x, z).ShaderIndex)) return true;
-            return false;
+                    if (tile.GetPatch(x, z).ShaderIndex is var i && pictures.Contains(i)) used.Add(i);
+            return used.Select(i => shaders[i].MainTexture).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
         /// <summary>Map pictures carry the name of their tile (&lt;tile&gt;_map_naip.ace, &lt;tile&gt;_00.ace); patches that ORE merged paint into do too.</summary>

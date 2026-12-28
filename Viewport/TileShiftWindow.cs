@@ -7,6 +7,7 @@
 //                         shift tile. The tile follows the camera; east / west, north / south and vertical are kept in
 //                         ORE-route.ini; the list shows the tiles moved so far.
 //   2026-12-26 23:09 UTC  User: Finish shifting...; the tile line tells how many objects came from another tile.
+//   2026-12-27 21:01 UTC  User: Find shifted tiles, from the .w files and their backups, for a list that was lost.
 
 using System;
 using System.Collections.Generic;
@@ -22,6 +23,7 @@ namespace ORE
     public sealed class TileShiftWindow : Form
     {
         readonly ObjectSelection Selection;
+        readonly string RoutePath;
         readonly Func<(int X, int Z)> TileHere;
         readonly Action<List<TdbRebuildResult>> ShowResults;
         readonly NumericUpDown TileX, TileZ;
@@ -34,7 +36,7 @@ namespace ORE
 
         public TileShiftWindow(ObjectSelection selection, string routePath, Func<(int, int)> tileHere, Action<List<TdbRebuildResult>> showResults)
         {
-            Selection = selection; TileHere = tileHere; ShowResults = showResults;
+            Selection = selection; RoutePath = routePath; TileHere = tileHere; ShowResults = showResults;
             TileShiftStore.Open(routePath);
             Text = "ORE - lift and shift tile";
             FormBorderStyle = FormBorderStyle.SizableToolWindow;
@@ -88,7 +90,9 @@ namespace ORE
             Controls.Add(Moved);
             Controls.Add(Status);
             // Top rows: the last added docks first.
-            Controls.Add(Row(Text_("Tiles moved so far:")));
+            var days = new NumericUpDown { Minimum = 1, Maximum = 60, Value = 2, Width = 50 };
+            tips.SetToolTip(days, "Only .w files saved in this many days are looked at");
+            Controls.Add(Row(Text_("Tiles moved so far:"), Button_("Find shifted tiles", "For tiles that are missing below: compares the .w files with their backups and lists the tiles whose objects all moved by the same distance", () => Find((int)days.Value)), Text_("saved in the last"), days, Text_("days")));
             Controls.Add(Row(Button_("Move tile", "Move every object, track piece, road and sound of the tile, and its track database nodes and items (one Undo step)", MoveTile),
                 Button_("Repair joints between tiles...", "After the last tile: where a moved tile meets one that was not moved, give both tracks an open end; link open ends that meet", Repair),
                 Button_("Finish shifting...", "After the last tile and its save: take the marks off the objects that went to another tile, and empty the list below", Finish)));
@@ -185,6 +189,37 @@ namespace ORE
                 text += " Track to tile " + string.Join(", ", report.Waiting.OrderBy(w => w.Key).Select(w => w.Key.X + " " + w.Key.Z + " (" + w.Value + ")")) + " has a gap until that tile is moved too.";
             if (report.Notes.Count > 0) text += " " + string.Join(" ", report.Notes);
             Status.Text = text;
+        }
+
+        /// <summary>Tiles that were shifted and saved but are missing in the list.</summary>
+        void Find(int days)
+        {
+            if (Formats.RouteAccess.ReadOnly) { Status.Text = "The route is read-only."; return; }
+            TileShiftScan.Result found;
+            Cursor = Cursors.WaitCursor;
+            Status.Text = "Comparing the .w files with their backups..."; Status.Refresh();
+            try { found = TileShiftScan.Find(RoutePath, DateTime.Now.AddDays(-days), OnlineFiles.IsOnlineOnly); }
+            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException) { Status.Text = "The backups could not be read: " + error.Message; return; }
+            finally { Cursor = Cursors.Default; }
+            var left = found.Skipped > 0 ? " " + found.Skipped + " files could not be compared (only online, or not readable)." : "";
+            var missing = found.Tiles.Where(t => !TileShiftStore.Tiles.ContainsKey(t.Key)).OrderBy(t => t.Key).ToList();
+            if (missing.Count == 0)
+            {
+                Status.Text = found.Files + " .w files compared, " + found.Tiles.Count + " of them shifted. None is missing in the list." + left;
+                return;
+            }
+            var some = string.Join("\r\n", missing.Take(12).Select(t => t.Key.X + " " + t.Key.Z + ": " + Say(t.Value))) + (missing.Count > 12 ? "\r\nand " + (missing.Count - 12) + " more" : "");
+            if (MessageBox.Show(this, found.Files + " .w files compared, " + found.Tiles.Count + " of them shifted. " + missing.Count + " missing in the list:\r\n\r\n" + some
+                + "\r\n\r\nAdd them? No object is moved. Tiles you have finished with Finish shifting come back too.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) { Status.Text = "Nothing was added." + left; return; }
+            var tiles = TileShiftStore.Tiles.ToDictionary(t => t.Key, t => t.Value);
+            foreach (var t in missing) tiles[t.Key] = t.Value;
+            TileShiftStore.Replace(tiles);
+            try
+            {
+                TileShiftStore.Save(WorldEdits.Snapshot().Keys);
+                Status.Text = missing.Count + " tiles added to the list." + left;
+            }
+            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException) { Status.Text = missing.Count + " tiles added, but ORE-route.ini could not be written (" + error.Message + "). Ctrl+S tries again." + left; }
         }
 
         void Finish()

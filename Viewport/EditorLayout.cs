@@ -23,6 +23,10 @@
 //   2026-12-18 19:14 UTC  A grid (DataGridView) in a pane takes typing too (Properties sections grid).
 //   2026-12-25 23:32 UTC  ActivateView: the 3D window becomes the active one, with the keys (start of a spike path).
 //   2026-12-27 14:32 UTC  A floating pane opens below the menu and the tool icons, not over them.
+//   2026-12-27 17:55 UTC  IsViewAt: the 3D view itself is at a screen point, not a pane over it (status bar).
+//   2026-12-27 18:09 UTC  After a choice from a list in a docked pane the keys go back to the 3D view (user: arrow keys changed 2048 to 4096).
+//   2026-12-27 18:10 UTC  The same when a button is disabled by its own click (Start): the focus no longer jumps to the next list.
+//   2026-12-27 20:12 UTC  LastViewPoint: where the pointer was last over the 3D view, for tools started with a button in a pane.
 
 using System;
 using System.Collections.Generic;
@@ -174,6 +178,28 @@ namespace ORE
             if (RenderPanel != null && !RenderPanel.IsDisposed)
                 return RenderPanel.PointToClient(screen);
             return GameForm != null ? GameForm.PointToClient(screen) : screen;
+        }
+
+        /// <summary>False when a floating pane or another window covers the 3D view at this screen point.</summary>
+        public static bool IsViewAt(Point screen)
+        {
+            var window = WindowFromPoint(screen);
+            return window != IntPtr.Zero && (RenderPanel != null && !RenderPanel.IsDisposed ? window == RenderPanel.Handle : GameForm != null && window == GameForm.Handle);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern IntPtr WindowFromPoint(Point point);
+
+        /// <summary>The last place of the pointer over the 3D view, in its coordinates; null before the first one.</summary>
+        public static Point? LastViewPoint { get; private set; }
+
+        /// <summary>Every frame.</summary>
+        public static void FollowPointer()
+        {
+            var screen = Control.MousePosition;
+            var at = ViewPointFromScreen(screen);
+            if (LastViewPoint == at || !InView(at.X, at.Y) || at.Y < Orts.Viewer3D.ObjectSelection.TopMarginPixels || !IsViewAt(screen)) return;
+            LastViewPoint = at;
         }
 
         /// <summary>Is a point in 3D view coordinates inside the view?</summary>
@@ -358,9 +384,28 @@ namespace ORE
                 return b;
             }
 
+            Control lastLeft;       // the control that lost the focus last, and when
+            long lastLeftAt;
+
             void HookFocus(Control root)
             {
+                // Windows Forms gives the focus to the next control when the one that has it is disabled (Start on the Map tab:
+                // the texture size list, which the arrow keys then changed). The 3D view gets it instead.
+                root.LostFocus += (s, e) => { lastLeft = root; lastLeftAt = Environment.TickCount64; };
+                root.EnabledChanged += (s, e) =>
+                {
+                    if (root.Enabled || Side == DockSide.Floating || lastLeft == null || !Frame.IsHandleCreated) return;
+                    if ((lastLeft == root || root.Contains(lastLeft)) && Environment.TickCount64 - lastLeftAt < 100)
+                        Frame.BeginInvoke(new Action(() => { if (Frame.ContainsFocus) TakeFocusBack(); }));
+                };
                 root.GotFocus += (s, e) => { if (Side != DockSide.Floating) panelHasFocus = TakesTyping((Control)s); };
+                // A choice from a list is finished when it closes: the next arrow key moves the camera, not the list.
+                if (root is ComboBox list && !(root.Parent is DataGridView))
+                    list.DropDownClosed += (s, e) =>
+                    {
+                        if (Side != DockSide.Floating && list.DropDownStyle == ComboBoxStyle.DropDownList && list.IsHandleCreated)
+                            list.BeginInvoke(new Action(() => { if (list.Focused && !list.DroppedDown) TakeFocusBack(); }));
+                    };
                 root.ControlAdded += (s, e) => HookFocus(e.Control);
                 foreach (Control child in root.Controls)
                     HookFocus(child);

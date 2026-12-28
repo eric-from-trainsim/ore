@@ -25,6 +25,8 @@
 //   2026-12-27 04:36 UTC  A tile taken out of the route is not drawn; the files that leave the route (TileFileList) count as unsaved and go
 //                         with the save, after the tiles were written.
 //   2026-12-27 14:03 UTC  User: memory and stopped updates. Undo data goes to files (UndoStore) in the temporary folder, folders left by a run that did not end properly are removed, a live copy that can't be written is tried again (RetryFailed), and the save looks up the pictures in use once.
+//   2026-12-27 19:16 UTC  The files of removed tiles are deleted after the tiles are written, outside the lock, with a progress window for many of them (user:
+//                         the save froze for 98 seconds).
 
 using System;
 using System.Collections.Generic;
@@ -413,11 +415,13 @@ namespace ORE
         }
 
         /// <summary>Ctrl+S: edited tiles, TD index and terrainmaterials.dat (backups first).</summary>
-        public static (bool Ok, List<string> Backups, string Problem) Save()
+        /// <param name="wait">Shows progress while many files are deleted: gets their number and the work, comes back at its end.</param>
+        public static (bool Ok, List<string> Backups, string Problem) Save(Action<int, Action<Action<int>>> wait = null)
         {
             var backups = new List<string>();
             if (UnsavedCount == 0) return (true, backups, null);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture);
+            List<LeavingFile> leaving;
             try
             {
                 lock (Lock)
@@ -435,16 +439,23 @@ namespace ORE
                     backups.AddRange(Store.Save(stamp));
                     ShowMerged();
                     HashSet<string> pictures = null;
-                    var (gone, problems) = TileFileList.Delete(f => InUse(f, pictures ??= UsedPictures()));
-                    if (gone > 0) OreLog.Step("Save: " + gone + " file(s) of cleared or removed tiles deleted");
-                    if (problems.Count > 0) return (false, backups, "these files could not be removed: " + string.Join("; ", problems.Take(10)));
+                    leaving = TileFileList.ToDelete(f => InUse(f, pictures ??= UsedPictures()));
+                }
+                if (leaving.Count > 0)
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    var result = (Gone: 0, Problems: new List<string>());
+                    if (wait == null || leaving.Count < 100) result = TileFileList.Delete(leaving);
+                    else wait(leaving.Count, progress => result = TileFileList.Delete(leaving, progress));
+                    if (result.Gone > 0) OreLog.Step("Save: " + result.Gone + " file(s) of cleared or removed tiles deleted in " + (clock.ElapsedMilliseconds / 1000.0).ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " s");
+                    if (result.Problems.Count > 0) return (false, backups, "The terrain is saved, but these files could not be removed. The next save tries again: " + string.Join("; ", result.Problems.Take(10)));
                 }
                 Edits = 0;
                 return (true, backups, null);
             }
             catch (Exception e)
             {
-                return (false, backups, e.Message);
+                return (false, backups, "The terrain was not saved: " + e.Message);
             }
         }
     }

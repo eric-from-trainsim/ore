@@ -26,6 +26,13 @@
 //                         out of the route (TileJobs). Tiles in the queue have a colored frame and their state; tiles taken out are crossed until the save.
 //   2026-12-27 05:09 UTC  EXPERIMENTAL-OSM: the woods, railways and switches of an OpenStreetMap file, and its entries in the tile menu.
 //   2026-12-27 13:44 UTC  User: several tiles selected with Ctrl (one by one) or a Shift box; they stay while the map moves, and right-click on them acts on all.
+//   2026-12-27 17:52 UTC  User: the year of the map texture (file date) at the bottom of a tile, and a four-way arrow on tiles that were lifted or
+//                         shifted until Finish shifting. The line under the map has the whole date and the offsets of the tile under the pointer.
+//   2026-12-27 17:55 UTC  PointerPlace, for the status bar.
+//   2026-12-27 18:53 UTC  No PointerPlace before the map is centred: its place then is tile 0 0, far off the route.
+//   2026-12-27 19:16 UTC  Crosses on removed tiles: the waiting files are looked through once per drawing, not once per tile.
+//   2026-12-27 20:19 UTC  User: a click on a line of the map data or of OpenRailwayMap offers to make it a spike path; on a track piece it selects as before.
+//   2026-12-27 20:22 UTC  Objects placed on a tile that has no .w file yet are shown and can be selected before the save.
 
 using System;
 using System.Collections.Generic;
@@ -193,10 +200,11 @@ namespace ORE
                 var a = ToScreen(x * 2048.0 - 1024, z * 2048.0 + 1024); var b = ToScreen(x * 2048.0 + 1024, z * 2048.0 - 1024);
                 return RectangleF.FromLTRB(a.X, a.Y, b.X, b.Y);
             }
+            var waiting = ORE.Terrain.TileFileList.WaitingTiles;
             using (var cross = new Pen(Color.FromArgb(150, 150, 40, 120), 1.5f))
                 foreach (var (x, z) in ORE.Terrain.TileFileList.RemovedTiles)
                 {
-                    if (!ORE.Terrain.TileFileList.IsWaiting(x, z)) continue;
+                    if (!waiting.Contains((x, z))) continue;
                     var r = Place(x, z);
                     g.DrawLine(cross, r.Left, r.Top, r.Right, r.Bottom); g.DrawLine(cross, r.Left, r.Bottom, r.Right, r.Top);
                 }
@@ -216,7 +224,76 @@ namespace ORE
                 }
         }
 
-        int drawnJobs = -1;
+        /// <summary>Where the pointer is on the map (metres east and north), null when it is elsewhere.</summary>
+        internal static (double East, double North)? PointerPlace { get; private set; }
+
+        int drawnJobs = -1, drawnShifts = -1;
+
+        // ------------------------------------------------------------------ year of the map texture, shifted tiles
+
+        /// <summary>For the line under the map: the texture's date and how far the tile was moved.</summary>
+        string TileNotes(int x, int z)
+        {
+            var text = "";
+            if (cover.PicturesOf(x, z) is (DateTime First, DateTime Last) d)
+                text += "   texture " + d.First.ToString("yyyy-MM-dd") + (d.First.Date == d.Last.Date ? "" : " to " + d.Last.ToString("yyyy-MM-dd"));
+            if (ORE.TrackDb.TileShiftStore.Tiles.TryGetValue((x, z), out var by))
+            {
+                var ways = new[] { (by.X, "E", "W"), (by.Z, "N", "S"), (by.Y, "up", "down") }.Where(w => Math.Abs(w.Item1) >= 0.0005f)
+                    .Select(w => Units.Length(Math.Abs(w.Item1), 2) + " " + (w.Item1 > 0 ? w.Item2 : w.Item3));
+                text += "   shifted " + string.Join(", ", ways);
+            }
+            return text;
+        }
+
+        /// <summary>Four arrows from the middle, on a light plate so that they show on every ground.</summary>
+        static void DrawShiftIcon(Graphics g, float x, float y, float size)
+        {
+            var c = size / 2;
+            var tip = size * 0.44f; var neck = size * 0.24f; var wing = size * 0.17f;
+            using (var plate = new SolidBrush(Color.FromArgb(215, 250, 250, 250))) g.FillRectangle(plate, x, y, size, size);
+            using (var pen = new Pen(Color.FromArgb(50, 50, 50), Math.Max(1, size / 11)))
+            using (var dark = new SolidBrush(Color.FromArgb(50, 50, 50)))
+            {
+                g.DrawLine(pen, x + c - neck, y + c, x + c + neck, y + c);
+                g.DrawLine(pen, x + c, y + c - neck, x + c, y + c + neck);
+                foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                    g.FillPolygon(dark, new[]
+                    {
+                        new PointF(x + c + dx * tip, y + c + dy * tip),
+                        new PointF(x + c + dx * neck - dy * wing, y + c + dy * neck + dx * wing),
+                        new PointF(x + c + dx * neck + dy * wing, y + c + dy * neck - dx * wing),
+                    });
+            }
+        }
+
+        /// <summary>Tiles narrower than this have no room for a year.</summary>
+        const float YearWidth = 30;
+
+        void DrawTileNotes(Graphics g, double west, double south, double east, double north)
+        {
+            var width = (float)(2048 * scale);
+            var shifted = ORE.TrackDb.TileShiftStore.Tiles;
+            if (width >= YearWidth && cover.AnyPictures)
+                using (var font = new Font("Segoe UI", width > 90 ? 8f : 7f))
+                using (var brush = new SolidBrush(Color.FromArgb(105, 95, 70)))
+                    for (var x = (int)Math.Floor((west + 1024) / 2048); x <= (int)Math.Floor((east + 1024) / 2048); x++)
+                        for (var z = (int)Math.Floor((south + 1024) / 2048); z <= (int)Math.Floor((north + 1024) / 2048); z++)
+                        {
+                            if (!(cover.PicturesOf(x, z) is (DateTime First, DateTime Last) d)) continue;
+                            var text = d.First.Year == d.Last.Year || width < 60 ? d.Last.Year.ToString() : d.First.Year + "-" + d.Last.Year;
+                            var at = ToScreen(x * 2048.0 - 1024, z * 2048.0 - 1024);
+                            g.DrawString(text, font, brush, at.X + 1, at.Y - font.Height - 1);
+                        }
+            if (width < 8) return;
+            var size = Math.Max(8, Math.Min(18, width * 0.35f));
+            foreach (var (x, z) in shifted.Keys)
+            {
+                var at = ToScreen(x * 2048.0 + 1024, z * 2048.0 + 1024);
+                if (at.X < 0 || at.Y > canvas.Height || at.X - width > canvas.Width || at.Y + width < 0) continue;
+                DrawShiftIcon(g, at.X - size - 2, at.Y + 2, size);
+            }
+        }
         void IPlanSurface.ShowArea(double west, double south, double east, double north)
         {
             follow.Checked = false; centred = true;
@@ -280,6 +357,7 @@ namespace ORE
             worldFolder = Path.Combine(routePath, "WORLD");
             ReadWorldTiles();
             cover = new TerrainCover(routePath);
+            ORE.TrackDb.TileShiftStore.Open(routePath);
 
             var bar = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
             showObjects = new CheckBox { Text = "Objects", Checked = EditorSettings.Current.GetBool("planViewObjects", true), AutoSize = true };
@@ -319,11 +397,14 @@ namespace ORE
                 if (e.Button == MouseButtons.Left && !dragging && (ModifierKeys & Keys.Shift) != 0) { boxFrom = boxTo = e.Location; canvas.Invalidate(); return; }
                 dragFrom = e.Location; dragging = true; dragMoved = false;
             };
+            canvas.MouseLeave += (s, e) => PointerPlace = null;
+            canvas.VisibleChanged += (s, e) => PointerPlace = null;
             canvas.MouseMove += (s, e) =>
             {
                 var (east, north) = ToWorld(e.Location);
+                PointerPlace = centred ? (east, north) : null;
                 var tx = (int)Math.Floor((east + 1024) / 2048); var tz = (int)Math.Floor((north + 1024) / 2048);
-                info.Text = string.Format(CultureInfo.InvariantCulture, "Tile {0} {1}   x {2:F0}  z {3:F0}   {4:F2} px/m", tx, tz, east - tx * 2048.0, north - tz * 2048.0, scale) + (TileJobs.Of(tx, tz) is TileJob job ? "   " + job.State : "")
+                info.Text = string.Format(CultureInfo.InvariantCulture, "Tile {0} {1}   x {2:F0}  z {3:F0}   {4:F2} px/m", tx, tz, east - tx * 2048.0, north - tz * 2048.0, scale) + (TileJobs.Of(tx, tz) is TileJob job ? "   " + job.State : "") + TileNotes(tx, tz)
                     + (marked.Count == 0 ? "" : marked.Count == 1 ? "   1 tile selected" : "   " + marked.Count + " tiles selected");
                 if (boxFrom != null)
                 {
@@ -362,7 +443,7 @@ namespace ORE
                     return;
                 }
                 if (click && e.Button == MouseButtons.Right) PathTool.Menu(e.Location);
-                else if (click && e.Button == MouseButtons.Left && !PathTool.Click(e.Location)) SelectAt(e.Location);
+                else if (click && e.Button == MouseButtons.Left && !PathTool.Click(e.Location) && !OfferMapLine(e.Location)) SelectAt(e.Location);
             };
             canvas.MouseDoubleClick += (s, e) =>
             {
@@ -441,7 +522,7 @@ namespace ORE
             // A pane that is not in a window yet says Visible too: nothing to do until it is really shown.
             if (!Visible || FindForm() == null) return;
             TakeLines();
-            if (OsmTool.Tick()) canvas.Invalidate(); // EXPERIMENTAL-OSM
+            if (OsmTool.Tick()) { OsmTool.StartWanted(selection, LookAt); canvas.Invalidate(); } // EXPERIMENTAL-OSM
             if (!centred) CentreOnCamera();
             if (follow.Checked) CentreOnCamera();
             if (TdbSession.Ready && TdbSession.Version != linesVersion && !linesBusy)
@@ -452,12 +533,14 @@ namespace ORE
             if (worldVersion != footprintWorldVersion)
             {
                 footprintWorldVersion = worldVersion;
+                worldTiles.UnionWith(WorldEdits.Snapshot().Keys);
                 lock (footprints) footprints.Clear();
             }
             // Drawn again only when something to be seen has changed: a whole large route takes a while.
             var camera = cameraPlace();
-            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw() && drawnJobs == TileJobs.Version && !TileJobs.All.Any(j => j.Running)) return;
+            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw() && drawnJobs == TileJobs.Version && drawnShifts == ORE.TrackDb.TileShiftStore.Version && !TileJobs.All.Any(j => j.Running)) return;
             drawnJobs = TileJobs.Version;
+            drawnShifts = ORE.TrackDb.TileShiftStore.Version;
             drawnWorldVersion = worldVersion;
             lastSelectionVersion = selection.Version;
             lastCamera = camera;
@@ -759,9 +842,59 @@ namespace ORE
             return new Footprint { Object = obj, Corners = corners, Centre = new PointF(baseE + m.Translation.X, baseN - m.Translation.Z), Kind = kind };
         }
 
+        /// <summary>EXPERIMENTAL-OSM: a click on a line of the map shows what can be made of it. False when no line is there, or a track piece is over it.</summary>
+        bool OfferMapLine(Point p)
+        {
+            var (east, north) = ToWorld(p);
+            var reach = Math.Max(3, Math.Min(150, 6 / scale));
+            var under = showObjects.Checked ? ObjectAt(p) : null;
+            if (under != null && under.Kind == 1 || OnTrack(east, north, 4 / scale)) return false;
+            var menu = OsmTool.Offer(selection, new ORE.Osm.MapPoint(east, north), reach, showRailways.Checked && OnRailway(east, north, reach), LookAt, canvas.Invalidate,
+                under == null ? null : string.IsNullOrEmpty(under.Object.ShapePath) ? "the object here" : Path.GetFileName(under.Object.ShapePath), () => SelectAt(p));
+            menu?.Show(canvas, p);
+            return menu != null;
+        }
+
+        /// <summary>True on the route's own track, also before its save.</summary>
+        bool OnTrack(double east, double north, double reach)
+        {
+            var at = new ORE.Osm.MapPoint(east, north);
+            foreach (var line in lines)
+            {
+                if (line.Kind == 1) continue;
+                var points = line.Points;
+                for (var i = 0; i + 1 < points.Length; i++)
+                    if (ORE.Osm.OsmTracks.Off(at, new ORE.Osm.MapPoint(points[i].X, points[i].Y), new ORE.Osm.MapPoint(points[i + 1].X, points[i + 1].Y), out _) < reach) return true;
+            }
+            return false;
+        }
+
+        /// <summary>True on a line of OpenRailwayMap.</summary>
+        bool OnRailway(double east, double north, double reach)
+        {
+            var set = railways;
+            if (set == null) return false;
+            double e = east - set.OriginE, n = north - set.OriginN;
+            var at = new ORE.Osm.MapPoint(e, n);
+            foreach (var (points, box) in set.Lines)
+            {
+                if (box.Right < e - reach || box.Left > e + reach || box.Bottom < n - reach || box.Top > n + reach) continue;
+                for (var i = 0; i + 1 < points.Length; i++)
+                    if (ORE.Osm.OsmTracks.Off(at, new ORE.Osm.MapPoint(points[i].X, points[i].Y), new ORE.Osm.MapPoint(points[i + 1].X, points[i + 1].Y), out _) < reach) return true;
+            }
+            return false;
+        }
+
         void SelectAt(Point p)
         {
             if (!showObjects.Checked) return;
+            selection.SelectOnly(ObjectAt(p)?.Object);
+            canvas.Invalidate();
+        }
+
+        /// <summary>The object a click selects.</summary>
+        Footprint ObjectAt(Point p)
+        {
             var (east, north) = ToWorld(p);
             var best = (Footprint)null; var bestD = 12 / scale;
             foreach (var fp in VisibleFootprints())
@@ -770,8 +903,7 @@ namespace ORE
                 var d = Math.Sqrt((fp.Centre.X - east) * (fp.Centre.X - east) + (fp.Centre.Y - north) * (fp.Centre.Y - north));
                 if (d < bestD) { bestD = d; best = fp; }
             }
-            selection.SelectOnly(best?.Object);
-            canvas.Invalidate();
+            return best;
         }
 
         static bool Inside(PointF[] poly, float x, float y)
@@ -848,6 +980,7 @@ namespace ORE
             OsmTool.Draw(g, ToScreen, scale, west, south, east, north, true); // EXPERIMENTAL-OSM
             DrawTileJobs(g);
             DrawMarked(g);
+            DrawTileNotes(g, west, south, east, north);
 
             // Object footprints, selected ones highlighted.
             HashSet<EditorObject> selected;
@@ -927,7 +1060,8 @@ namespace ORE
                 }
             if (showRailways.Checked) railwaysDrawn = RailwayState;
             var left = TileJobs.Count;
-            if (cover.Any || showRailways.Checked || left > 0 || OsmTool.File != null)
+            var shifts = ORE.TrackDb.TileShiftStore.Tiles.Count;
+            if (cover.Any || showRailways.Checked || left > 0 || shifts > 0 || OsmTool.File != null)
                 using (var legend = new Font("Segoe UI", 7.5f))
                 using (var edge = new Pen(Color.FromArgb(150, 150, 140)))
                 {
@@ -945,6 +1079,19 @@ namespace ORE
                         g.DrawRectangle(edge, x, y + 1, 12, 10);
                         g.DrawString(text, legend, Brushes.DimGray, x + 15, y - 1);
                         y += 15;
+                    }
+                    if (cover.AnyPictures && 2048 * scale >= YearWidth)
+                    {
+                        const string year = "Year: date of the map texture file";
+                        g.DrawString(year, legend, Brushes.DimGray, canvas.Width - g.MeasureString(year, legend).Width - 7, y - 1);
+                        y += 15;
+                    }
+                    if (shifts > 0)
+                    {
+                        const string moved = "Shifted, not finished";
+                        var x = canvas.Width - g.MeasureString(moved, legend).Width - 22;
+                        DrawShiftIcon(g, x, y, 13);
+                        g.DrawString(moved, legend, Brushes.DimGray, x + 15, y - 1);
                     }
                 }
         }

@@ -41,6 +41,7 @@
 //   2026-12-27 03:27 UTC  User: the pointer rows stayed empty: they were only filled when the window had an owner, which it has not as a pane.
 //                         Tile = the tile the camera is over, always up to date; the pointer's tile has its own row (Ptr tile). Esc and Jump
 //                         give the keys back to the 3D view.
+//   2026-12-27 19:29 UTC  User: a box to type a tile to jump to (To tile), under Go to.
 
 using System;
 using System.Collections.Generic;
@@ -63,7 +64,7 @@ namespace ORE
         readonly Timer RefreshTimer;
         readonly TextBox PointerX, PointerY, PointerZ, CameraTile, PointerTile, Latitude, Longitude, Heading, Pitch, Snap;
         readonly ComboBox GoToCombo, SavedCombo;
-        readonly TextBox CoordinatesBox;
+        readonly TextBox CoordinatesBox, TileBox;
         readonly Button JumpButton, JumpSavedButton;
         readonly ToolTip Tips = new ToolTip();
         const string RouteDefaultStart = "Path: (route default start)";
@@ -133,7 +134,7 @@ namespace ORE
             stack.Controls.Add(grid);
 
             // Go to (path starts + track locations) and Saved, each with Jump.
-            var jumps = new TableLayoutPanel { ColumnCount = 3, RowCount = 3, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
+            var jumps = new TableLayoutPanel { ColumnCount = 3, RowCount = 4, AutoSize = true, Margin = new Padding(0, 4, 0, 0) };
             jumps.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             jumps.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             jumps.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -144,22 +145,30 @@ namespace ORE
             jumps.Controls.Add(RowLabel("Go to"), 0, 0);
             jumps.Controls.Add(GoToCombo, 1, 0);
             jumps.Controls.Add(JumpButton, 2, 0);
+            TileBox = new TextBox { Width = 150, Margin = new Padding(0, 1, 2, 1), PlaceholderText = "tile x  z" };
+            var jumpTile = new Button { Text = "Jump", AutoSize = true, Margin = new Padding(0, 0, 0, 0) };
+            jumpTile.Click += (s, e) => JumpTyped(TileBox, true);
+            TileBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.Handled = e.SuppressKeyPress = true; JumpTyped(TileBox, true); } };
+            Tips.SetToolTip(TileBox, "Tile X and Z as shown above, such as -12308 14105 or -12308, 14105. Enter jumps to the middle of the tile");
+            jumps.Controls.Add(RowLabel("To tile"), 0, 1);
+            jumps.Controls.Add(TileBox, 1, 1);
+            jumps.Controls.Add(jumpTile, 2, 1);
             SavedCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150, DropDownWidth = 340, Margin = new Padding(0, 1, 2, 1), MaxDropDownItems = 25 };
             JumpSavedButton = new Button { Text = "Jump", AutoSize = true, Margin = new Padding(0, 0, 0, 0) };
             JumpSavedButton.Click += (s, e) => JumpSaved();
             Tips.SetToolTip(SavedCombo, "Saved locations (" + SavedLocations.FileName + "). Save one with right-click > Save current location or Ctrl+L; rename or delete them in Settings > Saved Locations.");
-            jumps.Controls.Add(RowLabel("Saved"), 0, 1);
-            jumps.Controls.Add(SavedCombo, 1, 1);
-            jumps.Controls.Add(JumpSavedButton, 2, 1);
+            jumps.Controls.Add(RowLabel("Saved"), 0, 2);
+            jumps.Controls.Add(SavedCombo, 1, 2);
+            jumps.Controls.Add(JumpSavedButton, 2, 2);
             // G11: typed coordinates (MSTS: Home).
             CoordinatesBox = new TextBox { Width = 150, Margin = new Padding(0, 1, 2, 1) };
             var jumpCoordinates = new Button { Text = "Jump", AutoSize = true, Margin = new Padding(0, 0, 0, 0) };
-            jumpCoordinates.Click += (s, e) => JumpCoordinates();
-            CoordinatesBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.Handled = e.SuppressKeyPress = true; JumpCoordinates(); } };
+            jumpCoordinates.Click += (s, e) => JumpTyped(CoordinatesBox, false);
+            CoordinatesBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.Handled = e.SuppressKeyPress = true; JumpTyped(CoordinatesBox, false); } };
             Tips.SetToolTip(CoordinatesBox, "Latitude longitude (36.0123 -106.0456), or tile x z and metres in the tile (-12308 14105 250 -430; the metres can be left out: 'tile -12308 14105'). Enter jumps");
-            jumps.Controls.Add(RowLabel("Place"), 0, 2);
-            jumps.Controls.Add(CoordinatesBox, 1, 2);
-            jumps.Controls.Add(jumpCoordinates, 2, 2);
+            jumps.Controls.Add(RowLabel("Place"), 0, 3);
+            jumps.Controls.Add(CoordinatesBox, 1, 3);
+            jumps.Controls.Add(jumpCoordinates, 2, 3);
             stack.Controls.Add(jumps);
 
             LoadLocationsInBackground();
@@ -308,12 +317,13 @@ namespace ORE
             camera.JumpTo(target);
         }
 
-        void JumpCoordinates()
+        /// <summary>Jump to the place typed in this box; tile = it holds a tile, never latitude and longitude.</summary>
+        void JumpTyped(TextBox box, bool tile)
         {
             var camera = Viewer.EditorCamera;
             if (camera == null) return;
-            var target = RouteMarkers.ParseCoordinates(CoordinatesBox.Text, out var problem);
-            if (target == null) { Tips.Show(problem, CoordinatesBox, 0, CoordinatesBox.Height, 4000); return; }
+            var target = tile ? RouteMarkers.ParseTile(box.Text, out var problem) : RouteMarkers.ParseCoordinates(box.Text, out problem);
+            if (target == null) { Tips.Show(problem, box, 0, box.Height, 4000); return; }
             camera.JumpTo(target);
             BackToView();
         }

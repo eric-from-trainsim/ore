@@ -4,6 +4,8 @@ What is in this folder:
   ORE.exe       the program
   ORE-Downloads.exe
                 goes on with the tile downloads after ORE is closed (ORE starts it itself)
+  ORE-ShapeViewer.exe
+                looks at shapes, engines, wagons and consists without opening a route
   Reference\    KEYS.md (keys and instructions), ORE-beta-test-script.md, EXPERIMENTAL.md
   Libraries\    everything the program needs, including its own copy of the Open Rails libraries
                 (unstable build U2026.12.02), so Open Rails updates cannot break it

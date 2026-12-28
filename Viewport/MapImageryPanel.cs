@@ -28,6 +28,8 @@
 //   2026-12-25 03:20 UTC  User: names in the settings.txt import changed.
 //   2026-12-25 22:01 UTC  User: the settings.txt import moved to Settings > General; ReloadServices shows what it changed.
 //   2026-12-27 04:37 UTC  Choice: the settings shown, for the tile jobs of the plan view; one waits for the other.
+//   2026-12-27 20:11 UTC  User: Area starts with the tile under the pointer (Settings > Imagery > Default area).
+//   2026-12-27 20:12 UTC  The tile under the pointer is named beside the choice.
 
 using System;
 using System.Collections.Generic;
@@ -80,6 +82,7 @@ namespace ORE
             var area = new GroupBox { Text = "Area", Dock = DockStyle.Fill, AutoSize = true };
             var af = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false };
             rbHere = new RadioButton { Text = "Tile under the pointer", AutoSize = true };
+            ToolTabs.FollowTile(rbHere, hereTile);
             var trackRow = Row();
             rbTrack = new RadioButton { Text = "Tiles within", AutoSize = true };
             numTrack = Num(0, 50000, (decimal)Math.Max(0, set.GetFloat("imageryTrackArea", 1000f)), 0, 70);
@@ -92,7 +95,7 @@ namespace ORE
             rbAll = new RadioButton { Text = "Every tile with terrain", AutoSize = true };
             var radios = new[] { rbHere, rbTrack, rbRect, rbAll };
             foreach (var rb in radios) rb.CheckedChanged += (s, e) => { if (((RadioButton)s).Checked) foreach (var o in radios) if (o != s) o.Checked = false; };
-            var areaKey = set.GetString("imageryArea", "terrain").ToLowerInvariant();
+            var areaKey = set.GetString("imageryArea", "pointer").ToLowerInvariant();
             (areaKey == "pointer" ? rbHere : areaKey == "track" ? rbTrack : areaKey == "rectangle" ? rbRect : rbAll).Checked = true;
             chkOverwrite = new CheckBox { Text = "Make textures again where they exist", AutoSize = true };
             chkKeepPainted = new CheckBox { Text = "Keep patches painted with other textures", AutoSize = true, Checked = set.GetBool("imageryKeepPainted", true) };
@@ -235,7 +238,7 @@ namespace ORE
             if (changed.Contains("imageryMicrotex")) chkMicrotex.Checked = set.GetBool("imageryMicrotex", true);
             if (changed.Contains("imageryArea"))
             {
-                var area = set.GetString("imageryArea", "terrain").ToLowerInvariant();
+                var area = set.GetString("imageryArea", "pointer").ToLowerInvariant();
                 (area == "pointer" ? rbHere : area == "track" ? rbTrack : area == "rectangle" ? rbRect : rbAll).Checked = true;
             }
         }

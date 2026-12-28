@@ -6,6 +6,7 @@
 //   2026-12-15 18:30 UTC  Copied unmodified from the Open Rails unstable source.
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-27 14:01 UTC  ORE: the buffers are freed when the track is built again or leaves the view (GraphicsLeftovers).
+//   2026-12-28 06:36  ORE: profiles can be read without a viewer, for ORE-ShapeViewer.exe.
 
 // COPYRIGHT 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -1057,7 +1058,7 @@ namespace Orts.Viewer3D
             PitchControlScalar = 10.0f;                     // Hold to no more than 10 meters
             //PitchControl = PitchControls.ChordDisplacement; // Target chord displacement from arc
             //PitchControlScalar = 0.034f;                    // Hold to no more than 34 mm (half rail width)
-            TrackGaugeM = viewer.Simulator.RouteTrackGaugeM; // Kuju track profile can be adapted to any gauge of track
+            TrackGaugeM = viewer?.Simulator.RouteTrackGaugeM ?? 1.435f; // Kuju track profile can be adapted to any gauge of track
             ElevationType = SuperElevationMethod.Outside; // Superelevate the outside rail only to reduce clipping
 
             LOD lod;            // Local LOD instance
@@ -1215,7 +1216,7 @@ namespace Orts.Viewer3D
             }
 
             if (TrackGaugeM <= 0)
-                TrackGaugeM = viewer.Simulator.RouteTrackGaugeM;
+                TrackGaugeM = viewer?.Simulator.RouteTrackGaugeM ?? 1.435f;
         }
 
         /// <summary>
@@ -1324,7 +1325,7 @@ namespace Orts.Viewer3D
             }
 
             if (TrackGaugeM <= 0)
-                TrackGaugeM = viewer.Simulator.RouteTrackGaugeM;
+                TrackGaugeM = viewer?.Simulator.RouteTrackGaugeM ?? 1.435f;
         }
 
         /// <summary>
@@ -1579,6 +1580,7 @@ namespace Orts.Viewer3D
 
         public static void LoadMaterial(Viewer viewer, LODItem lod)
         {
+            if (viewer == null) return; // ORE: the shape viewer without a route has materials of its own
             var options = Helpers.EncodeMaterialOptions(lod);
             lod.LODMaterial = viewer.MaterialManager.Load("Scenery", Helpers.GetRouteTextureFile(viewer.Simulator, (Helpers.TextureFlags)lod.ESD_Alternative_Texture, lod.TexName), (int)options, lod.MipMapLevelOfDetailBias);
         }

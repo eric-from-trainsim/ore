@@ -10,6 +10,9 @@
 //                         open ends of two tiles that do. TileShiftStore keeps the offsets and the tiles moved (ORE-route.ini).
 //   2026-12-26 23:09 UTC  User: objects that end up past a border go to the tile they stand in, whenever that tile is shifted. TileMark (last digit of
 //                         StaticFlags) tells the tile an object started in; Apply and Joints go by it; Rename gives pieces their new tile and UiD.
+//   2026-12-27 17:52 UTC  TileShiftStore.Version, for the plan view.
+//   2026-12-27 19:51 UTC  User: shifted tiles had no icon. A save with a problem in one .w file did not write the list of moved tiles at all, so 55 tiles
+//                         were forgotten when ORE closed. Save() now writes every tile but those whose .w file is still unsaved.
 
 using System;
 using System.Collections.Generic;
@@ -231,6 +234,9 @@ namespace ORE.TrackDb
 
         public static bool Dirty { get; private set; }
 
+        /// <summary>Goes up when the list of moved tiles has changed.</summary>
+        public static int Version { get; private set; }
+
         public static IReadOnlyDictionary<(int X, int Z), Vector3> Tiles => moved;
 
         public static void Open(string routePath, bool again = false)
@@ -254,6 +260,7 @@ namespace ORE.TrackDb
                 if (name.Equals("Tile", StringComparison.OrdinalIgnoreCase) && numbers.Count == 5) saved[((int)numbers[0], (int)numbers[1])] = new Vector3(numbers[2], numbers[4], numbers[3]);
             }
             moved = new Dictionary<(int, int), Vector3>(saved);
+            Version++;
         }
 
         static string Numbers(Vector3 v) => string.Format(Inv, "{0:0.###} {1:0.###} {2:0.###}", v.X, v.Z, v.Y);
@@ -276,6 +283,7 @@ namespace ORE.TrackDb
             total += by;
             if (total.Length() < 0.0005f) moved.Remove((tileX, tileZ)); else moved[(tileX, tileZ)] = total;
             Dirty = true;
+            Version++;
             Changed?.Invoke();
         }
 
@@ -284,16 +292,27 @@ namespace ORE.TrackDb
         {
             moved = tiles.ToDictionary(t => t.Key, t => t.Value);
             Dirty = true;
+            Version++;
             Changed?.Invoke();
         }
 
-        /// <summary>With the route's save.</summary>
-        public static void Save()
+        /// <summary>With the route's save, also when a part of it failed. unsaved = the tiles whose .w files still wait: what the file
+        /// says about them stays as it was, and they are written with the save that writes their .w files.</summary>
+        public static void Save(ICollection<(int X, int Z)> unsaved = null)
         {
             if (!Dirty || route == null) return;
-            saved = new Dictionary<(int, int), Vector3>(moved);
+            var now = new Dictionary<(int, int), Vector3>(moved);
+            var waits = false;
+            foreach (var tile in unsaved ?? Array.Empty<(int X, int Z)>())
+            {
+                var was = saved.TryGetValue(tile, out var old);
+                if (moved.TryGetValue(tile, out var by) == was && by == old) continue;
+                if (was) now[tile] = old; else now.Remove(tile);
+                waits = true;
+            }
+            saved = now;
             Write();
-            Dirty = false;
+            Dirty = waits;
         }
     }
 }

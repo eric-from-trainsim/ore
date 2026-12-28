@@ -30,6 +30,8 @@
 //   2026-12-26 23:04 UTC  User: Terrain and Shadow set in F2 were lost at the save when the object had no StaticFlags line: it is added now.
 //                         Collision of a static object (Static / CollideObject). A block added before a changed one no longer breaks it.
 //   2026-12-27 14:16 UTC  The blocks of deleted objects are kept for undo after the save.
+//   2026-12-27 18:19 UTC  User: packed and binary .w files are read as text (WorldBinary) and saved as text; they were refused, and their highest UiD was read as 0.
+//   2026-12-27 21:01 UTC  TryDecode is used by TileShiftScan too.
 
 using System;
 using System.Collections.Generic;
@@ -225,6 +227,7 @@ namespace Orts.Viewer3D
             var final = WorldFileCleaner.Clean(output.ToString(), WorldFileCleaner.Current(), out var cleaned);
             if (cleaned != null) result.Cleaned.Add(name + ": " + cleaned);
             Backup(path, stamp, result);
+            if (WorldBinary.IsBinary(WorldBinary.Unpack(bytes))) ORE.OreLog.Write("Save: " + name + " was a binary file, now written as text (the original is in the backup)");
             var temp = path + ".ore-saving";
             File.WriteAllBytes(temp, encoding.GetPreamble().Concat(encoding.GetBytes(final)).ToArray());
             File.Copy(temp, path, true);
@@ -346,11 +349,28 @@ namespace Orts.Viewer3D
             return result;
         }
 
-        /// <summary>Text .w files only: UTF-16 (with BOM, as MSTS writes them) or plain 8-bit text.</summary>
-        static bool TryDecode(byte[] bytes, out string text, out Encoding encoding, out string why)
+        /// <summary>The text of a .w file: UTF-16 (with BOM, as MSTS writes them) or plain 8-bit text. Packed and binary files are
+        /// turned into text (WorldBinary), and a save then writes them as text.</summary>
+        internal static bool TryDecode(byte[] bytes, out string text, out Encoding encoding, out string why)
         {
             text = null;
             why = null;
+            try
+            {
+                bytes = WorldBinary.Unpack(bytes);
+                if (WorldBinary.IsBinary(bytes))
+                {
+                    text = WorldBinary.ToText(bytes);
+                    encoding = new UnicodeEncoding(false, true);
+                    return true;
+                }
+            }
+            catch (InvalidDataException error)
+            {
+                encoding = null;
+                why = "binary .w file that ORE cannot turn into text: " + error.Message;
+                return false;
+            }
             if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
                 encoding = new UnicodeEncoding(false, true);
             else if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
@@ -366,9 +386,9 @@ namespace Orts.Viewer3D
                 why = "not a SIMISA text file (header missing); not written";
                 return false;
             }
-            if (text.StartsWith("SIMISA@F", StringComparison.Ordinal) || text.StartsWith("SIMISA@@@@@@@@@@JINX0w4b", StringComparison.Ordinal) || text.Length > 24 && text[23] == 'b')
+            if (text.StartsWith("SIMISA@F", StringComparison.Ordinal) || text.Length > 24 && text[23] == 'b')
             {
-                why = "compressed or binary .w file; ORE only rewrites text .w files";
+                why = "binary .w file with an unknown header; not written";
                 return false;
             }
             return true;

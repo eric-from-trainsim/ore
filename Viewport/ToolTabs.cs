@@ -12,6 +12,7 @@
 //   2026-12-23 22:56 UTC  SettingsChanged: changed settings reach the Height and Map pages.
 //   2026-12-25 22:01 UTC  ReloadMapServices: map services imported on the Settings page.
 //   2026-12-27 04:37 UTC  HeightChoice, ImageryChoice and Working for the tile jobs of the plan view.
+//   2026-12-27 20:12 UTC  FollowTile: the choice Tile under the pointer names the tile.
 
 using System;
 using System.Collections.Generic;
@@ -126,6 +127,22 @@ namespace ORE
         const int WideFrom = 680;       // two group boxes side by side from this width
         const int NarrowWidth = 470;    // the widest row of one group box; less than this scrolls sideways
         const int ReportHeight = 180;
+
+        /// <summary>The choice "Tile under the pointer" of a page shows which tile that is now, so it can be seen before Start.</summary>
+        public static void FollowTile(RadioButton choice, Func<(int X, int Z)> here)
+        {
+            var text = choice.Text;
+            var timer = new Timer { Interval = 250, Enabled = true };
+            timer.Tick += (s, e) =>
+            {
+                if (!choice.Visible) return;
+                string now;
+                try { var (x, z) = here(); now = text + ": " + x + " " + z; }
+                catch (Exception) { now = text; }   // the route is just closing
+                if (choice.Text != now) choice.Text = now;
+            };
+            choice.Disposed += (s, e) => timer.Dispose();
+        }
 
         /// <summary>Lay a page out for its width: the two group boxes of "top" side by side (the first taking firstPercent) or
         /// one under the other, and a scroll bar once the report would get smaller than ReportHeight.</summary>

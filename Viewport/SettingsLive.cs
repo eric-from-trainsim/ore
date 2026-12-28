@@ -12,6 +12,7 @@
 //   2026-12-26 17:11 UTC  User: no route-specific settings.
 //   2026-12-27 13:52 UTC  User: camera height lock (cameraHeightLock).
 //   2026-12-27 14:30 UTC  View > Tool icons follows its setting.
+//   2026-12-27 17:55 UTC  showStatusBar.
 
 using System;
 using System.Collections.Generic;
@@ -126,6 +127,7 @@ namespace Orts.Viewer3D.Processes
             TileBoundaryItem.Checked = settings.GetBool("showTileBoundaries", true);
             OverlapItem.Checked = settings.GetBool("showOverlapTrack", false);
             ToolIconsItem.Checked = settings.GetBool("showToolIcons", true);
+            StatusBarItem.Checked = settings.GetBool("showStatusBar", true);
             LocationFlagsItem.Checked = settings.GetBool("showLocationFlags", true);
             ThumbnailsItem.Checked = settings.GetBool("previewThumbnails", true);
 

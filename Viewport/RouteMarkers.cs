@@ -15,6 +15,7 @@
 //   2026-12-23 11:59 UTC  Flags and typed coordinates use the same conversion as imagery and heights (MstsGeo) on the route's grid
 //                         origin. They followed the second grid origin (GridOrigin) before, up to 19 m from the imagery.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-27 19:29 UTC  ParseTile: a typed tile (Position window, To tile).
 
 using System;
 using System.Collections.Generic;
@@ -110,6 +111,20 @@ namespace ORE
                 Text = name + "  (" + source + ")",
                 Start = new OreStartLocation { HasStart = true, TileX = tileX, TileZ = tileZ, X = (float)x, Y = 0, Z = (float)z, Description = "Marker " + name + " (" + source + ")" },
             });
+        }
+
+        /// <summary>"tileX tileZ": the middle of that tile. Null with the problem.</summary>
+        public static OreStartLocation ParseTile(string text, out string problem)
+        {
+            var numbers = (text ?? "").Trim();
+            if (numbers.StartsWith("tile", StringComparison.OrdinalIgnoreCase)) numbers = numbers.Substring(4);
+            var parts = numbers.Split(new[] { ' ', ',', ';', '\t', ':' }, StringSplitOptions.RemoveEmptyEntries);
+            problem = "Type the tile's X and Z, such as -12308 14105";
+            if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var tileX)
+                || !int.TryParse(parts[1], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var tileZ)) return null;
+            if (!ORE.Geo.MstsGeo.OnMap(tileX, tileZ, 0, 0)) { problem = "Tile " + tileX + " " + tileZ + " is not on the MSTS map"; return null; }
+            problem = null;
+            return new OreStartLocation { HasStart = true, TileX = tileX, TileZ = tileZ, X = 0, Y = 0, Z = 0, Description = "Typed tile" };
         }
 
         /// <summary>"lat lon" (degrees, also with N S E W) or "tileX tileZ [x z]"; whole numbers beyond 180 are tiles. Null with the problem.</summary>

@@ -7,6 +7,8 @@
 //                         ORE-Downloads.exe: a small window with how far it is and a Stop button; closing or minimizing the window
 //                         puts it in the notification area. It gets height files and map images for the lists in UserData\Downloads
 //                         and leaves a route alone as soon as ORE takes its list back.
+//   2026-12-28 06:02 UTC  User: one file in five hours. The log tells when a tile starts, how long it took and every try again; the computer does not
+//                         //                         go to sleep while a tile is fetched.
 
 using System;
 using System.Collections.Generic;
@@ -140,7 +142,8 @@ namespace ORE.Downloads
                 {
                     if (held == null) continue;   // ORE is just closing or opening the route
                     if (!DownloadQueue.Waiting(queue.RoutePath)) continue;
-                    Fetch(queue, tile);
+                    StayAwake(true);
+                    try { Fetch(queue, tile); } finally { StayAwake(false); }
                     return true;
                 }
             }
@@ -149,10 +152,22 @@ namespace ORE.Downloads
             return false;
         }
 
+        /// <summary>The computer does not go to sleep by itself in the middle of a tile; the screen may still turn off. For this thread.</summary>
+        static void StayAwake(bool on)
+        {
+            try { SetThreadExecutionState(on ? 0x80000001 : 0x80000000); }
+            catch (Exception error) when (error is DllNotFoundException || error is EntryPointNotFoundException) { }
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern uint SetThreadExecutionState(uint state);
+
         void Fetch(QueuedRoute queue, QueuedTile tile)
         {
             Route = Path.GetFileName(Path.TrimEndingDirectorySeparator(queue.RoutePath));
             Step = "tile " + tile.X + " " + tile.Z;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            DownloadLog.Write(Route + ", tile " + tile.X + " " + tile.Z + ": started");
             using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token))
             using (var watch = new System.Threading.Timer(_ => { try { if (!DownloadQueue.Waiting(queue.RoutePath)) cancel.Cancel(); } catch (ObjectDisposedException) { } }, null, 300, 300))
             {
@@ -173,7 +188,7 @@ namespace ORE.Downloads
                     failed[key] = (tries, DateTime.UtcNow + Pauses[Math.Min(tries, Pauses.Length) - 1]);
                     Trouble = "Tile " + tile.X + " " + tile.Z + ": " + problem;
                 }
-                DownloadLog.Write(Route + ", tile " + tile.X + " " + tile.Z + ": " + (problem ?? "downloaded"));
+                DownloadLog.Write(Route + ", tile " + tile.X + " " + tile.Z + ": " + (problem ?? "downloaded") + " (" + clock.Elapsed.ToString(@"h\:mm\:ss") + ")");
             }
         }
 
@@ -189,7 +204,7 @@ namespace ORE.Downloads
             {
                 Step = name + "looking for heights";
                 using (var library = TileFetch.Library(queue.HeightFolders))
-                    TileFetch.Heights(tile.X, tile.Z, settings.Downloads, settings.LidarMetres, library, text => Step = name + text, f => Progress = (float)f, troubles, cancel);
+                    TileFetch.Heights(tile.X, tile.Z, settings.Downloads, settings.LidarMetres, library, text => Step = name + text, f => Progress = (float)f, troubles, cancel, text => DownloadLog.Write("  " + text));
                 cancel.ThrowIfCancellationRequested();
             }
             var service = settings.Service();

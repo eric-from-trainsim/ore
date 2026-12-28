@@ -45,6 +45,8 @@
 //   2026-12-24 22:47 UTC  User: in a low window the list tabs at the bottom give way, the library list always shows at least three rows
 //                         (LibraryPaneHeights). Spike track and Spike road in the library start a spike path.
 //   2026-12-27 13:48 UTC  User: no Class column in the library list (the class is in the tip of a row), the picture and its buttons to the right of the list.
+//   2026-12-28 04:44 UTC  User: right-click > Show in the shape viewer, also a double-click on the picture.
+//   2026-12-28 04:57 UTC  The right-click menu of the entries also opens in the big list.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -183,7 +185,8 @@ namespace ORE
             preview.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             preview.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             preview.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            Thumbnail = new PictureBox { Width = ShapeThumbnails.Width, Height = ShapeThumbnails.Height, Margin = new Padding(0, 0, 0, 2), BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
+            Thumbnail = new PictureBox { Cursor = Cursors.Hand, Width = ShapeThumbnails.Width, Height = ShapeThumbnails.Height, Margin = new Padding(0, 0, 0, 2), BorderStyle = BorderStyle.FixedSingle, SizeMode = PictureBoxSizeMode.Zoom };
+            Thumbnail.DoubleClick += (s, e) => ShowInViewer(PlaceTool.Entry);
             Thumbnail.Visible = EditorSettings.Current.GetBool("previewThumbnails", true);
             EntryInfo = new Label { AutoSize = false, Dock = DockStyle.Fill, AutoEllipsis = true, Margin = new Padding(0) };
             FavoriteButton = new Button { Text = "Add to favorites", Dock = DockStyle.Fill, Height = 26, AutoEllipsis = true, Margin = new Padding(0, 2, 0, 0), Enabled = false };
@@ -375,16 +378,21 @@ namespace ORE
             PlaceItem = new ToolStripMenuItem("Place");
             EntryMenu.Items.Add(PlaceItem);
             EntryMenu.Items.Add(favItem);
+            var viewItem = new ToolStripMenuItem("Show in the shape viewer");
+            EntryMenu.Items.Add(viewItem);
+            viewItem.Click += (s, e) => ShowInViewer(MenuEntry());
             EntryMenu.Opening += (s, e) =>
             {
                 var entry = MenuEntry();
                 if (entry == null) { e.Cancel = true; return; }
                 favItem.Text = PlaceTool.Lists.IsFavorite(entry.Key) ? "Remove from favorites" : "Add to favorites";
                 PlaceItem.Enabled = entry.Placeable;
+                viewItem.Enabled = ShapeOf(entry) != null;
             };
             favItem.Click += (s, e) => { var entry = MenuEntry(); if (entry != null) PlaceTool.ToggleFavorite(entry); };
             PlaceItem.Click += (s, e) => { var entry = MenuEntry(); if (entry != null) Choose(entry, true); };
 
+            LibraryList.ContextMenuStrip = EntryMenu;
             RecentUsedList = EntryList();
             FavoritesList = EntryList();
             RecentSelectedList = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false, Font = new Font("Consolas", 9f) };
@@ -714,11 +722,22 @@ namespace ORE
             ShowEntry(PlaceTool.Entry);
         }
 
-        string ShapePathOf(LibraryEntry entry)
+        /// <summary>Set by the editor: opens the shape viewer with a file.</summary>
+        public Action<string> ViewShape;
+
+        void ShowInViewer(LibraryEntry entry)
+        {
+            var file = entry == null ? null : ShapeOf(entry);
+            if (file != null) ViewShape?.Invoke(file);
+        }
+
+        string ShapePathOf(LibraryEntry entry) => EditorSettings.Current.GetBool("previewThumbnails", true) ? ShapeOf(entry) : null;
+
+        /// <summary>The .s file of a library entry; null for entries that have none.</summary>
+        string ShapeOf(LibraryEntry entry)
         {
             if (entry.Kind.Equals("Transfer", StringComparison.OrdinalIgnoreCase) || entry.Kind.Equals("Forest", StringComparison.OrdinalIgnoreCase) || entry.Filename.Length == 0)
                 return null;
-            if (!EditorSettings.Current.GetBool("previewThumbnails", true)) return null;
             try
             {
                 // Track / Global shapes keep their full path in Source.

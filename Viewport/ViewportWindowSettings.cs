@@ -12,6 +12,7 @@
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-17 22:18 UTC  ReadInt / WriteInt: other window values in the same section (Object Placement panel width
 //                         and floating place).
+//   2026-12-28 04:42 UTC  ReadText / WriteText: the shape viewer's last folder.
 
 using System;
 using System.Drawing;
@@ -58,6 +59,19 @@ namespace ORE
         }
 
         public static void WriteInt(string name, int value)
+        {
+            try { Store().SetUserValue(name, value); }
+            catch (Exception error) { OreLog.Write("Viewport window setting " + name + " could not be saved: " + error.Message); }
+        }
+
+        /// <summary>Any text of the [ViewportWindow] section, or null.</summary>
+        public static string ReadText(string name)
+        {
+            try { return Store().GetUserValue(name, typeof(string)) as string; }
+            catch (Exception error) { OreLog.Write("Viewport window setting " + name + " could not be read: " + error.Message); return null; }
+        }
+
+        public static void WriteText(string name, string value)
         {
             try { Store().SetUserValue(name, value); }
             catch (Exception error) { OreLog.Write("Viewport window setting " + name + " could not be saved: " + error.Message); }
