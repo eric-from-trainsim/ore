@@ -9,6 +9,8 @@
 //                         Walk() works out the way from them. ToPat / FromPat: Open Rails' .pat nodes and places.
 //                         No window code here, so Tests/PathTests can run it.
 //   2026-12-26 20:23 UTC  The point named in a message is never beyond the last.
+//   2026-12-29 03:36 UTC  Every point can be taken out again: TakeOut for reverse, waiting and end points, passing paths and switch settings; MoveStart for
+//                         the start. Snapshot holds the start too. Removing a reverse point leaves the way before it alone.
 
 using System;
 using System.Collections.Generic;
@@ -267,15 +269,16 @@ namespace ORE.TrackDb
                 var met = Follow();
                 if (met == Steps.Count) break;
                 var step = Steps[met];
-                if (step.Kind != StepKind.Switch) gone.Add(step.Kind == StepKind.Reverse ? "a reverse point" : step.Kind == StepKind.Wait ? "a waiting point" : "the end");
-                else if (step.Passing != null) gone.Add("a passing path");
-                else if (Graph[step.Node] is PathGraph.Node j && step.Leg != j.MainLeg) gone.Add("a switch setting");
+                if (step.Kind != StepKind.Switch || step.Passing != null || Graph[step.Node] is PathGraph.Node j && step.Leg != j.MainLeg) gone.Add(NameOf(step));
                 Steps.RemoveAt(met);
             }
             for (var i = 0; i < Points.Count; i++)
                 if (Points[i].Step?.Passing != null && PassingEnd(i) < 0) { Points[i].Step.Passing = null; gone.Add("a passing path"); }
             return gone;
         }
+
+        static string NameOf(Step step) => step.Kind == StepKind.Reverse ? "a reverse point" : step.Kind == StepKind.Wait ? "a waiting point" : step.Kind == StepKind.End ? "the end"
+            : step.Passing != null ? "a passing path" : "a switch setting";
 
         int Follow()
         {
@@ -387,8 +390,71 @@ namespace ORE.TrackDb
 
         public List<string> Remove(Step step)
         {
+            // A switch passed before the step with nothing chosen would otherwise take the choice made for a later pass over it.
+            var at = Points.FindIndex(p => p.Step == step);
+            for (var j = at - 1; j >= 0; j--)
+                if (Points[j].Kind == PointKind.Switch && Points[j].Facing && Points[j].Step == null && Steps.Skip(Points[j].StepIndex).Any(s => s.Kind == StepKind.Switch && s.Node == Points[j].Node))
+                    Steps.Insert(Points[j].StepIndex, new Step { Kind = StepKind.Switch, Node = Points[j].Node, Leg = Points[j].Leg });
+            var later = new HashSet<Step>(Steps.Skip(Steps.IndexOf(step) + 1));
             Steps.Remove(step);
+            // A later point on track the train passed before already would be met there now and cut the way short: it goes.
+            for (var gone = new List<string>(); ; )
+            {
+                gone.AddRange(Walk());
+                var early = Points.Take(at).FirstOrDefault(p => p.Step != null && later.Contains(p.Step));
+                if (early == null) return gone;
+                gone.Add(NameOf(early.Step));
+                Steps.Remove(early.Step);
+            }
+        }
+
+        /// <summary>What taking point i out would do, in a few words, or null when nothing was put there.</summary>
+        public string Removable(int i)
+        {
+            var p = Points[i];
+            switch (p.Kind)
+            {
+                case PointKind.Start: return "the start";
+                case PointKind.Reverse: return "the reverse point";
+                case PointKind.Wait: return "the waiting point";
+                case PointKind.End: return "the end";
+                case PointKind.Switch: return !p.Facing ? null : p.Step?.Passing != null ? "the passing path" : p.Leg != p.MainLeg ? "the switch setting" : null;
+                default: return null;
+            }
+        }
+
+        /// <summary>Takes out what was put at point i (not the start, see MoveStart). A switch goes back to its main leg.</summary>
+        public List<string> TakeOut(int i)
+        {
+            var p = Points[i];
+            if (Removable(i) == null || p.Kind == PointKind.Start) return new List<string>();
+            if (p.Kind != PointKind.Switch) return Remove(p.Step);
+            if (p.Step?.Passing == null) return SetLeg(i, p.MainLeg);
+            p.Step.Passing = null;
             return Walk();
+        }
+
+        /// <summary>The path starts somewhere else. On the path (after point i) the way in front of the new start is dropped; elsewhere (i = -1)
+        /// the train leaves the way that keeps most of the points, ahead decides when both keep the same.</summary>
+        public List<string> MoveStart(int i, int vector, float offset, bool ahead)
+        {
+            if (i >= 0)
+            {
+                ahead = Points[i].Forward;
+                Steps.RemoveRange(0, Points[i].StepIndex + (Points[i].Step != null ? 1 : 0));
+            }
+            StartVector = vector; StartOffset = offset; StartForward = ahead;
+            if (i >= 0) return Walk();
+            var all = Steps.Select(s => s.Copy()).ToList();
+            var gone = Walk();
+            if (gone.Count == 0) return gone;
+            var kept = Steps;
+            Steps = all; StartForward = !ahead;
+            var other = Walk();
+            if (Steps.Count > kept.Count) return other;
+            Steps = kept; StartForward = ahead;
+            Walk();
+            return gone;
         }
 
         /// <summary>Point where the passing path that leaves at point i comes back, or -1.</summary>
@@ -748,8 +814,8 @@ namespace ORE.TrackDb
         }
 
         /// <summary>A copy of the choices, for undo.</summary>
-        public (bool Forward, List<Step> Steps) Snapshot() => (StartForward, Steps.Select(s => s.Copy()).ToList());
-        public void Restore((bool Forward, List<Step> Steps) from) { StartForward = from.Forward; Steps = from.Steps.Select(s => s.Copy()).ToList(); Walk(); }
+        public (int Vector, float Offset, bool Forward, List<Step> Steps) Snapshot() => (StartVector, StartOffset, StartForward, Steps.Select(s => s.Copy()).ToList());
+        public void Restore((int Vector, float Offset, bool Forward, List<Step> Steps) from) { StartVector = from.Vector; StartOffset = from.Offset; StartForward = from.Forward; Steps = from.Steps.Select(s => s.Copy()).ToList(); Walk(); }
 
         // ---------------------------------------------------------------- waiting points
 

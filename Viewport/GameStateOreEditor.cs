@@ -221,6 +221,7 @@
 //   2026-12-28 21:59 UTC  Editing lock: checked before each save, title and message when another ORE takes the route or gives it back.
 //   2026-12-28 23:29 UTC  User: Track follows terrain in Tools and right-click > Track; Smooth angle keeps fixed pieces.
 //   2026-12-29 02:37 UTC  A selected forest finds its entry of forests.dat (favorites, place another).
+//   2026-12-29 03:36 UTC  The message of the brush key names the eraser.
 
 using System;
 using System.Collections.Generic;
@@ -1582,7 +1583,7 @@ namespace Orts.Viewer3D.Processes
             ORE.TerrainSession.Active = true;
             ORE.TerrainSession.NotifyChanged();
             var tool = ORE.TerrainSession.Tool;
-            var with = tool == ORE.TerrainToolKind.Materials ? " (" + (ORE.TerrainSession.Material == 0 ? "imagery" : ORE.TerrainSession.Materials?.Find(ORE.TerrainSession.Material)?.Name ?? "no material") + ")"
+            var with = tool == ORE.TerrainToolKind.Materials ? " (" + (ORE.TerrainSession.Eraser ? "eraser" : ORE.TerrainSession.Material == 0 ? "imagery" : ORE.TerrainSession.Materials?.Find(ORE.TerrainSession.Material)?.Name ?? "no material") + ")"
                 : tool == ORE.TerrainToolKind.Patch ? " (" + (!string.IsNullOrEmpty(ORE.TerrainSession.PutTexture) ? ORE.TerrainSession.PutTexture : ORE.TerrainSession.Picked?.Texture ?? "no texture yet") + ")" : "";
             Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Brush on: " + tool + with + ". " + ORE.EditorKeys.BindingText("BrushToggle") + " turns it off");
         }

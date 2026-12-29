@@ -24,6 +24,7 @@
 //   2026-12-26 03:32 UTC  User: Water tab, buttons that turn water on or off for the whole tile.
 //   2026-12-27 14:55 UTC  User: Patch and Materials as on the Objects tab: the picture, the texture's details and the buttons to the right of the list, which
 //                         //                         uses the width of the pane. A material's texture is in the tip of its row.
+//   2026-12-29 03:36 UTC  User: Materials has a tick for the eraser and a brush shape, round or square.
 
 using System;
 using System.Collections.Generic;
@@ -40,13 +41,13 @@ namespace ORE
     public sealed class TerrainPanel : UserControl
     {
         readonly ObjectSelection Selection;
-        readonly CheckBox ModeBox, LockBox, Keep8Box;
+        readonly CheckBox ModeBox, LockBox, Keep8Box, EraserBox;
         readonly ToolTabControl Tabs;
         readonly FlowLayoutPanel[] Bodies = new FlowLayoutPanel[6];
         readonly GroupBox BrushGroup;
         readonly NumericUpDown SizeBox, IntensityBox, TargetBox, SampleHeightBox, TilingBox, BiasBox, WaterBox;
         readonly NumericUpDown FormationBox, ReachBox, BallastBox;
-        readonly ComboBox FalloffBox, PaintBrushBox, ModeCombo, CutBox, FillBox;
+        readonly ComboBox FalloffBox, PaintBrushBox, PaintShapeBox, ModeCombo, CutBox, FillBox;
         readonly ListBox TextureList, MaterialList;
         readonly Label PickedLabel, StatusLabel;
         readonly TexturePreview PaintPreview, MaterialPreview;
@@ -235,20 +236,30 @@ namespace ORE
             {
                 if (filling || MaterialList.SelectedItem == null) return;
                 TerrainSession.Material = (MaterialList.SelectedItem as MaterialItem)?.Uid ?? 0;
+                TerrainSession.Eraser = false;
                 TerrainSession.NotifyChanged();
             };
             MaterialPreview = new TexturePreview(this);
             Row(mats, null, Beside(TerrainToolKind.Materials, MaterialList, MaterialPreview,
                 Btn("Browse...", "Choose a texture in any folder to paint with the brush; a copy goes into the route's TERRTEX folder (with its Snow, Spring and Autumn versions) and it joins the materials in the list", BrowseMaterial),
                 Btn("From Patch", "Make the texture chosen on the Patch tab a material and paint with it", AddMaterial)));
+            EraserBox = new CheckBox { AutoSize = true };
+            EditorKeys.Follow(EraserBox, () => EraserBox.Text = "Eraser: take paint off" + EditorKeys.Hint("TerrainEraser"));
+            EraserBox.CheckedChanged += (s, e) => { if (filling) return; TerrainSession.Eraser = EraserBox.Checked; TerrainSession.NotifyChanged(); };
+            new ToolTip().SetToolTip(EraserBox, "The brush removes painted materials, so the map picture or patch texture under them shows again. Size, type and shape of the brush stay the same.");
+            Row(mats, null, EraserBox);
             PaintBrushBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
             PaintBrushBox.Items.AddRange(new object[] { "Solid", "Airbrush" });
             PaintBrushBox.SelectedIndexChanged += (s, e) => { if (!filling) TerrainSession.PaintBrush = (PaintBrushType)PaintBrushBox.SelectedIndex; };
             new ToolTip().SetToolTip(PaintBrushBox, "Solid: full cover to the edge. Airbrush: soft edge, builds up with each pass; Intensity (0 to 1) is the cover per pass at the centre.");
             Row(mats, "Brush type", PaintBrushBox);
-            Row(mats, null, new Label { Text = "Shift paints imagery (the patch texture) back; Alt+click picks.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
-            Row(mats, null, Buttons(Btn("Paint along selected", "One pass along every selected object (right-click the ground for the nearest track or road vector)", () => Selection.PaintAlongSelected()),
-                Btn("Paint imagery back", "Choose the material with id 0: the brush brings the patch texture or map imagery back", () => { TerrainSession.Material = 0; TerrainSession.NotifyChanged(); })));
+            PaintShapeBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
+            PaintShapeBox.Items.AddRange(new object[] { "Round", "Square" });
+            PaintShapeBox.SelectedIndexChanged += (s, e) => { if (!filling) TerrainSession.PaintShape = (PaintBrushShape)PaintShapeBox.SelectedIndex; };
+            new ToolTip().SetToolTip(PaintShapeBox, "Square: the sides lie along and across the view, so turn the camera to line up an edge. Hold Ctrl in a stroke to keep it on a straight line.");
+            Row(mats, "Brush shape", PaintShapeBox);
+            Row(mats, null, new Label { Text = "Shift erases while held; Alt+click picks a material. Square brush: Ctrl keeps the stroke straight.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
+            Row(mats, null, Buttons(Btn("Paint along selected", "One pass along every selected object (right-click the ground for the nearest track or road vector)", () => Selection.PaintAlongSelected())));
 
             var holes = Table("Holes", TerrainToolKind.Holes, out _);
             Row(holes, null, new Label { Text = "Click marks the corner nearest the pointer (orange: will hide, green: will come back). Shift+click restores a hidden corner.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
@@ -503,6 +514,7 @@ namespace ORE
         {
             var m = TerrainSession.Materials.ForTexture(texture, out var added);
             TerrainSession.Material = m.Uid;
+            TerrainSession.Eraser = false;
             if (added)
             {
                 TerrainSession.MaterialsChanged();
@@ -530,6 +542,8 @@ namespace ORE
                 IntensityBox.Value = Math.Max(IntensityBox.Minimum, Math.Min(IntensityBox.Maximum, (decimal)b.Intensity));
                 FalloffBox.SelectedIndex = (int)b.Falloff;
                 PaintBrushBox.SelectedIndex = (int)TerrainSession.PaintBrush;
+                PaintShapeBox.SelectedIndex = (int)TerrainSession.PaintShape;
+                EraserBox.Checked = TerrainSession.Eraser;
                 ModeCombo.SelectedIndex = (int)b.Mode;
                 TargetBox.Value = Math.Max(TargetBox.Minimum, Math.Min(TargetBox.Maximum, (decimal)b.Target));
                 Keep8Box.Checked = b.Keep8mHeights;

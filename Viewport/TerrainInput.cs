@@ -32,6 +32,9 @@
 //                         message says when the water lies under the ground.
 //   2026-12-27 14:03 UTC  An edit the 3D view can't show is said once, and tried again.
 //   2026-12-27 20:12 UTC  TerrainTileHere: with the pointer over a pane the tile where it was last in the 3D view, not the ground behind the button clicked.
+//   2026-12-29 03:36 UTC  User: eraser for painted materials (key 7) and a square brush whose sides follow the camera (key 8); the square keeps its heading
+//                         during a stroke, Ctrl keeps the stroke on a straight line. Orange-red outline while paint is taken off.
+//   2026-12-29 03:49 UTC  Fixed: the brush outline was hidden under tiles with painted materials, because those are drawn later; it is drawn over the ground now.
 
 using System;
 using System.Collections.Generic;
@@ -116,6 +119,23 @@ namespace Orts.Viewer3D
                     TerrainSession.NotifyChanged();
                     TerrainMessage("Terrain tool: " + TerrainSession.Tool);
                 }
+            if (ORE.EditorKeys.Pressed("TerrainEraser"))
+            {
+                EndTerrainStroke();
+                // From another tool the key always brings the eraser.
+                TerrainSession.Eraser = TerrainSession.Tool != TerrainToolKind.Materials || !TerrainSession.Eraser;
+                TerrainSession.Tool = TerrainToolKind.Materials;
+                TerrainSession.NotifyChanged();
+                TerrainMessage(TerrainSession.Eraser ? "Eraser on: the brush takes painted materials off" : "Eraser off: the brush paints " + PaintName(TerrainSession.Material));
+            }
+            if (ORE.EditorKeys.Pressed("PaintBrushShape"))
+            {
+                EndTerrainStroke();
+                TerrainSession.PaintShape = TerrainSession.PaintShape == PaintBrushShape.Square ? PaintBrushShape.Round : PaintBrushShape.Square;
+                TerrainSession.Tool = TerrainToolKind.Materials;
+                TerrainSession.NotifyChanged();
+                TerrainMessage(TerrainSession.PaintShape == PaintBrushShape.Square ? "Square brush: its sides follow the camera. Ctrl keeps a stroke on a straight line" : "Round brush");
+            }
             var sizeDown = ORE.EditorKeys.Pressed("BrushSmaller"); var sizeUp = ORE.EditorKeys.Pressed("BrushLarger");
             var strDown = ORE.EditorKeys.Pressed("BrushWeaker"); var strUp = ORE.EditorKeys.Pressed("BrushStronger");
             if (sizeDown || sizeUp || strDown || strUp)
@@ -148,6 +168,30 @@ namespace Orts.Viewer3D
                 EndTerrainStroke();
             // In terrain mode the left button never selects objects.
             return UserInput.IsMouseLeftButtonPressed || UserInput.IsMouseLeftButtonDown;
+        }
+
+        static string PaintName(uint uid) => uid == 0 ? "imagery (patch texture)" : TerrainSession.Materials?.Find(uid)?.Name ?? uid.ToString();
+
+        static bool Erasing => TShift || TerrainSession.PaintUid == 0;
+
+        /// <summary>Material stroke going on: heading of the square brush (null = round), where it began, the last dab, texels changed.</summary>
+        float? StrokeHeading;
+        (double X, double Z) StrokeFrom;
+        (double X, double Z)? LastDab;
+        int StrokeTexels;
+        bool StrokeErases;
+
+        /// <summary>Where the material brush is: under the pointer or, with Ctrl held in a stroke of the square brush, on the line through the
+        /// stroke's start along the side of the square that it follows most.</summary>
+        (double X, double Z) MaterialPoint()
+        {
+            var at = (X: TerrainPointerX, Z: TerrainPointerZ);
+            if (!TCtrl || StrokeHeading == null || TerrainToolUndo == null) return at;
+            var turn = StrokeHeading.Value * Math.PI / 180;
+            double sin = Math.Sin(turn), cos = Math.Cos(turn), dx = at.X - StrokeFrom.X, dz = at.Z - StrokeFrom.Z;
+            double u = dx * cos - dz * sin, v = dx * sin + dz * cos;
+            if (Math.Abs(u) >= Math.Abs(v)) v = 0; else u = 0;
+            return (StrokeFrom.X + u * cos + v * sin, StrokeFrom.Z - u * sin + v * cos);
         }
 
         void UpdateTerrainPointer()
@@ -230,12 +274,18 @@ namespace Orts.Viewer3D
                         if (TAlt)
                         {
                             TerrainSession.Material = MaterialPaint.MaterialAt(store, TerrainPointerX, TerrainPointerZ);
+                            TerrainSession.Eraser = false;
                             TerrainSession.NotifyChanged();
-                            TerrainMessage("Picked material " + (TerrainSession.Material == 0 ? "imagery (patch texture)" : TerrainSession.Materials.Find(TerrainSession.Material)?.Name ?? TerrainSession.Material.ToString()));
+                            TerrainMessage("Picked material " + PaintName(TerrainSession.Material));
                             return;
                         }
                         TerrainToolUndo = new MstsTerrainStore.Snapshot(store);
-                        TerrainToolDescription = "material painting";
+                        StrokeErases = Erasing;
+                        TerrainToolDescription = StrokeErases ? "material erasing" : "material painting";
+                        StrokeHeading = TerrainSession.PaintShape == PaintBrushShape.Square ? Viewer.EditorCamera?.HeadingDegrees : null;
+                        StrokeFrom = (TerrainPointerX, TerrainPointerZ);
+                        LastDab = null;
+                        StrokeTexels = 0;
                         break;
                     case TerrainToolKind.Holes:
                         if (TerrainEdits.HoleCorner(store, TerrainPointerX, TerrainPointerZ, out var ht, out var hx, out var hz, out _))
@@ -309,12 +359,16 @@ namespace Orts.Viewer3D
                                 }
                                 break;
                             case TerrainToolKind.Materials:
-                                var res = MaterialPaint.Paint(store, TerrainToolUndo, TerrainPointerX, TerrainPointerZ, r, TShift ? 0u : TerrainSession.Material, TerrainSession.PmapSide, TerrainSession.LockCorridor(),
-                                    TerrainSession.PaintBrush, Math.Min(1f, TerrainSession.Brush.Intensity) * 0.2, PaintRandom);
+                                var dab = MaterialPoint();
+                                var res = MaterialPaint.Paint(store, TerrainToolUndo, dab.X, dab.Z, r, TShift ? 0u : TerrainSession.PaintUid, TerrainSession.PmapSide, TerrainSession.LockCorridor(),
+                                    TerrainSession.PaintBrush, Math.Min(1f, TerrainSession.Brush.Intensity) * 0.2, PaintRandom, StrokeHeading, LastDab);
+                                LastDab = dab;
+                                StrokeTexels += res.Texels;
+                                StrokeErases &= Erasing;
                                 // Straight into the 3D view's map texture; the files follow at the end of the stroke.
                                 foreach (var region in res.Regions) TerrainViewer.EditorPaint.Enqueue(region);
                                 // Erasing where paint is merged into the texture below: show the original textures first.
-                                if (TShift)
+                                if (Erasing)
                                 {
                                     var under = res.Tiles.Where(t => store.Merge.HasMerged(t.Item1, t.Item2) && Unmerged.Add(t)).ToList();
                                     if (under.Count > 0) TerrainSession.Refresh(under, true, true);
@@ -391,6 +445,8 @@ namespace Orts.Viewer3D
                 TerrainToolUndo = null;
                 var water = TerrainSession.Tool == TerrainToolKind.Water ? SettleWater(undo) : (Text: null, Warning: false);
                 TerrainSession.Done(undo, TerrainToolDescription, materials);
+                if (materials && StrokeErases && StrokeTexels == 0)
+                    TerrainMessage("Eraser: nothing to take off here. It removes painted materials, not under locked track; textures put on patches are undone with Restore imagery on the Patch tab");
                 if (water.Text != null) TerrainMessage(water.Text, water.Warning);
             }
         }
@@ -731,9 +787,30 @@ namespace Orts.Viewer3D
                 if (TerrainSession.Active && TerrainPointerValid)
                 {
                     var r = TerrainSession.Tool == TerrainToolKind.Samples || TerrainSession.Tool == TerrainToolKind.Holes ? 2f : TerrainSession.Brush.Radius;
-                    var color = TerrainSession.Tool == TerrainToolKind.Height && TShift ? Color.OrangeRed : Color.Yellow;
+                    var painting = TerrainSession.Tool == TerrainToolKind.Materials;
+                    var color = TerrainSession.Tool == TerrainToolKind.Height && TShift || painting && Erasing ? Color.OrangeRed : Color.Yellow;
+                    var at = painting ? MaterialPoint() : (X: TerrainPointerX, Z: TerrainPointerZ);
+                    var square = painting && TerrainSession.PaintShape == PaintBrushShape.Square ? (TerrainToolUndo != null ? StrokeHeading : null) ?? Viewer.EditorCamera?.HeadingDegrees : null;
+                    if (square != null)
+                    {
+                        var turn = square.Value * Math.PI / 180;
+                        double sin = Math.Sin(turn), cos = Math.Cos(turn);
+                        (double X, double Z) Corner(double u, double v) => (at.X + r * (u * cos + v * sin), at.Z + r * (v * cos - u * sin));
+                        var corners = new[] { Corner(-1, -1), Corner(-1, 1), Corner(1, 1), Corner(1, -1) };
+                        const int parts = 12;
+                        for (var i = 0; i < 4; i++)
+                        {
+                            var a = corners[i]; var b = corners[(i + 1) % 4];
+                            for (var k = 0; k < parts; k++)
+                            {
+                                double x1 = a.X + (b.X - a.X) * k / parts, z1 = a.Z + (b.Z - a.Z) * k / parts;
+                                double x2 = a.X + (b.X - a.X) * (k + 1) / parts, z2 = a.Z + (b.Z - a.Z) * (k + 1) / parts;
+                                Line(x1, G(x1, z1), z1, x2, G(x2, z2), z2, color);
+                            }
+                        }
+                    }
                     const int n = 48;
-                    for (var i = 0; i < n; i++)
+                    for (var i = 0; i < n && square == null; i++)
                     {
                         double a1 = 2 * Math.PI * i / n, a2 = 2 * Math.PI * (i + 1) / n;
                         double x1 = TerrainPointerX + r * Math.Cos(a1), z1 = TerrainPointerZ + r * Math.Sin(a1);
@@ -804,7 +881,7 @@ namespace Orts.Viewer3D
             if (lines.Count >= 2)
             {
                 var identity = Matrix.Identity;
-                frame.AddPrimitive(TerrainLineMaterial, new LinePrimitive(lines.ToArray()), RenderPrimitiveGroup.World, ref identity);
+                frame.AddPrimitive(TerrainLineMaterial, new LinePrimitive(lines.ToArray()), RenderPrimitiveGroup.Overlay, ref identity);
             }
         }
 

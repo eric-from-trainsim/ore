@@ -20,6 +20,8 @@
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
 //   2026-12-23 17:05 UTC  ForTexture: the material of a texture chosen with Browse.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-29 03:36 UTC  Paint takes a heading for a square brush: straight edges at that heading, and Solid fills the way since the last dab, so a
+//                         fast drag has no gaps and its edge stays straight.
 
 using System;
 using System.Collections.Generic;
@@ -134,6 +136,9 @@ namespace ORE.Terrain
     /// <summary>Material brush types. Solid: every texel in the radius. Airbrush: soft edge, builds up with each pass.</summary>
     public enum PaintBrushType { Solid, Airbrush }
 
+    /// <summary>Outline of the material brush. Square: its sides lie along and across the view, so its strokes have straight edges.</summary>
+    public enum PaintBrushShape { Round, Square }
+
     public static class MaterialPaint
     {
         /// <summary>Chance (0..1) that a texel this far from the centre (or centre line) takes the paint in one pass.</summary>
@@ -162,15 +167,37 @@ namespace ORE.Terrain
             return true;
         }
 
-        /// <summary>Paints a round brush of one material at a world point; uid 0 = restore imagery (patch texture).
+        /// <summary>Is a place inside a square with half side r that is moved in a straight line? All in the square's own directions:
+        /// (u, v) = the place seen from where the square starts, (du, dv) = the way it moves.</summary>
+        internal static bool InSweep(double u, double v, double du, double dv, double r)
+        {
+            double t0 = 0, t1 = 1;
+            bool Clip(double at, double way)
+            {
+                if (Math.Abs(way) < 1e-9) return Math.Abs(at) <= r;
+                double a = (at - r) / way, b = (at + r) / way;
+                t0 = Math.Max(t0, Math.Min(a, b)); t1 = Math.Min(t1, Math.Max(a, b));
+                return t0 <= t1;
+            }
+            return Clip(u, du) && Clip(v, dv);
+        }
+
+        /// <summary>Paints one material at a world point; uid 0 = restore imagery (patch texture). Round, or with squareHeading (degrees) a square
+        /// with half side radius turned to that heading; a solid square also covers the way from the place "from" (the last dab).
         /// Tiles without a map get one (side from Settings > Terrain, default 4096). Locked samples are not painted.</summary>
         public static PaintResult Paint(MstsTerrainStore store, MstsTerrainStore.Snapshot undo, double cx, double cz, float radius, uint uid, int newSide = 4096, TrackCorridor locked = null,
-            PaintBrushType type = PaintBrushType.Solid, double intensity = 1, Random random = null)
+            PaintBrushType type = PaintBrushType.Solid, double intensity = 1, Random random = null, double? squareHeading = null, (double X, double Z)? from = null)
         {
             var result = new PaintResult();
             random = random ?? new Random();
-            for (var tz = MstsTerrainStore.TileOf(cz - radius); tz <= MstsTerrainStore.TileOf(cz + radius); tz++)
-                for (var tx = MstsTerrainStore.TileOf(cx - radius); tx <= MstsTerrainStore.TileOf(cx + radius); tx++)
+            var turn = (squareHeading ?? 0) * Math.PI / 180;
+            double sin = Math.Sin(turn), cos = Math.Cos(turn);
+            var reach = squareHeading == null ? radius : radius * (Math.Abs(sin) + Math.Abs(cos));
+            var start = squareHeading != null && type == PaintBrushType.Solid && from != null ? from.Value : (X: cx, Z: cz);
+            double west = Math.Min(cx, start.X) - reach, east = Math.Max(cx, start.X) + reach, south = Math.Min(cz, start.Z) - reach, north = Math.Max(cz, start.Z) + reach;
+            double du = (cx - start.X) * cos - (cz - start.Z) * sin, dv = (cx - start.X) * sin + (cz - start.Z) * cos;
+            for (var tz = MstsTerrainStore.TileOf(south); tz <= MstsTerrainStore.TileOf(north); tz++)
+                for (var tx = MstsTerrainStore.TileOf(west); tx <= MstsTerrainStore.TileOf(east); tx++)
                 {
                     var tile = store.Tile(tx, tz);
                     if (tile == null) continue;
@@ -183,10 +210,10 @@ namespace ORE.Terrain
                     var texel = TerrainTile.TileSize / side;
                     var baseX = MstsTerrainStore.WorldX(tx, -1024f);
                     var baseZ = MstsTerrainStore.WorldZ(tz, 1024f);
-                    var x0 = Math.Max(0, (int)Math.Floor((cx - radius - baseX) / texel));
-                    var x1 = Math.Min(side - 1, (int)Math.Ceiling((cx + radius - baseX) / texel));
-                    var z0 = Math.Max(0, (int)Math.Floor((baseZ - (cz + radius)) / texel));
-                    var z1 = Math.Min(side - 1, (int)Math.Ceiling((baseZ - (cz - radius)) / texel));
+                    var x0 = Math.Max(0, (int)Math.Floor((west - baseX) / texel));
+                    var x1 = Math.Min(side - 1, (int)Math.Ceiling((east - baseX) / texel));
+                    var z0 = Math.Max(0, (int)Math.Floor((baseZ - north) / texel));
+                    var z1 = Math.Min(side - 1, (int)Math.Ceiling((baseZ - south) / texel));
                     var r2 = (double)radius * radius;
                     var count = 0;
                     for (var z = z0; z <= z1; z++)
@@ -195,9 +222,20 @@ namespace ORE.Terrain
                         for (var x = x0; x <= x1; x++)
                         {
                             var wx = baseX + (x + 0.5) * texel;
-                            var d2 = (wx - cx) * (wx - cx) + (wz - cz) * (wz - cz);
-                            if (d2 > r2) continue;
-                            if (type == PaintBrushType.Airbrush && random.NextDouble() >= Coverage(type, Math.Sqrt(d2), radius, intensity)) continue;
+                            double distance;
+                            if (squareHeading == null)
+                            {
+                                var d2 = (wx - cx) * (wx - cx) + (wz - cz) * (wz - cz);
+                                if (d2 > r2) continue;
+                                distance = Math.Sqrt(d2);
+                            }
+                            else
+                            {
+                                double ex = wx - start.X, ez = wz - start.Z, u = ex * cos - ez * sin, v = ex * sin + ez * cos;
+                                if (!InSweep(u, v, du, dv, radius)) continue;
+                                distance = Math.Max(Math.Abs(u), Math.Abs(v));
+                            }
+                            if (type == PaintBrushType.Airbrush && random.NextDouble() >= Coverage(type, distance, radius, intensity)) continue;
                             if (locked != null && locked.Contains(wx, wz, locked.MaxReach)) continue;
                             var i = z * side + x;
                             if (tile.PmapIds[i] == id) continue;

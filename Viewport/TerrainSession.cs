@@ -27,6 +27,7 @@
 //   2026-12-27 14:03 UTC  User: memory and stopped updates. Undo data goes to files (UndoStore) in the temporary folder, folders left by a run that did not end properly are removed, a live copy that can't be written is tried again (RetryFailed), and the save looks up the pictures in use once.
 //   2026-12-27 19:16 UTC  The files of removed tiles are deleted after the tiles are written, outside the lock, with a progress window for many of them (user:
 //                         the save froze for 98 seconds).
+//   2026-12-29 03:36 UTC  Eraser, PaintShape and PaintUid: taking paint off with the Materials brush, square brush.
 
 using System;
 using System.Collections.Generic;
@@ -67,6 +68,12 @@ namespace ORE
         public static uint Material;
         /// <summary>Material brush type: Solid or Airbrush (soft edge, builds up), for strokes and for Paint along.</summary>
         public static PaintBrushType PaintBrush = PaintBrushType.Solid;
+        /// <summary>Round, or Square turned with the camera, for strokes.</summary>
+        public static PaintBrushShape PaintShape = PaintBrushShape.Round;
+        /// <summary>Materials tool: the brush takes paint off. The chosen material stays chosen.</summary>
+        public static bool Eraser;
+        /// <summary>What the brush puts on the ground now: the material, or 0 with the eraser on.</summary>
+        public static uint PaintUid => Eraser ? 0 : Material;
 
         /// <summary>Raised when the pane should show new values (tool, brush, picked texture).</summary>
         public static event Action Changed;
@@ -111,6 +118,7 @@ namespace ORE
         public static void Open(string routePath)
         {
             RoutePath = routePath;
+            Eraser = false;
             ORE.Geo.GridOrigin.Use(routePath);
             ORE.Imagery.ImageryOffset.Load(routePath);
             Store = new MstsTerrainStore(routePath);
@@ -144,6 +152,7 @@ namespace ORE
             if (Use("terrainBrushFalloff")) Brush.Falloff = string.Equals(falloff, "linear", StringComparison.OrdinalIgnoreCase) ? BrushFalloff.Linear
                 : string.Equals(falloff, "flat", StringComparison.OrdinalIgnoreCase) ? BrushFalloff.Flat : BrushFalloff.Smooth;
             if (Use("terrainPaintBrush")) PaintBrush = string.Equals(s.GetString("terrainPaintBrush", "solid"), "airbrush", StringComparison.OrdinalIgnoreCase) ? PaintBrushType.Airbrush : PaintBrushType.Solid;
+            if (Use("terrainPaintShape")) PaintShape = string.Equals(s.GetString("terrainPaintShape", "round"), "square", StringComparison.OrdinalIgnoreCase) ? PaintBrushShape.Square : PaintBrushShape.Round;
             if (Use("terrainTrackLock")) TrackLock = s.GetBool("terrainTrackLock", true);
             if (Use("terrainTrackLockMargin")) TrackLockMargin = Clamp(s.GetFloat("terrainTrackLockMargin", 2f), 0f, 20f);
             if (Use("terrainFormationWidth")) CutFill.FormationHalfWidth = Clamp(s.GetFloat("terrainFormationWidth", 3f), 0.5f, 30f);

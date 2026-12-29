@@ -253,6 +253,7 @@ Change history:
 - 2026-12-28 23:44 UTC  Track follows terrain (Tools, right-click > Track). Smooth angle keeps fixed track pieces. Ruling grade for both.
 - 2026-12-29 00:37 UTC  Shape viewer: Convert to PNG.
 - 2026-12-29 02:41 UTC  Forests are placed from the object list, class "(forest)". No new keys.
+- 2026-12-29 03:51 UTC  7 = eraser, 8 = brush round / square (terrain brush, Materials). Plan view: Remove point for train paths.
 
 ## Starting ORE
 
@@ -627,6 +628,13 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   takes the one chosen on the Patch tab); drag paints it into the tile's `.pmap` (4096 x 4096 = 0.5 m texels by
   default). **Shift** paints "imagery" (id 0) back, which shows the patch texture (later: the map imagery of P8).
   **Brush type**: Solid (full paint inside the ring) or Airbrush (builds up with the intensity while you hold).
+  **Eraser** (**7**, or the tick on the tab): the brush takes painted materials off, so the map picture or patch texture under them shows
+  again; the chosen material stays chosen. Holding **Shift** does the same for one stroke. The outline is orange-red while paint is taken off.
+  It doesn't change textures put on patches with the Patch tab: **Patch > Restore imagery** undoes those. Track lock keeps the ground under track
+  as it is, for paint and eraser.
+  **Brush shape** (**8**): Round, or Square with its sides along and across the view. Turn the camera to line up an edge; a stroke keeps the angle
+  it began with. Hold **Ctrl** in a stroke to keep it on a straight line. Close to the camera Open Rails roughens the borders between
+  materials by about a foot; the painted area itself is straight.
   **Alt+click** picks the material under the pointer. Open Rails shows materials only on the 3 x 3 tiles round the camera.
 - **Paint merged on save**: every terrain save (Ctrl+S) draws the paint into the terrain textures, so it also shows farther
   away. Each painted 128 m patch gets its own texture `<tile>_paint_<east>_<south>.dds` in TERRTEX: its present texture or map
@@ -918,6 +926,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 | 4 | TerrainToolMaterials | Terrain | Terrain tool: Materials |  |
 | 5 | TerrainToolHoles | Terrain | Terrain tool: Holes |  |
 | 6 | TerrainToolWater | Terrain | Terrain tool: Water |  |
+| 7 | TerrainEraser | Terrain | Materials: eraser on / off (takes paint off) |  |
+| 8 | PaintBrushShape | Terrain | Materials: brush round / square |  |
 | [ | BrushSmaller | Terrain | Brush smaller |  |
 | ] | BrushLarger | Terrain | Brush larger |  |
 | Shift+[ | BrushWeaker | Terrain | Brush intensity down |  |
@@ -994,6 +1004,7 @@ The row of buttons above the map. The path is a magenta line with arrows; it is 
 - **Reverse point**, then click the path where the train turns back. Put it far enough past a switch for the whole train to clear it.
 - **Waiting point...**, then click the path. Only AI trains in activities obey it, not timetables. Choices: wait some seconds, wait until a time of day, uncouple and keep the front or the rear cars, blow the horn, horn for a level crossing, join the train ahead, ask to pass a signal at red.
 - **End path**, then click the path where it ends. Without an end the path can't be saved.
+- **Remove point**, then click the marks to take out, as many as you like: reverse point, waiting point, end, passing path, or a switch set to diverging (it goes back to main). **Stop removing** ends it. The start can't be left out, so after a click on it you click where the train starts instead: on the path, or on track that leads to it. Points the train no longer passes are dropped and named. Undo puts everything back.
 - **Right-click** the path: reverse point, waiting point or end right there. Right-click a mark: remove or change it. Right-click a switch dot: **Add passing path over the other track** (teal dashes), where Open Rails lets AI trains meet; it works where the other track comes back to the path.
 - **Undo** steps back within the path (Ctrl+Z stays with the 3D view's edits). **Close path** takes it off the map. Leaving with an unsaved path asks first.
 - **Open path...** loads a .pat of the route. If the track has changed since and the path no longer fits, it loads up to the fault and says at which point.

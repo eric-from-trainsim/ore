@@ -14,6 +14,7 @@
 //                                                        the middle of the object's box, along its longer side
 //                         Track lock is not used: it protects heights, and the paint is wanted under the track.
 //   2026-12-22 18:37 UTC  User: right-click Paint menu. The nearest vector is offered at any distance (was 50 m).
+//   2026-12-29 03:36 UTC  Paint along takes paint off while the eraser is on.
 
 using System;
 using System.Collections.Generic;
@@ -57,7 +58,7 @@ namespace Orts.Viewer3D
         /// <summary>What a paint pass uses now, for the Paint menu: material, brush size and type.</summary>
         public static string PaintBrushText()
         {
-            var uid = TerrainSession.Material;
+            var uid = TerrainSession.PaintUid;
             var material = uid == 0 ? "removes paint (imagery)" : TerrainSession.Materials?.Find(uid)?.Name ?? "material " + uid;
             return string.Format("{0}, {1:0.#} m each side, {2}", material, TerrainSession.Brush.Radius, TerrainSession.PaintBrush.ToString().ToLowerInvariant());
         }
@@ -87,20 +88,21 @@ namespace Orts.Viewer3D
             if (store == null) return;
             if (lines.Count == 0) { TerrainMessage("Paint along: no line found for " + what, true); return; }
             var b = TerrainSession.Brush;
+            var uid = TerrainSession.PaintUid;
             var undo = new MstsTerrainStore.Snapshot(store);
             PaintResult result;
             lock (TerrainSession.Lock)
-                result = TerrainPaintPath.Along(store, undo, lines, b.Radius, TerrainSession.Material, TerrainSession.PmapSide, TerrainSession.PaintBrush, b.Intensity);
+                result = TerrainPaintPath.Along(store, undo, lines, b.Radius, uid, TerrainSession.PmapSide, TerrainSession.PaintBrush, b.Intensity);
             if (result.Problems.Count > 0) TerrainMessage(result.Problems[0], true);
             if (result.Texels == 0)
             {
                 lock (TerrainSession.Lock) undo.Restore();
                 if (result.Problems.Count == 0)
-                    TerrainMessage("Paint along " + what + ": nothing to change" + (TerrainSession.Material == 0 ? " (choose a material in the Terrain tab; imagery only removes paint)" : ", it already has this material"), true);
+                    TerrainMessage("Paint along " + what + ": nothing to change" + (TerrainSession.Eraser ? " (the eraser is on and there is no paint)" : uid == 0 ? " (choose a material in the Terrain tab; imagery only removes paint)" : ", it already has this material"), true);
                 return;
             }
             TerrainSession.Done(undo, "material painting along " + what, true);
-            var material = TerrainSession.Material == 0 ? "imagery" : TerrainSession.Materials.Find(TerrainSession.Material)?.Name ?? "material " + TerrainSession.Material;
+            var material = uid == 0 ? "imagery" : TerrainSession.Materials.Find(uid)?.Name ?? "material " + uid;
             TerrainMessage(string.Format("Painted {0} along {1}: {2:0} m, {3:0.#} m each side, {4} on {5} tile(s). Ctrl+Z undoes it, Ctrl+S saves.",
                 material, what, lines.Sum(PaintLines.Length), b.Radius, TerrainSession.PaintBrush.ToString().ToLowerInvariant(), result.Tiles.Count));
         }

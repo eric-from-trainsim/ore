@@ -30,6 +30,7 @@
 //   2026-12-26 01:05 UTC  Y applies at once (no preview).
 //   2026-12-26 01:53 UTC  User: SelectPreviousTrack (Ctrl+N), the opposite way of Alt+N.
 //   2026-12-26 20:04 UTC  User: CameraFast and CameraSlow texts.
+//   2026-12-29 03:36 UTC  7 = eraser, 8 = brush round / square (terrain brush).
 
 using System;
 using System.Collections.Generic;
@@ -275,6 +276,8 @@ namespace ORE
             new EditorCommand("TerrainToolMaterials", "Terrain", "Terrain", CommandKind.Pressed, "4", "", "Terrain tool: Materials"),
             new EditorCommand("TerrainToolHoles", "Terrain", "Terrain", CommandKind.Pressed, "5", "", "Terrain tool: Holes"),
             new EditorCommand("TerrainToolWater", "Terrain", "Terrain", CommandKind.Pressed, "6", "", "Terrain tool: Water"),
+            new EditorCommand("TerrainEraser", "Terrain", "Terrain", CommandKind.Pressed, "7", "", "Materials: eraser on / off (takes paint off)"),
+            new EditorCommand("PaintBrushShape", "Terrain", "Terrain", CommandKind.Pressed, "8", "", "Materials: brush round / square"),
             new EditorCommand("BrushSmaller", "Terrain", "Terrain", CommandKind.Pressed, "[", "", "Brush smaller"),
             new EditorCommand("BrushLarger", "Terrain", "Terrain", CommandKind.Pressed, "]", "", "Brush larger"),
             new EditorCommand("BrushWeaker", "Terrain", "Terrain", CommandKind.Pressed, "Shift+[", "", "Brush intensity down"),

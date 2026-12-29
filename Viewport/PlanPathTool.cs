@@ -10,6 +10,8 @@
 //                         out by TrackDb/TrainPath.cs.
 //   2026-12-26 20:23 UTC  A path that no longer fits the track is not taken for a changed one when it is only looked at.
 //   2026-12-27 04:38 UTC  The right-click menu ends with the entries of the tile under the pointer (IPlanSurface.TileItems).
+//   2026-12-29 03:36 UTC  User: every kind of point can be removed. Button Remove point, then click the marks; the start is removed by clicking a new one.
+//                         A switch goes back to main, a passing path is taken off. Same entries in the right-click menu.
 
 using System;
 using System.Collections.Generic;
@@ -42,7 +44,7 @@ namespace ORE
 
     public sealed class PlanPathTool
     {
-        enum Mode { None, Start, Reverse, Wait, End }
+        enum Mode { None, Start, Reverse, Wait, End, Remove, NewStart }
 
         readonly IPlanSurface surface;
         readonly string pathsFolder;
@@ -53,11 +55,11 @@ namespace ORE
         Mode mode;
         int lastWait = 60;
         string message = "";
-        readonly Stack<(bool, List<TrainPath.Step>)> undo = new Stack<(bool, List<TrainPath.Step>)>();
+        readonly Stack<(int, float, bool, List<TrainPath.Step>)> undo = new Stack<(int, float, bool, List<TrainPath.Step>)>();
 
         /// <summary>The path row for the top of the plan view.</summary>
         public Panel Bar { get; }
-        readonly Button create, open, flip, reverse, wait, end, back, save, close;
+        readonly Button create, open, flip, reverse, wait, end, remove, back, save, close;
         readonly Label status;
 
         public TrainPath Path => path;
@@ -85,6 +87,8 @@ namespace ORE
             reverse = Add("Reverse point", "Then click the path where the train turns back", () => Choose(Mode.Reverse, "Click the path where the train turns back."));
             wait = Add("Waiting point...", "Then click the path where an AI train waits, uncouples cars or blows its horn", () => { if (AskWait(ref lastWait)) Choose(Mode.Wait, "Click the path for the waiting point (" + TrainPath.WaitText(lastWait) + ")."); });
             end = Add("End path", "Then click the path where it ends", () => Choose(Mode.End, "Click the path where it ends."));
+            remove = Add("Remove point", "Then click the marks to take out: reverse point, waiting point, end, passing path, switch setting or the start. Click the button again when done",
+                () => { if (mode == Mode.Remove) { mode = Mode.None; Say(""); } else Choose(Mode.Remove, RemoveText); });
             back = Add("Undo", "Take back the last change of the path", Undo);
             save = Add("Save path...", "Write the path to the route's PATHS folder, with its names", () => Save());
             close = Add("Close path", "Take the path off the map", () => { if (Leave()) { Drop(); Say(""); } });
@@ -109,8 +113,9 @@ namespace ORE
 
         void Refresh()
         {
-            foreach (var b in new[] { flip, reverse, wait, end, save, close }) b.Visible = path != null;
+            foreach (var b in new[] { flip, reverse, wait, end, remove, save, close }) b.Visible = path != null;
             back.Visible = path != null; back.Enabled = undo.Count > 0;
+            remove.Text = mode == Mode.Remove ? "Stop removing" : "Remove point";
             var text = "";
             if (path != null)
             {
@@ -124,6 +129,8 @@ namespace ORE
         }
 
         void Drop() { path = null; openedFile = null; changed = false; mode = Mode.None; undo.Clear(); shape = null; surface.Redraw(); }
+
+        const string RemoveText = "Click a mark to remove it. Stop removing ends this.";
 
         void Choose(Mode wanted, string text) { mode = wanted; Say(text); }
 
@@ -208,6 +215,8 @@ namespace ORE
             Try(() =>
             {
                 var (east, north) = surface.ToWorld(p);
+                if (mode == Mode.Remove) { RemoveAt(p); return; }
+                if (mode == Mode.NewStart) { StartHere(p); return; }
                 if (mode != Mode.None)
                 {
                     var under = Under(east, north);
@@ -220,6 +229,54 @@ namespace ORE
                 Throw(switches[0]);
             });
             return used;
+        }
+
+        /// <summary>The point drawn there is taken out; Remove point stays on for the next one.</summary>
+        void RemoveAt(Point p)
+        {
+            // Nearest mark first, of several passes the last one; the start only when nothing else is there.
+            var marks = PointsAt(p).Where(i => path.Removable(i) != null).OrderBy(i => path.Points[i].Kind == TrainPath.PointKind.Start).ThenBy(i => { var s = At(i); return Math.Round(Math.Sqrt(Math.Pow(s.X - p.X, 2) + Math.Pow(s.Y - p.Y, 2))); }).ToList();
+            if (marks.Count == 0) { Say(PointsAt(p).Count > 0 ? "Nothing is set at that switch, the path takes its main leg." : "No mark there. " + RemoveText); return; }
+            TakeOut(marks[0]);
+            if (mode == Mode.None) mode = Mode.Remove;
+        }
+
+        void TakeOut(int i)
+        {
+            if (path.Points[i].Kind == TrainPath.PointKind.Start) { Choose(Mode.NewStart, "A path needs a start: click where the train starts instead. The old start stays until then."); return; }
+            var what = path.Removable(i);
+            Change(() => { Gone(path.TakeOut(i)); message = "Removed " + what + ". " + message; });
+        }
+
+        /// <summary>The path starts at another place: on the path, or on any track that leads to it.</summary>
+        void StartHere(Point p, int pass = -1)
+        {
+            var (east, north) = surface.ToWorld(p);
+            var under = Under(east, north).Where(u => pass < 0 || u.Point == pass).ToList();
+            var vector = 0; var offset = 0f; var i = -1; var ahead = path.StartForward;
+            if (under.Count > 0)
+            {
+                // Of several passes the first, so the most of the path stays.
+                var best = under.Where(u => u.Off <= under[0].Off + 0.2).OrderBy(u => u.Point).First();
+                i = best.Point; vector = path.Stretch(i).Vector; offset = best.Offset;
+            }
+            else
+            {
+                var at = path.Graph.Locate(east, north, Reach);
+                if (at == null) { Say("No track there. Click on a track."); return; }
+                vector = at.Value.Vector; offset = at.Value.Offset;
+            }
+            offset = path.Graph.ClearOf(vector, offset);
+            if (path.Graph.Clearance(vector, offset) < TrainPath.LeastClearance) { Say("Too close to a switch or a crossing. Click a little further along the track."); return; }
+            var before = path.Snapshot();
+            var gone = path.MoveStart(i, vector, offset, ahead);
+            if (path.Points.Count > 1 && path.Points[1].Kind != TrainPath.PointKind.Switch && path.Points[1].Distance < 1) { path.Restore(before); Say("Too close to the next point. Click a little further back."); return; }
+            undo.Push(before);
+            changed = true; shape = null; mode = Mode.None;
+            Gone(gone);
+            message = "The path starts here now. " + message;
+            Refresh();
+            surface.Redraw();
         }
 
         void StartAt(Point p)
@@ -282,7 +339,7 @@ namespace ORE
                             var to = leg;
                             if (leg != point.Leg) Item("Switch to " + (leg == point.MainLeg ? "main" : "diverging") + pass, () => Change(() => Gone(path.SetLeg(index, to))));
                         }
-                        if (point.Step?.Passing != null) Item("Remove passing path" + pass, () => Change(() => { path.Points[index].Step.Passing = null; Gone(path.Walk()); }));
+                        if (point.Step?.Passing != null) Item("Remove passing path" + pass, () => TakeOut(index));
                         else Item("Add passing path over the other track" + pass, () =>
                         {
                             var before = path.Snapshot();
@@ -292,10 +349,10 @@ namespace ORE
                             Say("Passing path added: AI trains can meet here.");
                         });
                     }
-                    else if (point.Kind == TrainPath.PointKind.Wait) { Item("Change waiting point (" + TrainPath.WaitText(point.Step.Wait) + ")...", () => { var value = point.Step.Wait; if (AskWait(ref value)) Change(() => point.Step.Wait = value); }); Item("Remove waiting point", () => Change(() => Gone(path.Remove(point.Step)))); }
-                    else if (point.Kind == TrainPath.PointKind.Reverse) Item("Remove reverse point", () => Change(() => Gone(path.Remove(point.Step))));
-                    else if (point.Kind == TrainPath.PointKind.End) Item("Remove the end", () => Change(() => Gone(path.Remove(point.Step))));
-                    else if (point.Kind == TrainPath.PointKind.Start) Item("Flip start direction", () => Change(() => Gone(path.Flip())));
+                    else if (point.Kind == TrainPath.PointKind.Wait) { Item("Change waiting point (" + TrainPath.WaitText(point.Step.Wait) + ")...", () => { var value = point.Step.Wait; if (AskWait(ref value)) Change(() => point.Step.Wait = value); }); Item("Remove waiting point", () => TakeOut(index)); }
+                    else if (point.Kind == TrainPath.PointKind.Reverse) Item("Remove reverse point", () => TakeOut(index));
+                    else if (point.Kind == TrainPath.PointKind.End) Item("Remove the end", () => TakeOut(index));
+                    else if (point.Kind == TrainPath.PointKind.Start) { Item("Flip start direction", () => Change(() => Gone(path.Flip()))); Item("Remove the start (then click the new one)", () => TakeOut(index)); }
                 }
                 var under = Under(east, north);
                 under = under.Where(u => u.Off <= under[0].Off + 0.2).Take(4).ToList();
@@ -305,6 +362,7 @@ namespace ORE
                     var pass = PassText(under.Select(x => x.Point).OrderBy(x => x).ToList(), u.Point);
                     Item("Reverse point here" + pass, () => Put(u.Point, u.Offset, TrainPath.StepKind.Reverse));
                     Item("Waiting point here" + pass + "...", () => { if (AskWait(ref lastWait)) Put(u.Point, u.Offset, TrainPath.StepKind.Wait); });
+                    Item("Start path here instead" + pass, () => StartHere(p, u.Point));
                     Item("End path here" + pass, () => Put(u.Point, u.Offset, TrainPath.StepKind.End));
                 }
             }
