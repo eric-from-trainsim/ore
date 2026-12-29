@@ -254,6 +254,8 @@ Change history:
 - 2026-12-29 00:37 UTC  Shape viewer: Convert to PNG.
 - 2026-12-29 02:41 UTC  Forests are placed from the object list, class "(forest)". No new keys.
 - 2026-12-29 03:51 UTC  7 = eraser, 8 = brush round / square (terrain brush, Materials). Plan view: Remove point for train paths.
+- 2026-12-29 05:23 UTC  Smooth angle, Track follows terrain, Set grade: pieces with 2 to 9 tracks and tracks side by side.
+- 2026-12-29 06:07 UTC  Spike path: up to 20 more tracks on each side. Smooth curve and Straighten track take all tracks of a path, and tracks side by side.
 
 ## Starting ORE
 
@@ -497,9 +499,9 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   the right (negative = left), facing along the path, at the spikes' height above the ground (poles, fences ...). Wires
   between poles are not made (Open Rails telepoles are a separate object kind).
   "Top-down view while spiking" turns the camera to look straight down while the tool runs (remembered).
-  **Another track** (Track only): tick Left and / or Right, as seen from the camera, for a parallel track on that side; up to
-  three tracks in all. Track spacing is the distance between the center lines (4 m; the default is Settings > Track). The
-  curves are concentric and the heights are those of the path beside it. Looked at from the other end, the ticks change places
+  **More tracks left / right** (Track only): how many parallel tracks run on that side, as seen from the camera, 0 to 20 each.
+  Track spacing is the distance between the center lines (4 m; the default is Settings > Track). The
+  curves are concentric and the heights are those of the path beside it. Looked at from the other end, the numbers change places
   and the tracks stay. All tracks are one spike path: one undo step, and Edit spike path opens, changes and replaces them together.
   A path with a curve too tight for the inner track is refused. Paths of a dynamic switch keep a single track.
   **Keys and menus**: while a path is being made or edited, any key of the key list (E, P, Q, Ctrl+S, Ctrl+Z, ...) and any menu
@@ -507,22 +509,32 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   keys, the spike keys above and Esc don't cancel. While paused nothing cancels it.
 - **Smooth curve / Smooth angle** (Tools menu, right-click > Track): select a connected run of plain track and / or dynamic track (no junctions)
   first. The selected pieces are taken as one line: joints between them that are open, out of line or overlap (up to 100 m and
-  60 degrees) are closed, and the message tells how many. Track lying side by side is refused. Its pieces become spikes in the Spike path pane with both ends fixed; adjust them if you like and press Stop.
+  60 degrees) are closed, and the message tells how many. Its pieces become spikes in the Spike path pane with both ends fixed; adjust them if you like and press Stop.
   Smooth curve eases the curvature (and the grade within its limit). The run is replaced
   by small dynamic track sections; pieces in the TDB are taken out (Z) automatically. One undo step.
 - **Smooth angle with fixed track pieces** in the run: every piece stays the piece it is and gets a new grade; both ends stay at their
   height. Done at once, one undo step; the message tells the largest change of grade before and after. The pieces have to be joined
-  (Smooth curve closes open joints). A run of dynamic track only becomes a spike path, as above, with only the grade eased.
+  (Smooth curve closes open joints). One run of dynamic track only becomes a spike path, as above, with only the grade eased.
+- **Several tracks**: Smooth angle, Track follows terrain and Set grade take pieces with 2 to 9 tracks; all tracks of a piece keep together.
+  Smooth angle and Track follows terrain also take several lines at once: single tracks side by side, single pieces between double ones, runs
+  on both sides of a switch. Each line keeps its own ends, and the message tells how many lines. When one track in the middle of the
+  run is joined to track that is not selected, ORE names the piece: select that track too, or end the selection there.
+- **Smooth curve and Straighten track with several tracks**: select any track of a spike path that has more tracks beside it, and all its tracks
+  go along for the stretch that is selected. The same works for up to 41 single tracks side by side and for pieces with 2 to 9 tracks (they
+  become dynamic track). The tracks have to begin and end beside each other, at one spacing and one height. The path's own track
+  leads, else the middle one; the others follow it at the same spacing. Every track begins and ends where it did. More tracks left / right
+  can still be changed before Apply. Tracks on the inside of a curve need the room: 20 tracks at 4 m need a radius over 90 m.
 - **Track follows terrain...** (Tools menu, right-click > Track, below Smooth angle): the selected joined pieces (no junctions, up to 400) rise
   and dip with the ground. The pieces stay the pieces they are, each with one grade. **Largest change of grade over the run** counts
   from the steepest climb to the steepest fall of the whole run (1.5 %), and is spread over the joints. **Track above the ground** starts
   with the ballast depth of the Terrain pane. An end joined to other track stays, and its grade counts; a loose end follows the
   ground unless the tick is set. The window tells the grades, how far the track moves, and the bank and cutting that are left for
   Cut and fill to track. Signals, posts and other items go along; roads, scenery and the ground do not. One undo step.
+  Tracks side by side (up to 15 m from one to the next) share the average ground, so they stay level with each other.
 - **Ruling grade**: Smooth angle and Track follows terrain make no grade steeper than Settings > Track > Ruling grade (1 in 75). When the ends
   of the run can't be met with it, ORE works out the gentlest grade that does it and asks first.
 - **Right-click Edit joined spike paths (n)**: shown when the path joins other spike paths end to end. They open as one path, also when
-  one runs the other way: all spikes are there, and Another track Left / Right goes along all of them. The line stays as it is; the
+  one runs the other way: all spikes are there, and More tracks left / right go along all of them. The line stays as it is; the
   direction at a joint is kept until you change that spike or one next to it. Apply replaces them by one path, one undo step; undo
   gives the separate paths back. The maximum length counts once for each path. Only paths of the same kind and track profile that
   still have the pieces they were built with; not runs from Smooth curve, Smooth angle or Straighten track, nor over a switch.

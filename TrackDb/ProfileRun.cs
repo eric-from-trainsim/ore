@@ -5,6 +5,9 @@
 // Change history:
 //   2026-12-28 23:24 UTC  Created. User 2026-12-28: Smooth angle keeps fixed track pieces, and track can follow the terrain with the change of
 //                         grade spread over the joints, no more than 1.5 % (the whole run together, not each joint).
+//   2026-12-29 05:16 UTC  User: Smooth angle with double track. Make takes several lines at once, each on its own (tracks side by side, runs on both sides of a
+//                         switch), and pieces with two or more tracks: one track leads, the piece carries the others; single pieces between them follow. The
+//                         ground under tracks beside each other is averaged, so they stay level with each other.
 
 using System;
 using System.Collections.Generic;
@@ -60,6 +63,8 @@ namespace ORE.TrackDb
             public TrackPiece Piece;
             public PieceLayout Layout;
             public PieceEnd In, Out;
+            /// <summary>The track of the piece that leads.</summary>
+            public int Path;
             /// <summary>Climb for each unit of grade at the way in, and the part of that grade that is left at the way out.</summary>
             public float Climb, Left;
             /// <summary>Places along the piece: distance along the way in, wanted height, metres of track it stands for.</summary>
@@ -69,82 +74,250 @@ namespace ORE.TrackDb
         static Vector3 Level(Vector3 v) { v.Y = 0; return v.LengthSquared() > 1e-9f ? Vector3.Normalize(v) : Vector3.UnitZ; }
         static float RiseOut(in PieceEnd end) => TrackGrade.RiseOfAx(end.Outward.AX);
 
-        /// <summary>The pieces in order, each with the end it is entered by; null with the reason.</summary>
-        static List<Link> Chain(IList<TrackPiece> run, TsectionCatalog catalog, out string problem)
+        public const int MostAtOnce = 2000;
+
+        /// <summary>Lines that were found among the pieces, and pieces left alone because nothing selected is joined to them.</summary>
+        public int Lines, Alone;
+
+        /// <summary>What an end is joined to: the grade out of the other piece there, and how much higher that piece lies now.</summary>
+        struct Met { public float Rise, Lift; public bool Done; }
+
+        static bool Fits(in TrackPose a, in TrackPose b, float gap, float turn) => TrackGeometry.Distance(a, b) <= gap
+            && Math.Abs(TrackGeometry.HeadingDifference(a.AY, TrackGeometry.Reverse(b).AY)) < turn;
+
+        /// <summary>tile gives the pieces of a tile, for the track that is joined to the run. The pieces may make several lines; each keeps to the
+        /// limits by itself.</summary>
+        public static ProfileRun Make(IList<TrackPiece> run, Options options, Func<int, int, IEnumerable<TrackPiece>> tile, TsectionCatalog catalog)
         {
-            problem = null;
+            var total = new ProfileRun();
+            ProfileRun No(string why) { total.Problem = why; return total; }
+            if (run.Count < 2) return No("select two or more joined pieces: one piece can't bend");
+            if (run.Count > MostAtOnce) return No("more than " + MostAtOnce + " pieces; take a shorter part at a time");
             var all = new Dictionary<PieceKey, (PieceLayout Layout, List<PieceEnd> Ends)>();
             foreach (var p in run)
             {
                 var layout = TrackPieces.Layout(p, catalog);
-                if (layout.Problem != null) { problem = "a selected piece's layout can't be worked out (" + layout.Problem + ")"; return null; }
-                var ends = TrackSnap.Ends(layout);
-                if (layout.Paths.Count != 1 || ends.Count != 2) { problem = "junctions and crossings have to stay as they are; select the plain track between them"; return null; }
-                all[p.Key] = (layout, ends);
+                if (layout.Problem != null) return No("a selected piece's layout can't be worked out (" + layout.Problem + ")");
+                if (!TrackSnap.PlainTrack(layout)) return No("junctions and crossings have to stay as they are; select the plain track between them (UiD " + p.Key.UiD + ")");
+                all[p.Key] = (layout, TrackSnap.Ends(layout));
             }
-            bool Meets(PieceEnd a, PieceEnd b) => a.Piece != b.Piece && TrackGeometry.Distance(a.Outward, b.Outward) <= TrackRun.Joint
-                && Math.Abs(TrackGeometry.HeadingDifference(a.Outward.AY, TrackGeometry.Reverse(b.Outward).AY)) < 0.35f;
-            var ends2 = all.Values.SelectMany(v => v.Ends).ToList();
+
+            // Which selected end meets which.
+            (long, long) Cell(in TrackPose p) => ((long)Math.Floor((p.TileX * 2048.0 + p.P.X) / 8), (long)Math.Floor((p.TileZ * 2048.0 + p.P.Z) / 8));
+            var cells = all.Values.SelectMany(v => v.Ends).GroupBy(e => Cell(e.Outward)).ToDictionary(g => g.Key, g => g.ToList());
+            IEnumerable<PieceEnd> Close(PieceEnd e)
+            {
+                var (x, z) = Cell(e.Outward);
+                for (var dx = -1; dx <= 1; dx++) for (var dz = -1; dz <= 1; dz++)
+                    if (cells.TryGetValue((x + dx, z + dz), out var list)) foreach (var o in list) if (o.Piece != e.Piece) yield return o;
+            }
             var partner = new Dictionary<(PieceKey, int), PieceEnd>();
-            foreach (var cell in ends2)
-                foreach (var other in ends2.Where(o => Math.Abs(o.Outward.TileX - cell.Outward.TileX) <= 1 && Math.Abs(o.Outward.TileZ - cell.Outward.TileZ) <= 1 && Meets(cell, o)))
+            foreach (var e in all.Values.SelectMany(v => v.Ends))
+                foreach (var o in Close(e).Where(o => Fits(e.Outward, o.Outward, TrackRun.Joint, 0.35f)))
                 {
-                    if (partner.ContainsKey((cell.Piece, cell.End))) { problem = "more than one selected piece starts at a joint; select one line"; return null; }
-                    partner[(cell.Piece, cell.End)] = other;
+                    if (partner.ContainsKey((e.Piece, e.End))) return No("more than one selected piece starts at a joint; select one line");
+                    partner[(e.Piece, e.End)] = o;
                 }
-            var open = ends2.Where(e => !partner.ContainsKey((e.Piece, e.End))).ToList();
-            if (open.Count == 0) { problem = "the selected pieces form a loop; leave one out"; return null; }
-            if (open.Count > 2) { problem = "the selected pieces are not all joined to each other. Smooth curve closes open joints"; return null; }
-            var chain = new List<Link>();
-            var at = open[0];
-            while (true)
-            {
-                var (layout, ends) = all[at.Piece];
-                var exit = ends.First(e => e.End != at.End);
-                chain.Add(new Link { Piece = layout.Piece, Layout = layout, In = at, Out = exit });
-                if (!partner.TryGetValue((exit.Piece, exit.End), out at)) return chain;
-            }
-        }
 
-        /// <summary>tile gives the pieces of a tile, for the track that is joined to the run.</summary>
-        public static ProfileRun Make(IList<TrackPiece> run, Options options, Func<int, int, IEnumerable<TrackPiece>> tile, TsectionCatalog catalog)
-        {
-            var result = new ProfileRun { Count = run.Count };
-            if (run.Count < 2) { result.Problem = "select two or more joined pieces: one piece can't bend"; return result; }
-            if (run.Count > MostPieces) { result.Problem = "more than " + MostPieces + " pieces; take a shorter part at a time"; return result; }
-            var chain = Chain(run, catalog, out result.Problem);
-            if (chain == null) return result;
-            var n = chain.Count;
-            var ground = options.Ground;
-
-            // The track joined at each end keeps that end where it is, and its grade counts at the joint.
-            var own = new HashSet<PieceKey>(run.Select(p => p.Key));
-            float? Joined(PieceEnd end)
+            // What is joined to an end from outside the line: track that is not selected, or a selected line that has its new heights already.
+            var around = new Dictionary<(int, int), List<PieceEnd>>();
+            var road = run[0].IsRoad;
+            Met? Outside(PieceEnd end)
             {
-                PieceEnd? found = null;
+                if (partner.TryGetValue((end.Piece, end.End), out var other))
+                {
+                    if (!total.Plan.Pieces.TryGetValue(other.Piece, out var moved)) return null;
+                    var now = TrackSnap.Ends(moved.NewLayout).First(e => e.End == other.End);
+                    return new Met { Rise = RiseOut(now), Lift = now.Outward.P.Y - other.Outward.P.Y, Done = true };
+                }
                 for (var x = end.Outward.TileX - 1; x <= end.Outward.TileX + 1; x++)
                     for (var z = end.Outward.TileZ - 1; z <= end.Outward.TileZ + 1; z++)
-                        foreach (var p in tile(x, z))
-                        {
-                            if (own.Contains(p.Key) || p.IsRoad != run[0].IsRoad) continue;
-                            var layout = TrackPieces.Layout(p, catalog);
-                            if (layout.Problem != null) continue;
-                            foreach (var e in TrackSnap.Ends(layout))
-                                if (TrackGeometry.Distance(e.Outward, end.Outward) <= 0.25f && Math.Abs(TrackGeometry.HeadingDifference(e.Outward.AY, TrackGeometry.Reverse(end.Outward).AY)) < 0.2f)
-                                    found = e;
-                        }
-                return found.HasValue ? RiseOut(found.Value) : (float?)null;
+                    {
+                        if (!around.TryGetValue((x, z), out var list))
+                            around[(x, z)] = list = tile(x, z).Where(p => p.IsRoad == road && !all.ContainsKey(p.Key)).Select(p => TrackPieces.Layout(p, catalog)).Where(l => l.Problem == null).SelectMany(TrackSnap.Ends).ToList();
+                        foreach (var e in list) if (Fits(e.Outward, end.Outward, 0.25f, 0.2f)) return new Met { Rise = RiseOut(e) };
+                    }
+                return null;
             }
-            var before = Joined(chain[0].In);                   // its end looks along the run
-            var after = Joined(chain[n - 1].Out);
-            if (after.HasValue) after = -after.Value;           // its end looks back
+
+            total.Plan = new GradeRun();
+            // Two ends that nearly meet: one line with an open joint, not two lines.
+            foreach (var e in all.Values.SelectMany(v => v.Ends).Where(e => !partner.ContainsKey((e.Piece, e.End))))
+                if (Close(e).Any(o => !partner.ContainsKey((o.Piece, o.End)) && Fits(e.Outward, o.Outward, 5, 1.05f) && !TrackRun.Elsewhere(e.Outward, o.Outward) && !TrackRun.Elsewhere(o.Outward, e.Outward) && Outside(e) == null && Outside(o) == null))
+                    return No("the selected pieces are not all joined to each other (open joint at UiD " + e.Piece.UiD + "). Smooth curve closes open joints of single track");
+
+            var level = options.Ground == null ? null : Shared(all.Values.Select(v => v.Layout), options.Ground);
+
+            // The pieces joined to one another, line by line. The longest way through leads; what is left between its pieces follows it.
+            var waiting = new Queue<HashSet<PieceKey>>();
+            void Split(IEnumerable<PieceKey> keys)
+            {
+                var left = new HashSet<PieceKey>(keys);
+                while (left.Count > 0)
+                {
+                    var group = new HashSet<PieceKey>();
+                    var next = new Stack<PieceKey>();
+                    next.Push(left.First());
+                    while (next.Count > 0)
+                    {
+                        var key = next.Pop();
+                        if (!left.Remove(key)) continue;
+                        group.Add(key);
+                        foreach (var e in all[key].Ends) if (partner.TryGetValue((key, e.End), out var o) && left.Contains(o.Piece)) next.Push(o.Piece);
+                    }
+                    waiting.Enqueue(group);
+                }
+            }
+            Split(all.Keys);
+            while (waiting.Count > 0)
+            {
+                var group = waiting.Dequeue();
+                if (group.Count == 1 && !all[group.First()].Ends.Any(e => Outside(e)?.Done == true)) { total.Alone++; continue; }
+                List<Link> chain = null;
+                foreach (var start in group.SelectMany(k => all[k].Ends).Where(e => !partner.TryGetValue((e.Piece, e.End), out var o) || !group.Contains(o.Piece)))
+                {
+                    var way = new List<Link>();
+                    var seen = new HashSet<PieceKey>();
+                    var at = start;
+                    while (seen.Add(at.Piece))
+                    {
+                        var (layout, ends) = all[at.Piece];
+                        var index = ends.FindIndex(e => e.End == at.End);
+                        var exit = ends[index ^ 1];      // both ends of a track of the piece stand next to each other in the list
+                        way.Add(new Link { Piece = layout.Piece, Layout = layout, In = at, Out = exit, Path = index / 2 });
+                        if (!partner.TryGetValue((exit.Piece, exit.End), out at) || !group.Contains(at.Piece)) break;
+                    }
+                    if (chain == null || way.Count > chain.Count) chain = way;
+                    if (chain.Count == group.Count) break;
+                }
+                if (chain == null) return No("the selected pieces form a loop; leave one out");
+                if (chain.Count > MostPieces) return No("a line of more than " + MostPieces + " pieces; take a shorter part at a time");
+                // The tracks beside the leading one go where the piece goes, so nothing may hold them elsewhere.
+                var free = new HashSet<(PieceKey, int)>(TrackSnap.SameSide(all[chain[0].Piece.Key].Ends, chain[0].In).Concat(TrackSnap.SameSide(all[chain[chain.Count - 1].Piece.Key].Ends, chain[chain.Count - 1].Out)).Select(e => (e.Piece, e.End)));
+                foreach (var l in chain)
+                    foreach (var e in all[l.Piece.Key].Ends)
+                        if (e.End != l.In.End && e.End != l.Out.End && !free.Contains((e.Piece, e.End)) && Outside(e) is Met held)
+                            return No(held.Done ? "the tracks beside each other can't be worked out together; select a shorter part (UiD " + e.Piece.UiD + ")"
+                                : "one track of a piece with several tracks is joined to track that is not selected (UiD " + e.Piece.UiD + "); select that too, or end the selection there");
+                Met? Side(PieceEnd end)
+                {
+                    Met? found = null;
+                    foreach (var e in TrackSnap.SameSide(all[end.Piece].Ends, end))
+                        if (Outside(e) is Met m && (found == null || m.Done && !found.Value.Done)) found = m;
+                    return found;
+                }
+                var line = OfLine(chain, options, level, Side(chain[0].In), Side(chain[chain.Count - 1].Out), catalog);
+                if (line.Problem != null) return No(line.Problem);
+                total.Take(line);
+                var taken = new HashSet<PieceKey>(chain.Select(l => l.Piece.Key));
+                Split(group.Where(k => !taken.Contains(k)).ToList());
+            }
+            if (total.Lines == 0) return No("select two or more joined pieces: one piece can't bend");
+            return total;
+        }
+
+        void Take(ProfileRun line)
+        {
+            foreach (var m in line.Plan.Pieces) Plan.Pieces[m.Key] = m.Value;
+            Plan.RunLength += line.Plan.RunLength;
+            FixedEnds = Lines == 0 ? line.FixedEnds : Math.Min(FixedEnds, line.FixedEnds);
+            Lines++;
+            Count += line.Count;
+            Length += line.Length;
+            ChangeBefore = Math.Max(ChangeBefore, line.ChangeBefore);
+            Change = Math.Max(Change, line.Change);
+            Steepest = Math.Max(Steepest, line.Steepest);
+            WholeBefore = Math.Max(WholeBefore, line.WholeBefore);
+            Whole = Math.Max(Whole, line.Whole);
+            Up = Math.Max(Up, line.Up);
+            Down = Math.Max(Down, line.Down);
+            Over = Math.Max(Over, line.Over);
+            Under = Math.Max(Under, line.Under);
+            GradeOver |= line.GradeOver;
+            ChangeOver |= line.ChangeOver;
+        }
+
+        /// <summary>The ground at a place on the track, averaged with the ground under the tracks beside it (each up to 15 m
+        /// from the next, about as high): a piece can be nine tracks wide.</summary>
+        static Func<TrackPose, float> Shared(IEnumerable<PieceLayout> layouts, Func<int, int, float, float, float> ground)
+        {
+            const float Aside = 60, Next = 15, Step = 5;
+            var cells = new Dictionary<(long, long), List<(TrackPose Pose, float Ground)>>();
+            (long, long) Cell(in TrackPose p) => ((long)Math.Floor((p.TileX * 2048.0 + p.P.X) / (Aside + Step)), (long)Math.Floor((p.TileZ * 2048.0 + p.P.Z) / (Aside + Step)));
+            foreach (var s in layouts.SelectMany(l => l.Segments))
+            {
+                var parts = Math.Max(1, (int)Math.Ceiling(s.Length / Step));
+                for (var i = 0; i < parts; i++)
+                {
+                    var p = TrackGeometry.Advance(s.Start, s.Geom, s.Length * (i + 0.5f) / parts);
+                    var g = ground(p.TileX, p.TileZ, p.P.X, p.P.Z);
+                    if (float.IsNaN(g) || float.IsInfinity(g)) continue;
+                    if (!cells.TryGetValue(Cell(p), out var list)) cells[Cell(p)] = list = new List<(TrackPose, float)>();
+                    list.Add((p, g));
+                }
+            }
+            return p =>
+            {
+                var own = ground(p.TileX, p.TileZ, p.P.X, p.P.Z);
+                if (float.IsNaN(own) || float.IsInfinity(own)) return own;
+                var way = Level(TrackGeometry.Forward(p));
+                var right = new Vector3(way.Z, 0, -way.X);
+                var beside = new List<(float Aside, float Along, float Ground)>();
+                var (cx, cz) = Cell(p);
+                for (var dx = -1; dx <= 1; dx++) for (var dz = -1; dz <= 1; dz++)
+                    if (cells.TryGetValue((cx + dx, cz + dz), out var list))
+                        foreach (var o in list)
+                        {
+                            var to = TrackGeometry.Delta(p, o.Pose);
+                            float along = Math.Abs(Vector3.Dot(to, way)), aside = Vector3.Dot(to, right);
+                            if (along <= Step && Math.Abs(aside) > 1.5f && Math.Abs(aside) <= Aside && Math.Abs(to.Y) < 3 && Math.Abs(Vector3.Dot(way, Level(TrackGeometry.Forward(o.Pose)))) > 0.9f)
+                                {
+                                    // The ground exactly abreast, so both tracks reckon with the same places.
+                                    var q = TrackGeometry.Normalize(new TrackPose(p.TileX, p.TileZ, p.P + right * aside, 0, 0, 0));
+                                    var there = ground(q.TileX, q.TileZ, q.P.X, q.P.Z);
+                                    beside.Add((aside, along, float.IsNaN(there) || float.IsInfinity(there) ? o.Ground : there));
+                                }
+                        }
+                // One place for each track, the nearest along; to each side as far as the tracks follow each other.
+                float sum = own;
+                var count = 1;
+                foreach (var side in new[] { beside.Where(b => b.Aside > 0), beside.Where(b => b.Aside < 0) })
+                {
+                    float last = 0, best = 0, nearest = float.MaxValue;
+                    var any = false;
+                    foreach (var b in side.OrderBy(b => Math.Abs(b.Aside)))
+                    {
+                        var far = Math.Abs(b.Aside);
+                        if (far - last > Next) break;
+                        if (far - last > 1.5f && any) { sum += best; count++; nearest = float.MaxValue; }
+                        any = true;
+                        if (b.Along < nearest) { nearest = b.Along; best = b.Ground; }
+                        last = far;
+                    }
+                    if (any) { sum += best; count++; }
+                }
+                return sum / count;
+            };
+        }
+
+        /// <summary>One line. start, end: what its two ends are joined to.</summary>
+        static ProfileRun OfLine(List<Link> chain, Options options, Func<TrackPose, float> ground, Met? start, Met? end, TsectionCatalog catalog)
+        {
+            var result = new ProfileRun { Count = chain.Count };
+            var n = chain.Count;
+
+            // The track joined at each end keeps that end where it is, and its grade counts at the joint.
+            var before = start?.Rise;                           // its end looks along the run
+            var after = end.HasValue ? -end.Value.Rise : (float?)null;   // its end looks back
+            // Between pieces that have their new heights the grade is given; a hair over the limit there is no new question.
+            var given = start?.Done == true && end?.Done == true;
             var keepStart = options.KeepEnds || before.HasValue;
             var keepEnd = options.KeepEnds || after.HasValue;
             result.FixedEnds = (keepStart ? 1 : 0) + (keepEnd ? 1 : 0);
 
             // Places along the run and the heights wanted there.
             var known = 0;
-            float fromY = chain[0].In.Outward.P.Y, toY = chain[n - 1].Out.Outward.P.Y;
+            float fromY = chain[0].In.Outward.P.Y, toY = chain[n - 1].Out.Outward.P.Y + (end?.Lift ?? 0), startLift = start?.Lift ?? 0;
             foreach (var l in chain)
             {
                 var way = Level(TrackGeometry.Forward(TrackGeometry.Reverse(l.In.Outward)));
@@ -152,14 +325,14 @@ namespace ORE.TrackDb
                 l.Climb = Vector3.Dot(new Vector3(exit.X, 0, exit.Z), way);
                 l.Left = Vector3.Dot(Level(TrackGeometry.Forward(l.Out.Outward)), way);
                 if (l.Left < 0.2f || l.Climb < 0.01f) { result.Problem = "a piece turns too far to be tilted as one (UiD " + l.Piece.Key.UiD + ")"; return result; }
-                foreach (var s in l.Layout.Paths[0])
+                foreach (var s in l.Layout.Paths[l.Path])
                 {
                     var parts = Math.Max(1, (int)Math.Ceiling(s.Length / 10f));
                     result.Length += s.Length;
                     for (var i = 0; i < parts; i++)
                     {
                         var p = TrackGeometry.Advance(s.Start, s.Geom, s.Length * (i + 0.5f) / parts);
-                        var want = ground == null ? p.P.Y : ground(p.TileX, p.TileZ, p.P.X, p.P.Z) + options.Above;
+                        var want = ground == null ? p.P.Y : ground(p) + options.Above;
                         if (float.IsNaN(want) || float.IsInfinity(want)) continue;
                         known++;
                         var d = TrackGeometry.Delta(l.In.Outward, p);
@@ -184,8 +357,8 @@ namespace ORE.TrackDb
             // Heights in metres, grades in percent: numbers of the same size for the solver.
             // The limit that can turn out too tight: the one for the whole run, or else the one for a joint.
             var whole = options.MaxWhole > 0;
-            var limit = (whole ? options.MaxWhole : options.MaxChange) * 100 * 0.998f;
-            var steep = options.MaxGrade * 100 * 0.9995f;
+            var limit = (whole ? options.MaxWhole : options.MaxChange) * 100 * (given ? 1.005f : 0.998f);
+            var steep = options.MaxGrade * 100 * (given ? 1.03f : 0.9995f);
             // Unknowns: the height of each joint (from the start's height now) and the middle of the band all grades are in. A piece only knows
             // its own two heights, so the equations are a narrow band and long runs stay quick.
             var size = n + 2;
@@ -196,7 +369,7 @@ namespace ORE.TrackDb
                 var rows = new List<((int At, double By)[] Parts, double Low, double High, bool Exact)>();
                 void Row(double low, double high, params (int At, double By)[] parts) => rows.Add((parts, low, high, high - low < 1e-9));
                 (int, double)[] Grade(int i, double part) => new[] { (i, -perGrade[i] * part), (i + 1, perGrade[i] * part) };
-                if (keepStart) Row(0, 0, (0, 1));
+                if (keepStart) Row(startLift, startLift, (0, 1));
                 if (keepEnd) Row(climb, climb, (n, 1));
                 for (var i = 0; i < n; i++) Row(-steep, steep, Grade(i, 1));
                 if (whole)

@@ -8,6 +8,10 @@
 //                         way the camera looks when there is a choice (Select next track piece).
 //   2026-12-26 01:53 UTC  User: Ctrl+N selects the other way. Side: the two open sides of the run the selected pieces make, ahead or back as the
 //                         camera looks; Next: the piece that follows one side.
+//   2026-12-29 05:16 UTC  User: two tracks beside each other became a circle (the end of one was bridged back to the start of the other). Join bridges an
+//                         open joint only to a line that lies ahead.
+//   2026-12-29 06:00 UTC  User: Smooth curve and Straighten track on several tracks. Lines: which of the selected pieces follow each other as one line;
+//                         Rows: tracks that run beside each other at one spacing, with the one that leads and how many lie left and right of it.
 
 using System;
 using System.Collections.Generic;
@@ -36,13 +40,10 @@ namespace ORE.TrackDb
 
         static float OutOfLine(in TrackPose outwardA, in TrackPose outwardB) => Math.Abs(TrackGeometry.HeadingDifference(outwardA.AY, TrackGeometry.Reverse(outwardB).AY));
 
-        /// <summary>Puts the lines of the pieces (each with two places or more, facing along it) end to end. The nearest ends that face each
-        /// other are joined first, so closed joints always win over open ones.</summary>
-        public static TrackRun Join(IList<List<TrackPose>> chains)
+        /// <summary>Which end of a line follows which: the partner of each end (-1 = none), the line each piece belongs to, and whether all of
+        /// them close a loop. End 2 i is the start of piece i, end 2 i + 1 its end.</summary>
+        static (int[] Partner, int[] Group, bool Loop) Pair(IList<List<TrackPose>> chains)
         {
-            var run = new TrackRun();
-            if (chains.Count == 0) { run.Problem = "Nothing to join."; return run; }
-            // End 2 i is the start of line i, end 2 i + 1 its end, both facing outward.
             TrackPose Outward(int end) => end % 2 == 0 ? TrackGeometry.Reverse(chains[end / 2][0]) : chains[end / 2][chains[end / 2].Count - 1];
             var ends = Enumerable.Range(0, chains.Count * 2).Select(Outward).ToList();
             var pairs = new List<(float Cost, float Gap, int A, int B)>();
@@ -54,6 +55,8 @@ namespace ORE.TrackDb
                     if (gap > LongestGap) continue;
                     var turn = OutOfLine(ends[a], ends[b]);
                     if (turn > MostTurn) continue;
+                    // The other line must go on ahead. The far end of the track beside this one faces it too, but lies back or to the side.
+                    if (Elsewhere(ends[a], ends[b]) || Elsewhere(ends[b], ends[a])) continue;
                     pairs.Add((gap + 10 * turn, gap, a, b));
                 }
             var partner = Enumerable.Repeat(-1, ends.Count).ToArray();
@@ -65,18 +68,110 @@ namespace ORE.TrackDb
                 int from = group[p.A / 2], to = group[p.B / 2];
                 if (from == to)
                 {
-                    if (p.Gap <= Joint && joints == chains.Count - 1) { run.Problem = "The selected pieces make a closed loop; leave one out."; return run; }
+                    if (p.Gap <= Joint && joints == chains.Count - 1) return (partner, group, true);
                     continue;
                 }
                 partner[p.A] = p.B; partner[p.B] = p.A; joints++;
                 for (var i = 0; i < group.Length; i++) if (group[i] == from) group[i] = to;
             }
-            if (joints < chains.Count - 1)
+            return (partner, group, false);
+        }
+
+        /// <summary>The most tracks on one side of a spike path (user).</summary>
+        public const int MostAside = 20;
+
+        /// <summary>Tracks beside each other that a spike path can stand for: the line that leads, and the tracks left and right of it, all
+        /// Spacing apart. One line alone has none.</summary>
+        public sealed class Rows
+        {
+            public TrackRun Lead;
+            public int Left, Right;
+            public float Spacing;
+            /// <summary>How far the end of a track is from its even place, at most.</summary>
+            public float Off;
+            public string Problem;
+        }
+
+        /// <summary>Sorts pieces into lines beside each other. path: pieces (any of them) of a spike path with tracks beside it, as an index into
+        /// chains, and its tracks left and right of the way that piece runs; its own track leads again when all its tracks are there. Else
+        /// the middle one leads.</summary>
+        public static Rows Abreast(IList<List<TrackPose>> chains, (int Piece, int Left, int Right)? path = null)
+        {
+            const float Even = 0.1f;
+            var rows = new Rows();
+            if (chains.Count == 0) { rows.Lead = Join(chains); rows.Problem = rows.Lead.Problem; return rows; }
+            var (_, group, _) = Pair(chains);
+            var lines = Enumerable.Range(0, chains.Count).GroupBy(i => group[i]).Select(g => Join(g.Select(i => chains[i]).ToList())).ToList();
+            rows.Problem = lines.Select(l => l.Problem).FirstOrDefault(p => p != null);
+            if (rows.Problem != null) return rows;
+            rows.Lead = lines[0];
+            if (lines.Count == 1) return rows;
+            if (lines.Count > 2 * MostAside + 1) { rows.Problem = "More than " + (2 * MostAside + 1) + " tracks side by side, or the selected pieces are not joined."; return rows; }
+            // All the same way as the first.
+            var from = lines[0].Points[0];
+            var to = lines[0].Points[lines[0].Points.Count - 1];
+            foreach (var l in lines.Skip(1))
+                if (TrackGeometry.Distance(l.Points[0], from) + TrackGeometry.Distance(l.Points[l.Points.Count - 1], to) > TrackGeometry.Distance(l.Points[0], to) + TrackGeometry.Distance(l.Points[l.Points.Count - 1], from))
+                    l.TurnRound();
+            (float Along, float Aside, float Up) Off(in TrackPose of, in TrackPose at)
+            {
+                var d = TrackGeometry.Delta(at, of);
+                float sin = (float)Math.Sin(at.AY), cos = (float)Math.Cos(at.AY);
+                return (d.X * sin + d.Z * cos, d.X * cos - d.Z * sin, d.Y);
+            }
+            lines = lines.OrderBy(l => Off(l.Points[0], from).Aside).ToList();
+            var width = Off(lines[lines.Count - 1].Points[0], lines[0].Points[0]).Aside;
+            rows.Spacing = (float)Math.Round(width / (lines.Count - 1), 3);
+            if (rows.Spacing < 1) { rows.Problem = "The selected pieces lie on each other or are parts of lines that don't follow each other."; return rows; }
+            foreach (var atEnd in new[] { false, true })
+                for (var i = 1; i < lines.Count; i++)
+                {
+                    TrackPose End(TrackRun l) => l.Points[atEnd ? l.Points.Count - 1 : 0];
+                    var off = Off(End(lines[i]), End(lines[0]));
+                    var aside = Math.Abs(off.Aside - i * rows.Spacing);
+                    if (Math.Abs(off.Along) > 0.25f || Math.Abs(TrackGeometry.HeadingDifference(End(lines[i]).AY, End(lines[0]).AY)) > 0.02f) { rows.Problem = "Tracks side by side have to begin and end beside each other: select the same stretch of each track."; return rows; }
+                    if (aside > Even) { rows.Problem = "The selected tracks are not the same distance apart (" + rows.Spacing.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " m on average); select those that are."; return rows; }
+                    if (Math.Abs(off.Up) > Even) { rows.Problem = "The selected tracks are not at the same height at both ends."; return rows; }
+                    rows.Off = Math.Max(rows.Off, Math.Max(aside, Math.Max(Math.Abs(off.Along), Math.Abs(off.Up))));
+                }
+            var lead = (lines.Count - 1) / 2;
+            if (path is var (piece, left, right) && left + right + 1 == lines.Count)
+            {
+                // The piece runs along the path; the lines may have been put together the other way.
+                var own = chains[piece];
+                var near = lines[0].Points.OrderBy(p => TrackGeometry.Distance(p, own[own.Count / 2])).First();
+                lead = Math.Abs(TrackGeometry.HeadingDifference(own[own.Count / 2].AY, near.AY)) < MathHelper.PiOver2 ? left : right;
+            }
+            if (Math.Max(lead, lines.Count - 1 - lead) > MostAside) lead = (lines.Count - 1) / 2;
+            rows.Lead = lines[lead];
+            rows.Left = lead;
+            rows.Right = lines.Count - 1 - lead;
+            return rows;
+        }
+
+        /// <summary>The same line the other way round.</summary>
+        void TurnRound()
+        {
+            var turned = Enumerable.Reverse(Points).Select(TrackGeometry.Reverse).ToList();
+            var bridged = Bridged.Select(b => Points.Count - b).Reverse().ToList();
+            Points.Clear(); Points.AddRange(turned);
+            Bridged.Clear(); Bridged.AddRange(bridged);
+        }
+
+        /// <summary>Puts the lines of the pieces (each with two places or more, facing along it) end to end. The nearest ends that face each
+        /// other are joined first, so closed joints always win over open ones.</summary>
+        public static TrackRun Join(IList<List<TrackPose>> chains)
+        {
+            var run = new TrackRun();
+            if (chains.Count == 0) { run.Problem = "Nothing to join."; return run; }
+            var (partner, group, loop) = Pair(chains);
+            if (loop) { run.Problem = "The selected pieces make a closed loop; leave one out."; return run; }
+            if (group.Distinct().Count() > 1)
             {
                 run.Problem = "The selected pieces can't follow each other as one line: they lie side by side, turn back, or are more than " + LongestGap + " m apart.";
                 return run;
             }
-            var at = Enumerable.Range(0, ends.Count).First(e => partner[e] < 0);
+            var at = Enumerable.Range(0, partner.Length).First(e => partner[e] < 0);
             while (true)
             {
                 var line = at % 2 == 0 ? chains[at / 2] : Enumerable.Reverse(chains[at / 2]).Select(TrackGeometry.Reverse).ToList();
@@ -84,6 +179,19 @@ namespace ORE.TrackDb
                 at = partner[at ^ 1];
                 if (at < 0) return run;
             }
+        }
+
+        /// <summary>More than 2 m to the side of the way an end goes, and more to the side than ahead.</summary>
+        internal static bool Elsewhere(in TrackPose outward, in TrackPose other)
+        {
+            var way = TrackGeometry.Forward(outward);
+            var to = TrackGeometry.Delta(outward, other);
+            way.Y = to.Y = 0;
+            if (way.LengthSquared() < 1e-6f) return false;
+            way.Normalize();
+            var ahead = Vector3.Dot(to, way);
+            var aside = (to - way * ahead).Length();
+            return aside > 2 && ahead < aside;
         }
 
         void Append(List<TrackPose> line)

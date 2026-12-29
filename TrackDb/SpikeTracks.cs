@@ -6,6 +6,7 @@
 //   2026-12-27 02:34 UTC  Created (user). Beside: a second track along a spike path, left or right of it at the track spacing. Follow: the
 //                         spikes of a stored path go to where its track lies now (moved, graded or laid on the ground after it was built).
 //   2026-12-27 02:57 UTC  Follow turns the kept direction of a spike with its track.
+//   2026-12-29 06:00 UTC  User: Smooth curve and Straighten track take all tracks of a path. Alongside: the pieces of its other tracks beside the given ones.
 
 using System;
 using System.Collections.Generic;
@@ -57,7 +58,7 @@ namespace ORE.TrackDb
                     var radius = s.R - offset * Math.Sign(s.A) * TurnsRight;
                     if (radius < TightestRadius)
                     {
-                        problem = string.Format(System.Globalization.CultureInfo.InvariantCulture, "the track on the {0} would lie inside a curve of {1:0} m radius: use a smaller track spacing or a wider curve",
+                        problem = string.Format(System.Globalization.CultureInfo.InvariantCulture, "the track on the {0} would lie inside a curve of {1:0} m radius: use fewer tracks, a smaller track spacing or a wider curve",
                             offset > 0 ? "right" : "left", s.R);
                         return null;
                     }
@@ -82,6 +83,47 @@ namespace ORE.TrackDb
                 result.AddRange(parts);
             }
             return result;
+        }
+
+        /// <summary>The pieces of a path with several tracks that lie beside the chosen ones: the same stretch of every track. Indexes into
+        /// pieces, the chosen ones among them.</summary>
+        public static HashSet<int> Alongside(IList<PieceLayout> pieces, IEnumerable<int> chosen)
+        {
+            var usable = Enumerable.Range(0, pieces.Count).Where(i => Usable(pieces[i])).ToList();
+            var length = pieces.Select(p => Usable(p) ? p.Paths[0].Sum(s => s.Length) : 0).ToList();
+            var middle = pieces.Select((p, i) => Usable(p) ? Middle(p, length[i]) : default).ToList();
+            var result = new HashSet<int>(chosen.Where(i => Usable(pieces[i])));
+            var work = new Queue<int>(result);
+            // The middle of one lies beside the other, not before or after it.
+            bool Beside(int a, int b)
+            {
+                var on = Nearest(pieces[a], middle[b]);
+                var along = pieces[a].Paths[0].Take(on.Section).Sum(s => s.Length) + on.Along;
+                return along > 0.01f && along < length[a] - 0.01f;
+            }
+            while (work.Count > 0)
+            {
+                var a = work.Dequeue();
+                foreach (var b in usable)
+                {
+                    if (result.Contains(b)) continue;
+                    if (TrackGeometry.Distance(middle[a], middle[b]) > 2100 || !(length[a] >= length[b] ? Beside(a, b) : Beside(b, a))) continue;
+                    result.Add(b);
+                    work.Enqueue(b);
+                }
+            }
+            return result;
+        }
+
+        static TrackPose Middle(PieceLayout layout, float length)
+        {
+            var rest = length / 2;
+            foreach (var s in layout.Paths[0])
+            {
+                if (rest <= s.Length) return TrackGeometry.Advance(s.Start, s.Geom, rest);
+                rest -= s.Length;
+            }
+            return layout.Paths[0][layout.Paths[0].Count - 1].End;
         }
 
         // ------------------------------------------------------------------ spikes on track that was moved

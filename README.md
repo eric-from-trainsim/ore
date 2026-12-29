@@ -107,6 +107,8 @@ Change history:
 - 2026-12-29 00:37 UTC  Shape viewer: Convert to PNG for .ace and .dds textures (ShapeViewerParts.cs, TextureReader with transparency, ImageCodec.SavePngAlpha).
 - 2026-12-29 02:41 UTC  Object list: entries of forests.dat, class "(forest)", placed as forest objects (Formats/Core/ForestTypes.cs, Forest tab in PlacementPanel.cs).
 - 2026-12-29 03:51 UTC  Materials brush: eraser, square brush that follows the camera. Train paths: every kind of point can be removed.
+- 2026-12-29 05:23 UTC  Smooth angle, Track follows terrain and Set grade take pieces with 2 to 9 tracks, and tracks beside each other.
+- 2026-12-29 06:07 UTC  Spike paths with up to 20 tracks on each side; Smooth curve and Straighten track change all tracks together.
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build

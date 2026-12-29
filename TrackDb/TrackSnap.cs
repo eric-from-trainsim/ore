@@ -21,6 +21,7 @@
 //                         TDB can join), not by any end lying there. BestPair: which end of a moved piece joins which open end (user: the far end
 //                         did not snap): ends that came closer in the move go before the joint the piece came from.
 //   2026-12-27 00:37 UTC  User: X looks in all three dimensions. NearestPair: the open end nearest an end of a piece, height included.
+//   2026-12-29 05:16 UTC  User: double-track pieces. SameSide: the ends of a piece that lie side by side; PlainTrack: only tracks beside each other, no junction.
 
 using System;
 using System.Collections.Generic;
@@ -84,6 +85,23 @@ namespace ORE.TrackDb
 
         static (long, long) Cell(in TrackPose p, float size) =>
             ((long)Math.Floor((p.TileX * (double)TrackGeometry.TileSize + p.P.X) / size), (long)Math.Floor((p.TileZ * (double)TrackGeometry.TileSize + p.P.Z) / size));
+
+        /// <summary>The ends of a piece on the same side as one of them, that one first: a double-track piece has two on each side.</summary>
+        public static List<PieceEnd> SameSide(IList<PieceEnd> ends, PieceEnd end) => ends.Where(e => e.End == end.End).Concat(ends.Where(e => e.End != end.End && Beside(e, end))).ToList();
+
+        static bool Beside(in PieceEnd a, in PieceEnd b) => Math.Abs(TrackGeometry.HeadingDifference(a.Outward.AY, b.Outward.AY)) < 0.035f
+            && Math.Abs(Vector3.Dot(TrackGeometry.Delta(a.Outward, b.Outward), TrackGeometry.Forward(a.Outward))) < 0.5f;
+
+        /// <summary>One track, or several that run beside each other from one side of the piece to the other: no junction, no crossing.</summary>
+        public static bool PlainTrack(PieceLayout layout)
+        {
+            if (layout?.Piece == null || layout.Problem != null || layout.Paths.Count == 0 || layout.Junctions.Count > 0 || layout.Paths.Any(p => p.Count == 0)) return false;
+            var ends = Ends(layout);
+            if (ends.Count != 2 * layout.Paths.Count) return false;
+            for (var i = 2; i < ends.Count; i += 2)
+                if (!(Beside(ends[i], ends[0]) && Beside(ends[i + 1], ends[1])) && !(Beside(ends[i], ends[1]) && Beside(ends[i + 1], ends[0]))) return false;
+            return true;
+        }
 
         /// <summary>Do two ends point at each other within maxTurn degrees?</summary>
         public static bool Facing(in PieceEnd a, in PieceEnd b, float maxTurn) =>

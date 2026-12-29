@@ -15,6 +15,7 @@
 //   2026-12-28 17:26 UTC  Reading the whole route (Check route objects, Find object) shows the progress window.
 //   2026-12-28 17:45 UTC  Check route objects lists a folder with track profiles under a wrong name (ProfileFolder).
 //   2026-12-28 23:29 UTC  User: Track follows terrain; Smooth angle keeps fixed track pieces (ProfileRun).
+//   2026-12-29 05:16 UTC  User: Smooth angle and Track follows terrain with several lines and double-track pieces; Set grade: one end for each side.
 
 using System;
 using System.Collections.Generic;
@@ -220,7 +221,7 @@ namespace Orts.Viewer3D.Processes
             if (run.Count == 0) { Tell(Title + ": select the connected track pieces first", true); return; }
             if (run.Any(p => p.IsRoad) && run.Any(p => !p.IsRoad)) { Tell(Title + ": select only track or only road", true); return; }
             if (run.Any(p => TdbSession.KeptOut(p.Key))) { Tell(Title + ": some pieces are taken out of the track database (Z); put them back first", true); return; }
-            var ends = GradeRun.EndsOf(run, TdbSession.Catalog);
+            var ends = GradeRun.SidesOf(run, TdbSession.Catalog);
             if (ends.Count == 0) { Tell(Title + ": the selected pieces form a loop, no end can stay", true); return; }
             RunGuarded(() =>
             {
@@ -318,6 +319,9 @@ namespace Orts.Viewer3D.Processes
             return AskModal(() => MessageBox.Show(GameForm, text, "ORE - " + title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)) == DialogResult.Yes;
         }
 
+        /// <summary>", in 2 lines" and pieces that were left out, for the messages.</summary>
+        static string LinesText(ProfileRun made) => (made.Lines > 1 ? " in " + made.Lines + " lines" : "") + (made.Alone > 0 ? " (" + made.Alone + " not joined to the others left as " + (made.Alone == 1 ? "it is)" : "they are)") : "");
+
         /// <summary>Smooth angle on a run with fixed pieces: the pieces stay, each gets a new grade. At once, one undo step.</summary>
         void SmoothAngleOfPieces()
         {
@@ -335,7 +339,7 @@ namespace Orts.Viewer3D.Processes
                 if (made.GradeOver && !ConfirmOver(Title, true, made.Steepest, false, 0, PlaceTool.RulingGradeRise, 0)) return;
                 if (TdbSession.Working) { Tell(Title + ": the track database is busy; try again", true); return; }
                 var error = selection.ApplyGradeRun(made.Plan);
-                Tell(error ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "Smooth angle: {0} pieces kept, largest change of grade {1}, was {2}; up to {3:0.00} m up, {4:0.00} m down", made.Count, GradeUnits.Say(made.Change), GradeUnits.Say(made.ChangeBefore), made.Up, made.Down))
+                Tell(error ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "Smooth angle: {0} pieces kept{5}, largest change of grade {1}, was {2}; up to {3:0.00} m up, {4:0.00} m down", made.Count, GradeUnits.Say(made.Change), GradeUnits.Say(made.ChangeBefore), made.Up, made.Down, LinesText(made)))
                     + (made.Change > limit + 1e-4f ? ". More than Max grade change: select a longer run" : ""), error != null || made.Change > limit + 1e-4f);
             });
         }
@@ -370,8 +374,8 @@ namespace Orts.Viewer3D.Processes
                             : selection.PlanProfile(run, new ProfileRun.Options { Ground = selection.GroundOrNaN, Above = (float)above.Value, MaxWhole = most, MaxGrade = steep, KeepEnds = keep.Checked });
                         form.Ok.Enabled = made.Problem == null;
                         result.ForeColor = made.Problem != null || made.GradeOver || made.ChangeOver ? Color.Firebrick : SystemColors.ControlText;
-                        result.Text = Units.Say(made.Problem) ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "{0} pieces over {1:0} m; {2}.\r\nChange of grade over the whole run {3}, at one joint {9} at most. Steepest grade {4}.{10}\r\nThe track moves up to {5:0.0} m up and {6:0.0} m down.\r\nLeft for cut and fill: up to {7:0.0} m of bank and {8:0.0} m of cutting.", made.Count, made.Length,
-                            made.FixedEnds == 2 ? "both ends stay" : made.FixedEnds == 1 ? "one end stays, the other follows the ground" : "both ends follow the ground", GradeUnits.Say(made.Whole, "0.##"), GradeUnits.Say(made.Steepest, "0.##"), made.Up, made.Down, made.Over, made.Under, GradeUnits.Say(made.Change, "0.##"), made.GradeOver || made.ChangeOver ? " Over the limit: the ends can't be met within it." : ""));
+                        result.Text = Units.Say(made.Problem) ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "{0} pieces{11}, {1:0} m of track; {2}.\r\nChange of grade over the whole run {3}, at one joint {9} at most. Steepest grade {4}.{10}\r\nThe track moves up to {5:0.0} m up and {6:0.0} m down.\r\nLeft for cut and fill: up to {7:0.0} m of bank and {8:0.0} m of cutting.", made.Count, made.Length,
+                            made.FixedEnds == 2 ? "both ends stay" : made.FixedEnds == 1 ? "one end stays, the other follows the ground" : "both ends follow the ground", GradeUnits.Say(made.Whole, "0.##"), GradeUnits.Say(made.Steepest, "0.##"), made.Up, made.Down, made.Over, made.Under, GradeUnits.Say(made.Change, "0.##"), made.GradeOver || made.ChangeOver ? " Over the limit: the ends can't be met within it." : "", LinesText(made)));
                     }
                     change.ValueChanged += (s, e) => Preview();
                     steepest.ValueChanged += (s, e) => Preview();
@@ -386,7 +390,7 @@ namespace Orts.Viewer3D.Processes
                     if ((made.GradeOver || made.ChangeOver) && !ConfirmOver(Title, made.GradeOver, made.Steepest, made.ChangeOver, made.Whole, Math.Abs(steepest.Rise), Math.Abs(change.Rise))) return;
                     if (TdbSession.Working) { Tell(Title + ": the track database is busy; try again", true); return; }
                     var error = selection.ApplyGradeRun(made.Plan);
-                    Tell(error ?? made.Count + " pieces follow the terrain, change of grade over the run " + GradeUnits.Say(made.Whole, "0.##") + ". Cut and fill to track shapes the ground to them", error != null);
+                    Tell(error ?? made.Count + " pieces" + LinesText(made) + " follow the terrain, change of grade over the run " + GradeUnits.Say(made.Whole, "0.##") + ". Cut and fill to track shapes the ground to them", error != null);
                 }
             });
         }

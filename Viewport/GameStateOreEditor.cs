@@ -222,6 +222,8 @@
 //   2026-12-28 23:29 UTC  User: Track follows terrain in Tools and right-click > Track; Smooth angle keeps fixed pieces.
 //   2026-12-29 02:37 UTC  A selected forest finds its entry of forests.dat (favorites, place another).
 //   2026-12-29 03:36 UTC  The message of the brush key names the eraser.
+//   2026-12-29 05:16 UTC  User: Smooth angle on several lines at once (double track) keeps the pieces, also when they are dynamic track.
+//   2026-12-29 06:05 UTC  Smooth and Straighten told "No selection" although they had started; they tell again what they did.
 
 using System;
 using System.Collections.Generic;
@@ -1612,14 +1614,14 @@ namespace Orts.Viewer3D.Processes
         /// <summary>Tools > Smooth curve / Smooth angle / Straighten track on the selected run.</summary>
         void SmoothSelected(ORE.SpikeMode mode)
         {
-            // Fixed pieces stay fixed pieces (user); only a run that is all dynamic track is laid anew.
-            if (mode == ORE.SpikeMode.SmoothAngle && Viewer.EditorSelection?.SelectedPieces().Any(p => !p.IsDynamic) == true)
+            // Fixed pieces stay fixed pieces (user); only a single run that is all dynamic track is laid anew.
+            if (mode == ORE.SpikeMode.SmoothAngle && Viewer.EditorSelection?.SelectedPieces() is List<ORE.TrackDb.TrackPiece> run && TdbSession.Catalog != null && (run.Any(p => !p.IsDynamic) || Viewer.EditorSelection.SeveralLines()))
             {
                 SmoothAngleOfPieces();
                 return;
             }
             var name = mode == ORE.SpikeMode.Straighten ? "Straighten track: " : "Smooth: ";
-            var problem = Viewer.EditorSelection?.BeginSmooth(mode) ?? "No selection.";
+            var problem = Viewer.EditorSelection == null ? "No selection." : Viewer.EditorSelection.BeginSmooth(mode);
             if (problem != null)
             {
                 Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, name + problem);

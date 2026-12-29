@@ -21,6 +21,7 @@
 //   2026-12-27 02:34 UTC  User: ticks for another track on the left / right of the path as the camera sees it, and the track spacing.
 //   2026-12-27 02:48 UTC  User: Straighten track: End curve radius, shown while it runs.
 //   2026-12-28 23:35 UTC  Apply asks when Smooth angle goes over the ruling grade.
+//   2026-12-29 06:00 UTC  User: up to 20 tracks on each side: numbers instead of ticks.
 
 using System;
 using System.Drawing;
@@ -40,9 +41,8 @@ namespace ORE
         readonly NumericUpDown SpacingBox, OffsetBox, HeightBox;
         readonly CheckBox TopDownBox;
         readonly Label ModeLabel, LengthLabel, ObjectLabel, StatusLabel, HelpLabel;
-        readonly Label ProfileCaption, SpacingCaption, OffsetCaption, SidesCaption, TrackSpacingCaption;
-        readonly CheckBox LeftBox, RightBox;
-        readonly FlowLayoutPanel SidesRow;
+        readonly Label ProfileCaption, SpacingCaption, OffsetCaption, LeftCaption, RightCaption, TrackSpacingCaption;
+        readonly NumericUpDown LeftBox, RightBox;
         readonly UnitBox TrackSpacingBox;
         readonly Label EndRadiusCaption;
         readonly UnitBox EndRadiusBox;
@@ -165,20 +165,17 @@ namespace ORE
             Row(ProfileCaption, ProfileBox);
 
             // User: more tracks beside the path, on the side the camera sees them.
-            CheckBox Side(string text, string tip, bool left)
+            NumericUpDown Side(string text, bool left, out Label caption)
             {
-                var box = new CheckBox { Text = text, AutoSize = true, Margin = new Padding(0, 2, 10, 2) };
-                new ToolTip().SetToolTip(box, tip);
-                box.CheckedChanged += (s, e) => { if (!filling) SpikeTool.SetCameraSide(left, box.Checked); };
+                var box = new NumericUpDown { Minimum = 0, Maximum = TrackDb.TrackRun.MostAside, Width = 80 };
+                new ToolTip().SetToolTip(box, "Parallel tracks on the " + text + " of the path, as you see it now, up to " + TrackDb.TrackRun.MostAside + ". The tracks stay where they are when you turn the camera; seen from the other end the numbers change places");
+                box.ValueChanged += (s, e) => { if (!filling) SpikeTool.SetCameraSide(left, (int)box.Value); };
+                caption = Caption("More tracks " + text);
+                Row(caption, box);
                 return box;
             }
-            LeftBox = Side("Left", "One more track on the left of the path, as you see it now. The tracks stay where they are when you turn the camera; seen from the other end the ticks change places", true);
-            RightBox = Side("Right", "One more track on the right of the path, as you see it now. The tracks stay where they are when you turn the camera; seen from the other end the ticks change places", false);
-            SidesRow = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Dock = DockStyle.Fill, Margin = Padding.Empty };
-            SidesRow.Controls.Add(LeftBox);
-            SidesRow.Controls.Add(RightBox);
-            SidesCaption = Caption("Another track");
-            Row(SidesCaption, SidesRow);
+            LeftBox = Side("left", true, out LeftCaption);
+            RightBox = Side("right", false, out RightCaption);
             TrackSpacingBox = new UnitBox { Minimum = 1, Maximum = 100, DecimalPlaces = 2, Increment = 0.1m, Value = (decimal)SpikeTool.TrackSpacing, Width = 80 };
             TrackSpacingBox.ValueChanged += (s, e) => { if (!filling) SpikeTool.SetTrackSpacing((float)TrackSpacingBox.Value); };
             new ToolTip().SetToolTip(TrackSpacingBox, "From the center line of the path to the center line of the track beside it");
@@ -230,7 +227,7 @@ namespace ORE
                     + "Click a spike: select it (white, ring, 3 arrows). Drag an arrow: move along that axis only (red X east, green up, blue Z north; Ctrl = 0.1 m steps); drag the white square or the spike: move along the ground\r\n"
                     + "Del or Delete spike: remove the selected spike   Shift+click: remove a spike   Backspace: remove the last added   Esc: unselect\r\n"
                     + "NumPad 9 / 3: next spike up / down 0.5 m (Ctrl 0.1 m)\r\n"
-                    + "Another track, Left / Right: parallel tracks beside the path, built, edited and undone together with it\r\n"
+                    + "More tracks left / right: up to 20 parallel tracks on each side of the path, built, edited and undone together with it\r\n"
                     + "The orange band shows the track, its edges also through the ground; red = refused (crosses itself, doubles back, too long).\r\n"
                     + "Step length, curvature change and the maximum length are in Settings > Track.\r\n"
                     + "Tools > Smooth curve / Smooth angle / Straighten track load a selected run here; right-click Edit spike path reopens a built path.\r\n"
@@ -339,9 +336,9 @@ namespace ORE
                 var objects = KindBox.SelectedIndex == 2;
                 ProfileCaption.Visible = ProfileBox.Visible = !objects;
                 ObjectLabel.Visible = SpacingCaption.Visible = SpacingBox.Visible = OffsetCaption.Visible = OffsetBox.Visible = objects;
-                SidesCaption.Visible = SidesRow.Visible = TrackSpacingCaption.Visible = TrackSpacingBox.Visible = KindBox.SelectedIndex == 0;
-                LeftBox.Checked = SpikeTool.CameraLeft;
-                RightBox.Checked = SpikeTool.CameraRight;
+                LeftCaption.Visible = LeftBox.Visible = RightCaption.Visible = RightBox.Visible = TrackSpacingCaption.Visible = TrackSpacingBox.Visible = KindBox.SelectedIndex == 0;
+                if (LeftBox.Value != SpikeTool.CameraLeft) LeftBox.Value = SpikeTool.CameraLeft;
+                if (RightBox.Value != SpikeTool.CameraRight) RightBox.Value = SpikeTool.CameraRight;
                 var apart = (decimal)Math.Max(1f, Math.Min(100f, SpikeTool.TrackSpacing));
                 if (Math.Abs(TrackSpacingBox.Value - apart) > 0.001m) TrackSpacingBox.Value = Math.Round(apart, 3);
                 EndRadiusCaption.Visible = EndRadiusBox.Visible = running && SpikeTool.Mode == SpikeMode.Straighten;

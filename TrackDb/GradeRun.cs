@@ -10,6 +10,7 @@
 //   2026-12-27 02:48 UTC  User: starting and ending elevation: lift raises the first end (track joined there is carried by it), RiseTo finds the
 //                         grade for a height of the far end, Far / FarHeight tell which end that is and where it comes.
 //   2026-12-27 13:41 UTC  Message names 1 in 2 too.
+//   2026-12-29 05:16 UTC  User: double-track pieces. Two pieces that meet at both tracks are no loop; the other track of the first piece stays too.
 
 using System;
 using System.Collections.Generic;
@@ -55,6 +56,15 @@ namespace ORE.TrackDb
         /// <summary>Ends of a run: ends of its pieces that no other piece of the run meets.</summary>
         public static List<PieceEnd> EndsOf(IEnumerable<TrackPiece> run, TsectionCatalog catalog) =>
             TrackSnap.OpenEnds(run.Select(p => TrackPieces.Layout(p, catalog)), Joint, 180f);
+
+        /// <summary>The same with one end for each side: the ends of a double-track piece lie side by side.</summary>
+        public static List<PieceEnd> SidesOf(IEnumerable<TrackPiece> run, TsectionCatalog catalog)
+        {
+            var sides = new List<PieceEnd>();
+            foreach (var e in EndsOf(run, catalog))
+                if (TrackSnap.SameSide(sides.Where(s => s.Piece == e.Piece).ToList(), e).Count == 0) sides.Add(e);
+            return sides;
+        }
 
         /// <summary>Plans the new places. rise = metres per metre along, up when leaving the fixed end. tile gives a tile's pieces (as they are now).
         /// lift: the first end goes up by this much too, and the track joined there is carried by it.</summary>
@@ -103,12 +113,14 @@ namespace ORE.TrackDb
             var work = new Queue<(PieceEnd Entry, TrackPose Target)>();
             var carryFrom = new List<(PieceEnd End, Vector3 Shift)>();
             var along = new Dictionary<PieceKey, float> { [fixedEnd.Piece] = 0 };
+            var again = new List<(PieceEnd End, TrackPose Target)>();     // the second track of a joint between double-track pieces
             var first = layouts[fixedEnd.Piece].Ends.First(e => e.End == fixedEnd.End);
+            var firstSide = TrackSnap.SameSide(layouts[fixedEnd.Piece].Ends, first);
             var from = TrackGeometry.Reverse(first.Outward);
             from.P.Y += lift;
             work.Enqueue((fixedEnd, from));
             plan.EndShift = lift;
-            if (lift != 0) carryFrom.AddRange(Meeting(first).Where(e => !inRun.Contains(e.Piece)).ToList().Select(e => (e, new Vector3(0, lift, 0))));
+            if (lift != 0) foreach (var side in firstSide) carryFrom.AddRange(Meeting(side).Where(e => !inRun.Contains(e.Piece)).ToList().Select(e => (e, new Vector3(0, lift, 0))));
             while (work.Count > 0)
             {
                 var (entry, target) = work.Dequeue();
@@ -125,26 +137,39 @@ namespace ORE.TrackDb
                 var reach = along[piece.Key] + (layout.Paths.Count > 0 ? layout.Paths[0].Sum(s => s.Length) : 0);
                 plan.RunLength += layout.Paths.Count > 0 ? layout.Paths[0].Sum(s => s.Length) : 0;
                 var newEnds = TrackSnap.Ends(moved.NewLayout);
+                var near = new HashSet<int>(TrackSnap.SameSide(ends, ends[index]).Select(e => e.End));
                 for (var i = 0; i < ends.Count; i++)
                 {
                     if (i == index) continue;
                     var shift = TrackGeometry.Delta(ends[i].Outward, newEnds[i].Outward);
+                    if (near.Contains(ends[i].End))
+                    {
+                        // Beside the end this piece came in by: met already, or the start of the run.
+                        if (piece.Key == fixedEnd.Piece) again.AddRange(Meeting(ends[i]).Where(e => inRun.Contains(e.Piece)).ToList().Select(e => (e, newEnds[i].Outward)));
+                        else carryFrom.AddRange(Meeting(ends[i]).Where(e => !inRun.Contains(e.Piece)).ToList().Select(e => (e, shift)));
+                        continue;
+                    }
                     if (reach > plan.farAlong) { plan.farAlong = reach; plan.Far = ends[i]; plan.FarHeightBefore = ends[i].Outward.P.Y; plan.FarHeight = newEnds[i].Outward.P.Y; }
                     foreach (var next in Meeting(ends[i]).ToList())
                     {
                         if (!inRun.Contains(next.Piece)) { carryFrom.Add((next, shift)); continue; }
-                        if (plan.Pieces.ContainsKey(next.Piece) || work.Any(w => w.Entry.Piece == next.Piece)) { plan.Problem = "the selected pieces form a loop"; return plan; }
+                        if (plan.Pieces.ContainsKey(next.Piece) || work.Any(w => w.Entry.Piece == next.Piece)) { again.Add((next, newEnds[i].Outward)); continue; }
                         along[next.Piece] = reach;
                         work.Enqueue((next, newEnds[i].Outward));
                     }
                     if (Math.Abs(shift.Y) > Math.Abs(plan.EndShift)) plan.EndShift = shift.Y;
                 }
             }
+            foreach (var (end, target) in again)
+            {
+                var there = TrackSnap.Ends(plan.Pieces[end.Piece].NewLayout).First(e => e.End == end.End).Outward;
+                if (end.Piece == fixedEnd.Piece || TrackGeometry.Distance(there, target) > 0.1f) { plan.Problem = "the selected pieces form a loop"; return plan; }
+            }
             if (plan.RunCount < inRun.Count) { plan.Problem = (inRun.Count - plan.RunCount) + " selected piece(s) are not joined to the others"; return plan; }
             if (!carry) { plan.OpenJoints = carryFrom.Count(c => c.Shift.Length() > 0.05f); return plan; }
 
             // Carried track: everything joined after the run, moved without turning.
-            var stay = lift != 0 ? new HashSet<PieceKey>() : new HashSet<PieceKey>(Meeting(layouts[fixedEnd.Piece].Ends.First(e => e.End == fixedEnd.End)).Select(e => e.Piece));
+            var stay = lift != 0 ? new HashSet<PieceKey>() : new HashSet<PieceKey>(firstSide.SelectMany(side => Meeting(side).ToList()).Select(e => e.Piece));
             var queue = new Queue<(PieceKey Piece, Vector3 Shift)>(carryFrom.Select(c => (c.End.Piece, c.Shift)));
             while (queue.Count > 0)
             {
