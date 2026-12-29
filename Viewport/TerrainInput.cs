@@ -35,6 +35,7 @@
 //   2026-12-29 03:36 UTC  User: eraser for painted materials (key 7) and a square brush whose sides follow the camera (key 8); the square keeps its heading
 //                         during a stroke, Ctrl keeps the stroke on a straight line. Orange-red outline while paint is taken off.
 //   2026-12-29 03:49 UTC  Fixed: the brush outline was hidden under tiles with painted materials, because those are drawn later; it is drawn over the ground now.
+//   2026-12-29 18:18 UTC  User: line tool for painted materials (key 9, PaintLineTool.cs).
 
 using System;
 using System.Collections.Generic;
@@ -92,6 +93,7 @@ namespace Orts.Viewer3D
             var store = TerrainSession.Store;
             if (store == null) return false;
             TerrainSession.RetryFailed();
+            FollowPaintLine();
             TerrainViewer.EditorProblem ??= problem => TerrainMessage("The 3D view can't show the last terrain edit, ORE keeps trying. The edit itself is kept. (" + problem + ")", true);
             HandleCutFillKeys();
             if (ORE.EditorKeys.Pressed("BrushToggle")) BrushToggleRequested = true;
@@ -136,6 +138,15 @@ namespace Orts.Viewer3D
                 TerrainSession.NotifyChanged();
                 TerrainMessage(TerrainSession.PaintShape == PaintBrushShape.Square ? "Square brush: its sides follow the camera. Ctrl keeps a stroke on a straight line" : "Round brush");
             }
+            if (ORE.EditorKeys.Pressed("PaintLineToggle"))
+            {
+                EndTerrainStroke();
+                // From another tool the key always brings the line.
+                TerrainSession.PaintLine = TerrainSession.Tool != TerrainToolKind.Materials || !TerrainSession.PaintLine;
+                TerrainSession.Tool = TerrainToolKind.Materials;
+                TerrainSession.NotifyChanged();
+                TerrainMessage(TerrainSession.PaintLine ? "Line: click where it starts and where it ends, then adjust the ends" : "Freehand: the brush paints while the button is held");
+            }
             var sizeDown = ORE.EditorKeys.Pressed("BrushSmaller"); var sizeUp = ORE.EditorKeys.Pressed("BrushLarger");
             var strDown = ORE.EditorKeys.Pressed("BrushWeaker"); var strUp = ORE.EditorKeys.Pressed("BrushStronger");
             if (sizeDown || sizeUp || strDown || strUp)
@@ -154,6 +165,12 @@ namespace Orts.Viewer3D
                 if (ORE.EditorKeys.Pressed("TerrainCancel")) { lock (Lock) PendingHoles.Clear(); }
             }
 
+            FollowPaintLine();
+            if (PaintLineMode)
+            {
+                HandlePaintLine();
+                return UserInput.IsMouseLeftButtonPressed || UserInput.IsMouseLeftButtonDown;
+            }
             var x = UserInput.MouseX; var y = UserInput.MouseY;
             var inside = InsideView(x, y);
             if (UserInput.IsMouseLeftButtonPressed && inside && TerrainPointerValid)
@@ -187,11 +204,7 @@ namespace Orts.Viewer3D
         {
             var at = (X: TerrainPointerX, Z: TerrainPointerZ);
             if (!TCtrl || StrokeHeading == null || TerrainToolUndo == null) return at;
-            var turn = StrokeHeading.Value * Math.PI / 180;
-            double sin = Math.Sin(turn), cos = Math.Cos(turn), dx = at.X - StrokeFrom.X, dz = at.Z - StrokeFrom.Z;
-            double u = dx * cos - dz * sin, v = dx * sin + dz * cos;
-            if (Math.Abs(u) >= Math.Abs(v)) v = 0; else u = 0;
-            return (StrokeFrom.X + u * cos + v * sin, StrokeFrom.Z - u * sin + v * cos);
+            return OnAxis(StrokeFrom, at, StrokeHeading.Value);
         }
 
         void UpdateTerrainPointer()
@@ -784,12 +797,14 @@ namespace Orts.Viewer3D
             float G(double wx, double wz) => (store.Elevation(wx, wz) ?? TerrainPointerY) + 0.15f;
             lock (TerrainSession.Lock)
             {
-                if (TerrainSession.Active && TerrainPointerValid)
+                PreparePaintLine(frame, G, Line);
+                // A finished line has its handles, the next click is not a brush.
+                if (TerrainSession.Active && TerrainPointerValid && !(PaintLineMode && PaintLineB != null))
                 {
                     var r = TerrainSession.Tool == TerrainToolKind.Samples || TerrainSession.Tool == TerrainToolKind.Holes ? 2f : TerrainSession.Brush.Radius;
                     var painting = TerrainSession.Tool == TerrainToolKind.Materials;
-                    var color = TerrainSession.Tool == TerrainToolKind.Height && TShift || painting && Erasing ? Color.OrangeRed : Color.Yellow;
-                    var at = painting ? MaterialPoint() : (X: TerrainPointerX, Z: TerrainPointerZ);
+                    var color = TerrainSession.Tool == TerrainToolKind.Height && TShift || painting && (Erasing || PaintLineMode && PaintLineA != null && PaintLineErases) ? Color.OrangeRed : Color.Yellow;
+                    var at = painting && PaintLineMode && PaintLineA != null ? PaintLinePoint(PaintLineA.Value) : painting ? MaterialPoint() : (X: TerrainPointerX, Z: TerrainPointerZ);
                     var square = painting && TerrainSession.PaintShape == PaintBrushShape.Square ? (TerrainToolUndo != null ? StrokeHeading : null) ?? Viewer.EditorCamera?.HeadingDegrees : null;
                     if (square != null)
                     {
@@ -813,8 +828,8 @@ namespace Orts.Viewer3D
                     for (var i = 0; i < n && square == null; i++)
                     {
                         double a1 = 2 * Math.PI * i / n, a2 = 2 * Math.PI * (i + 1) / n;
-                        double x1 = TerrainPointerX + r * Math.Cos(a1), z1 = TerrainPointerZ + r * Math.Sin(a1);
-                        double x2 = TerrainPointerX + r * Math.Cos(a2), z2 = TerrainPointerZ + r * Math.Sin(a2);
+                        double x1 = at.X + r * Math.Cos(a1), z1 = at.Z + r * Math.Sin(a1);
+                        double x2 = at.X + r * Math.Cos(a2), z2 = at.Z + r * Math.Sin(a2);
                         Line(x1, G(x1, z1), z1, x2, G(x2, z2), z2, color);
                     }
                     var cy = G(TerrainPointerX, TerrainPointerZ);

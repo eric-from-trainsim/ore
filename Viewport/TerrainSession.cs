@@ -29,6 +29,7 @@
 //                         the save froze for 98 seconds).
 //   2026-12-29 03:36 UTC  Eraser, PaintShape and PaintUid: taking paint off with the Materials brush, square brush.
 //   2026-12-29 14:26 UTC  Open takes over the route's choice of topo sheets (TopoMaps.Open).
+//   2026-12-29 18:18 UTC  User: PaintLine (the line tool); a line that is not painted yet counts as unsaved and is painted before the save.
 
 using System;
 using System.Collections.Generic;
@@ -73,6 +74,11 @@ namespace ORE
         public static PaintBrushShape PaintShape = PaintBrushShape.Round;
         /// <summary>Materials tool: the brush takes paint off. The chosen material stays chosen.</summary>
         public static bool Eraser;
+        /// <summary>Materials tool: straight lines between two clicks instead of freehand strokes (PaintLineTool.cs).</summary>
+        public static bool PaintLine;
+        /// <summary>A line with both ends that is not painted yet, and what paints it.</summary>
+        public static volatile bool LinePending;
+        public static volatile Action CommitLine;
         /// <summary>What the brush puts on the ground now: the material, or 0 with the eraser on.</summary>
         public static uint PaintUid => Eraser ? 0 : Material;
 
@@ -120,6 +126,8 @@ namespace ORE
         {
             RoutePath = routePath;
             Eraser = false;
+            LinePending = false;
+            CommitLine = null;
             ORE.Geo.GridOrigin.Use(routePath);
             ORE.Imagery.ImageryOffset.Load(routePath);
             ORE.Imagery.TopoMaps.Open(routePath);
@@ -331,7 +339,7 @@ namespace ORE
 
         /// <summary>Edits since the last save (any change counts once for Save's question).</summary>
         public static int Edits;
-        public static int UnsavedCount => (Store != null && Store.Dirty) || (Materials?.Dirty ?? false) || TileFileList.Waiting > 0 ? Math.Max(1, Edits) : 0;
+        public static int UnsavedCount => (Store != null && Store.Dirty) || (Materials?.Dirty ?? false) || TileFileList.Waiting > 0 || LinePending ? Math.Max(1, Edits) : 0;
 
         sealed class TerrainEditAction : IEditAction
         {
@@ -430,6 +438,7 @@ namespace ORE
         public static (bool Ok, List<string> Backups, string Problem) Save(Action<int, Action<Action<int>>> wait = null)
         {
             var backups = new List<string>();
+            if (LinePending) CommitLine?.Invoke();
             if (UnsavedCount == 0) return (true, backups, null);
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture);
             List<LeavingFile> leaving;

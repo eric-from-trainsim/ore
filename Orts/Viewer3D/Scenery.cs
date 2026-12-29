@@ -19,6 +19,7 @@
 //   2026-12-24 22:42 UTC  ORE editor: a dynamic switch's shape that is not saved yet is read from the temp folder (Locate).
 //   2026-12-29 16:49 UTC  ORE editor, user: placed objects show late. Edited tiles are built again before the terrain and the signals of the
 //                         whole route (EditorReload), and the log says how long it took from the edit (log level debug).
+//   2026-12-29 19:07 UTC  ORE editor: objects hidden for the session (HiddenObjects) are left out of the drawn tile.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -374,7 +375,10 @@ namespace Orts.Viewer3D
 
             // ORE editor: unsaved edits of this tile's objects.
             if (Program.EditorMode)
+            {
                 WorldEdits.Apply(tileX, tileZ, WFile);
+                HiddenObjects.TakeOut(tileX, tileZ, WFile);
+            }
 
 
 

@@ -25,6 +25,7 @@
 //                         one with flags was moved or edited.
 //   2026-12-27 14:16 UTC  Undo (or redo) after a save brings back an object the save took out of the .w file: its block is kept, or the whole tile was refused at the next save.
 //   2026-12-29 16:49 UTC  User: placed objects show late. TakeReloadRequests tells since when the tiles wait (log level debug).
+//   2026-12-29 19:07 UTC  A new object is never hidden, whatever had its number before.
 using System.Collections.Generic;
 using System.Linq;
 using Orts.Formats.Msts;
@@ -167,6 +168,7 @@ namespace Orts.Viewer3D
                     Added.Add((tileX, tileZ), tile = new Dictionary<uint, AddedObject>());
                 tile[prototype.UID] = new AddedObject { Prototype = CloneObject(prototype), BlockText = blockText };
             }
+            HiddenObjects.Forget(tileX, tileZ, prototype.UID);
         }
 
         /// <summary>The pasted objects of a tile not saved yet (for File > Save).</summary>

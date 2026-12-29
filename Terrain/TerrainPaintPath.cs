@@ -8,6 +8,7 @@
 //                         round dabs), so Solid gives a clean strip with an even edge and Airbrush a soft edge that builds
 //                         up by the same amount everywhere, whatever the brush size. Works over tile edges. PaintLines finds
 //                         the TDB / RDB vector nearest a ground point, by ground distance, with no limit on its length.
+//   2026-12-29 18:18 UTC  User: Line, one straight strip between two places for the line tool, with round or cut off ends; Solid or Airbrush.
 
 using System;
 using System.Collections;
@@ -20,6 +21,88 @@ namespace ORE.Terrain
     /// <summary>Paints a material along lines on the ground.</summary>
     public static class TerrainPaintPath
     {
+        /// <summary>Is a place within r of the line from the origin to (dx, dz)? With flat ends nothing beyond them counts. distance = to the line.</summary>
+        public static bool OnLine(double x, double z, double dx, double dz, double r, bool flatEnds, out double distance)
+        {
+            var length = Math.Sqrt(dx * dx + dz * dz);
+            var along = length <= 0 ? 0 : (x * dx + z * dz) / length;
+            distance = length <= 0 ? Math.Sqrt(x * x + z * z) : Math.Abs(x * dz - z * dx) / length;
+            var beyond = Math.Max(-along, along - length);
+            if (beyond > 0)
+            {
+                if (flatEnds) return false;
+                distance = Math.Sqrt(distance * distance + beyond * beyond);
+            }
+            return distance <= r;
+        }
+
+        /// <summary>One straight strip between two places (world x, z north), painted in one pass; uid 0 = restore imagery. Airbrush: the intensity is
+        /// the cover at the centre line, soft to the edge. One snapshot = one undo step. Locked track is not painted.</summary>
+        public static PaintResult Line(MstsTerrainStore store, MstsTerrainStore.Snapshot undo, (double X, double Z) a, (double X, double Z) b, float radius, uint uid, int newSide,
+            PaintBrushType type, double intensity, bool flatEnds, TrackCorridor locked = null, Random random = null)
+        {
+            var result = new PaintResult();
+            random = random ?? new Random();
+            var r = (double)Math.Max(0.25f, radius);
+            double dx = b.X - a.X, dz = b.Z - a.Z;
+            // The stretch of the line that a row (or a tile) between two z values can be near: how far east and west it goes there.
+            (double West, double East)? Reach(double south, double north)
+            {
+                double t0 = 0, t1 = 1;
+                if (Math.Abs(dz) < 1e-9) { if (a.Z < south - r || a.Z > north + r) return null; }
+                else
+                {
+                    double p = (south - r - a.Z) / dz, q = (north + r - a.Z) / dz;
+                    t0 = Math.Max(0, Math.Min(p, q)); t1 = Math.Min(1, Math.Max(p, q));
+                    if (t0 > t1) return null;
+                }
+                double x0 = a.X + t0 * dx, x1 = a.X + t1 * dx;
+                return (Math.Min(x0, x1) - r, Math.Max(x0, x1) + r);
+            }
+            for (var tz = MstsTerrainStore.TileOf(Math.Min(a.Z, b.Z) - r); tz <= MstsTerrainStore.TileOf(Math.Max(a.Z, b.Z) + r); tz++)
+            {
+                double baseZ = MstsTerrainStore.WorldZ(tz, 1024f);
+                var over = Reach(baseZ - TerrainTile.TileSize, baseZ);
+                if (over == null) continue;
+                for (var tx = MstsTerrainStore.TileOf(over.Value.West); tx <= MstsTerrainStore.TileOf(over.Value.East); tx++)
+                {
+                    var tile = store.Tile(tx, tz);
+                    if (tile == null) continue;
+                    if (!MaterialPaint.Prepare(undo, tile, uid, newSide, out var id, out var problem))
+                    {
+                        if (problem != null) result.Problems.Add(problem);
+                        continue;
+                    }
+                    var side = tile.PmapSide;
+                    double texel = TerrainTile.TileSize / side, baseX = MstsTerrainStore.WorldX(tx, -1024f);
+                    var z0 = Math.Max(0, (int)Math.Floor((baseZ - Math.Max(a.Z, b.Z) - r) / texel));
+                    var z1 = Math.Min(side - 1, (int)Math.Ceiling((baseZ - Math.Min(a.Z, b.Z) + r) / texel));
+                    var count = 0;
+                    for (var z = z0; z <= z1; z++)
+                    {
+                        var wz = baseZ - (z + 0.5) * texel;
+                        var row = Reach(wz, wz);
+                        if (row == null) continue;
+                        var x0 = Math.Max(0, (int)Math.Floor((row.Value.West - baseX) / texel));
+                        var x1 = Math.Min(side - 1, (int)Math.Ceiling((row.Value.East - baseX) / texel));
+                        for (var x = x0; x <= x1; x++)
+                        {
+                            var i = z * side + x;
+                            if (tile.PmapIds[i] == id) continue;
+                            var wx = baseX + (x + 0.5) * texel;
+                            if (!OnLine(wx - a.X, wz - a.Z, dx, dz, r, flatEnds, out var distance)) continue;
+                            if (type == PaintBrushType.Airbrush && random.NextDouble() >= MaterialPaint.Coverage(type, distance, r, intensity)) continue;
+                            if (locked != null && locked.Contains(wx, wz, locked.MaxReach)) continue;
+                            tile.PmapIds[i] = id;
+                            count++;
+                        }
+                    }
+                    if (count > 0) { tile.PDirty = true; result.Texels += count; result.Tiles.Add((tx, tz)); }
+                }
+            }
+            return result;
+        }
+
         /// <summary>One pass along the lines (world x, z north). uid 0 = restore imagery. One snapshot = one undo step.</summary>
         public static PaintResult Along(MstsTerrainStore store, MstsTerrainStore.Snapshot undo, IEnumerable<IList<TrackCorridor.Point>> lines,
             float radius, uint uid, int newSide, PaintBrushType type, double intensity, Random random = null)

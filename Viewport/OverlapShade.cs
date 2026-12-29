@@ -7,6 +7,7 @@
 // Change history:
 //   2026-12-26 15:45 UTC  Created (user 2026-12-26: shade in salmon only overlapping track that is not in the TDB and forms no working node).
 //   2026-12-27 14:01 UTC  User: memory grows while editing. The old line buffers are freed when the lines are built again (GraphicsLeftovers).
+//   2026-12-29 19:07 UTC  Hidden track is not shaded.
 
 using System;
 using System.Collections.Generic;
@@ -58,7 +59,7 @@ namespace Orts.Viewer3D
                     var pieces = new List<TrackPiece>();
                     lock (Lock)
                         foreach (var obj in ObjectsAround(camera.TileX, camera.TileZ))
-                            if (TdbSession.IsTrackPiece(obj.Source) && TdbSession.PieceOf(obj) is TrackPiece piece && !piece.IsRoad) pieces.Add(piece);
+                            if (!IsHidden(obj) && TdbSession.IsTrackPiece(obj.Source) && TdbSession.PieceOf(obj) is TrackPiece piece && !piece.IsRoad) pieces.Add(piece);
                     var catalog = TdbSession.Catalog;
                     OverlapTask = Task.Run(() => Bands(Overlapping(pieces, TdbSession.InDatabase, k => TdbSession.SwitchOverlays?.IsOverlay(k) == true || TdbSession.WaitsToBeAdded(k), catalog), catalog, color));
                 }

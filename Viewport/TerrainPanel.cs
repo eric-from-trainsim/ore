@@ -25,6 +25,7 @@
 //   2026-12-27 14:55 UTC  User: Patch and Materials as on the Objects tab: the picture, the texture's details and the buttons to the right of the list, which
 //                         //                         uses the width of the pane. A material's texture is in the tip of its row.
 //   2026-12-29 03:36 UTC  User: Materials has a tick for the eraser and a brush shape, round or square.
+//   2026-12-29 18:18 UTC  User: Materials has a choice for the stroke, freehand or a line between two clicks.
 
 using System;
 using System.Collections.Generic;
@@ -47,7 +48,7 @@ namespace ORE
         readonly GroupBox BrushGroup;
         readonly NumericUpDown SizeBox, IntensityBox, TargetBox, SampleHeightBox, TilingBox, BiasBox, WaterBox;
         readonly NumericUpDown FormationBox, ReachBox, BallastBox;
-        readonly ComboBox FalloffBox, PaintBrushBox, PaintShapeBox, ModeCombo, CutBox, FillBox;
+        readonly ComboBox FalloffBox, PaintBrushBox, PaintShapeBox, StrokeBox, ModeCombo, CutBox, FillBox;
         readonly ListBox TextureList, MaterialList;
         readonly Label PickedLabel, StatusLabel;
         readonly TexturePreview PaintPreview, MaterialPreview;
@@ -248,6 +249,12 @@ namespace ORE
             EraserBox.CheckedChanged += (s, e) => { if (filling) return; TerrainSession.Eraser = EraserBox.Checked; TerrainSession.NotifyChanged(); };
             new ToolTip().SetToolTip(EraserBox, "The brush removes painted materials, so the map picture or patch texture under them shows again. Size, type and shape of the brush stay the same.");
             Row(mats, null, EraserBox);
+            StrokeBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 200 };
+            StrokeBox.Items.AddRange(new object[] { "Freehand", "" });
+            EditorKeys.Follow(StrokeBox, () => { var was = filling; filling = true; StrokeBox.Items[1] = "Line, two clicks" + EditorKeys.Hint("PaintLineToggle"); filling = was; });
+            StrokeBox.SelectedIndexChanged += (s, e) => { if (filling || StrokeBox.SelectedIndex < 0) return; TerrainSession.PaintLine = StrokeBox.SelectedIndex == 1; TerrainSession.NotifyChanged(); };
+            new ToolTip().SetToolTip(StrokeBox, "Line: click where it starts and where it ends, then drag the ends or the middle to adjust it. A click elsewhere paints it. Size, type, shape, material and eraser can be changed until then. Round brush: round ends. Square: ends cut off where you clicked.");
+            Row(mats, "Stroke", StrokeBox);
             PaintBrushBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 120 };
             PaintBrushBox.Items.AddRange(new object[] { "Solid", "Airbrush" });
             PaintBrushBox.SelectedIndexChanged += (s, e) => { if (!filling) TerrainSession.PaintBrush = (PaintBrushType)PaintBrushBox.SelectedIndex; };
@@ -258,7 +265,7 @@ namespace ORE
             PaintShapeBox.SelectedIndexChanged += (s, e) => { if (!filling) TerrainSession.PaintShape = (PaintBrushShape)PaintShapeBox.SelectedIndex; };
             new ToolTip().SetToolTip(PaintShapeBox, "Square: the sides lie along and across the view, so turn the camera to line up an edge. Hold Ctrl in a stroke to keep it on a straight line.");
             Row(mats, "Brush shape", PaintShapeBox);
-            Row(mats, null, new Label { Text = "Shift erases while held; Alt+click picks a material. Square brush: Ctrl keeps the stroke straight.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
+            Row(mats, null, new Label { Text = "Shift erases while held; Alt+click picks a material. Ctrl keeps a line, or a stroke of the square brush, along or across the view.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
             Row(mats, null, Buttons(Btn("Paint along selected", "One pass along every selected object (right-click the ground for the nearest track or road vector)", () => Selection.PaintAlongSelected())));
 
             var holes = Table("Holes", TerrainToolKind.Holes, out _);
@@ -543,6 +550,7 @@ namespace ORE
                 FalloffBox.SelectedIndex = (int)b.Falloff;
                 PaintBrushBox.SelectedIndex = (int)TerrainSession.PaintBrush;
                 PaintShapeBox.SelectedIndex = (int)TerrainSession.PaintShape;
+                StrokeBox.SelectedIndex = TerrainSession.PaintLine ? 1 : 0;
                 EraserBox.Checked = TerrainSession.Eraser;
                 ModeCombo.SelectedIndex = (int)b.Mode;
                 TargetBox.Value = Math.Max(TargetBox.Minimum, Math.Min(TargetBox.Maximum, (decimal)b.Target));

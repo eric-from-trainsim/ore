@@ -261,6 +261,8 @@ Change history:
 - 2026-12-29 14:40 UTC  View > USGS topo maps; USGS topo tick in the plan view. No new keys.
 - 2026-12-29 14:54 UTC  USGS topo maps are a layer of their own above the OSM overlay: View > Topo map options with scale, year, Opacity and Offset.... Plan view: tick OSM map, button Topo map.... No new keys.
 - 2026-12-29 16:54 UTC  Log level debug: lines "scenery" tell how long placed objects and train cars took to show. No new keys.
+- 2026-12-29 18:24 UTC  New key 9: paint a line between two clicks (Materials), with handles; Enter paints it, Escape drops it.
+- 2026-12-29 19:13 UTC  Right-click > Hide object and View > Restore hidden objects.
 
 ## Starting ORE
 
@@ -651,6 +653,12 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   again; the chosen material stays chosen. Holding **Shift** does the same for one stroke. The outline is orange-red while paint is taken off.
   It doesn't change textures put on patches with the Patch tab: **Patch > Restore imagery** undoes those. Track lock keeps the ground under track
   as it is, for paint and eraser.
+  **Stroke** (**9**, or the line icon in the bar): Freehand, or Line. Click where the line starts; it follows the pointer until the
+  second click. Then drag the handles at its ends, or the middle handle (or the line itself) to move it whole. Size, intensity, type,
+  shape, material and eraser can still be changed. A click elsewhere, **Enter**, another tool, brush off or a save paints it as one
+  undo step; **Escape** or **Ctrl+Z** drops it. **Ctrl** keeps the line along or across the view. Shift at the first click makes a line that
+  takes paint off. Solid gives a full strip, Airbrush a soft one with the intensity as cover in the middle; a second line adds to it.
+  Round brush: round ends. Square: ends cut off at the two places. Track lock keeps the ground under track free, as for the brush.
   **Brush shape** (**8**): Round, or Square with its sides along and across the view. Turn the camera to line up an edge; a stroke keeps the angle
   it began with. Hold **Ctrl** in a stroke to keep it on a straight line. Close to the camera Open Rails roughens the borders between
   materials by about a foot; the painted area itself is straight.
@@ -947,8 +955,8 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 | Y | CutFillToTrack | Global | Cut and fill to the selected track, at once | TModify |
 | Alt+Y | TerrainToTrack | Global | Terrain to track (no side slopes), at once |  |
 | B | BrushToggle | Global | Terrain brush on / off (painting, height, water) |  |
-| Enter | TerrainApply | Terrain | Apply the cut and fill / holes preview |  |
-| Escape | TerrainCancel | Terrain | Drop the cut and fill / holes preview |  |
+| Enter | TerrainApply | Terrain | Apply the cut and fill / holes preview, paint the line |  |
+| Escape | TerrainCancel | Terrain | Drop the cut and fill / holes preview, or the line |  |
 | 1 | TerrainToolHeight | Terrain | Terrain tool: Height |  |
 | 2 | TerrainToolSamples | Terrain | Terrain tool: Samples | EditorSampleSelect |
 | 3 | TerrainToolPaint | Terrain | Terrain tool: Patch | EditorPencil |
@@ -957,6 +965,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 | 6 | TerrainToolWater | Terrain | Terrain tool: Water |  |
 | 7 | TerrainEraser | Terrain | Materials: eraser on / off (takes paint off) |  |
 | 8 | PaintBrushShape | Terrain | Materials: brush round / square |  |
+| 9 | PaintLineToggle | Terrain | Materials: line between two clicks / freehand |  |
 | [ | BrushSmaller | Terrain | Brush smaller |  |
 | ] | BrushLarger | Terrain | Brush larger |  |
 | Shift+[ | BrushWeaker | Terrain | Brush intensity down |  |
@@ -1081,6 +1090,10 @@ Before anything is written:
   for a Z toggle, they can be moved (drag, NumPad), rotated and edited in F2 (moving table rows only apply while in
   the TDB) and deleted. Ends join when they are within 0.19 m and 1 degree (Settings > Placement). A single piece
   dragged with the mouse snaps onto a nearby open end when it is released (see Track laying).
+- **Right-click > Hide object** (Hide 5 objects when more are selected): leaves the selection out of the 3D view, so you can see and
+  click what is behind it. Nothing is deleted or saved: the objects stay in the route, in the plan view and in the track database, whose
+  lines and flags stay in the view. Works for everything that can be selected, sound sources too. **View > Restore hidden objects** shows
+  all of them again and tells how many there are. Hiding ends when the route is closed or reopened (File > Reopen).
 - **View > Hide terrain (show grid)**: the terrain and water are not drawn, so objects under the ground can be seen
   and clicked; a wire grid follows the ground shape around the camera (600 m, 8 m squares, tile edges in yellow;
   Settings > Viewport). While it is on, the camera goes through the ground ("stick to terrain" off); unticking it puts
@@ -1188,7 +1201,7 @@ the Properties header says how many objects are under it. Dynamic track is selec
   profile, Replace track piece, Smooth curve / angle, Track follows terrain, Straighten track, Set grade, Cut and fill, Terrain to track) | Spike path, Create dynamic
   switch, Make switch one object, Track profile | Align, Rotate 90, **Position and rotation** (copy and paste), Animate |
   Pick for placement, favorites | **Here**, the ground under the pointer (Paint, Add sound source, Posts at intervals,
-  Measure, Save current location) | Delete. What does not fit the clicked object is not shown.
+  Measure, Save current location) | Hide object | Delete. What does not fit the clicked object is not shown.
 
 ### Tools > Shape viewer...
 

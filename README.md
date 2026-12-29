@@ -114,6 +114,8 @@ Change history:
 - 2026-12-29 14:40 UTC  USGS historical topo maps over the ground and in the plan view, by scale and year (United States).
 - 2026-12-29 14:54 UTC  USGS topo maps are a layer of their own over the OSM map, with opacity and an offset for each sheet; OSM map in the plan view.
 - 2026-12-29 16:54 UTC  Saved LIDAR heights are no longer all kept in memory; placed objects and consists show sooner.
+- 2026-12-29 18:24 UTC  Terrain > Materials: a line tool paints straight lines between two clicks, with handles to adjust them first.
+- 2026-12-29 19:13 UTC  Right-click > Hide object leaves objects out of the 3D view for the session; View > Restore hidden objects.
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build

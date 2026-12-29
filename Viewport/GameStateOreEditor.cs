@@ -227,6 +227,8 @@
 //   2026-12-29 14:09 UTC  Dynamic switches from before take their shapes from the route's own SHAPES folder (RenameSwitches).
 //   2026-12-29 14:28 UTC  User: View > USGS topo maps and Topo map sheets (scale and year); either they or the OSM overlay cover the ground.
 //   2026-12-29 14:46 UTC  User: topo maps as a layer of their own over the OSM overlay; View > Topo map options with opacity and Offset (TopoOffsetWindow).
+//   2026-12-29 18:18 UTC  Paint line tool: its icon; Undo drops a line that is not painted yet.
+//   2026-12-29 19:07 UTC  Right-click > Hide object(s): out of the 3D view for this session (HiddenObjects.cs); View > Restore hidden objects.
 
 using System;
 using System.Collections.Generic;
@@ -830,6 +832,15 @@ namespace Orts.Viewer3D.Processes
                     ? "Terrain hidden: grid shown, camera can go through the ground" : "Terrain shown");
             };
             view.DropDownItems.Add(hideTerrain);
+            // User (12-29): Hide object is on the right-click menu, this brings all of them back.
+            var restoreHidden = new System.Windows.Forms.ToolStripMenuItem("Restore hi&dden objects", null, (s, e) => RestoreHidden()) { ToolTipText = "Shows everything again that was hidden with right-click > Hide object" };
+            view.DropDownOpening += (s, e) =>
+            {
+                var hidden = HiddenObjects.Count;
+                restoreHidden.Enabled = hidden > 0;
+                restoreHidden.Text = hidden > 0 ? "Restore hi&dden objects (" + hidden + ")" : "Restore hi&dden objects";
+            };
+            view.DropDownItems.Add(restoreHidden);
             // User (12-23): both boundaries on or off, remembered; width and color in Settings > Viewport.
             System.Windows.Forms.ToolStripMenuItem Boundary(string text, string key, Action<bool> show, string tip)
             {
@@ -1331,6 +1342,18 @@ namespace Orts.Viewer3D.Processes
             Group(align, rotate90, poseMenu, animate);
             Group(pick, favorite);
             Group(hereMenu);
+            var hide = new System.Windows.Forms.ToolStripMenuItem("Hide ob&ject", null, (s, e) => HideSelected())
+            {
+                ToolTipText = "Leaves it out of the 3D view until View > Restore hidden objects or until the route is closed or reopened. Nothing is deleted or saved."
+            };
+            ObjectMenu.Opening += (s, e) =>
+            {
+                int selected;
+                lock (Viewer.EditorSelection.Lock) selected = Viewer.EditorSelection.Selected.Count;
+                hide.Enabled = selected > 0;
+                hide.Text = selected > 1 ? "Hide " + selected + " ob&jects" : "Hide ob&ject";
+            };
+            Group(hide);
             Group(delete);
             ObjectMenu.Opened += (s, e) => ObjectSelection.MenuOpen = true;
             ObjectMenu.Closed += (s, e) =>
@@ -1608,7 +1631,7 @@ namespace Orts.Viewer3D.Processes
             ORE.TerrainSession.Active = true;
             ORE.TerrainSession.NotifyChanged();
             var tool = ORE.TerrainSession.Tool;
-            var with = tool == ORE.TerrainToolKind.Materials ? " (" + (ORE.TerrainSession.Eraser ? "eraser" : ORE.TerrainSession.Material == 0 ? "imagery" : ORE.TerrainSession.Materials?.Find(ORE.TerrainSession.Material)?.Name ?? "no material") + ")"
+            var with = tool == ORE.TerrainToolKind.Materials ? " (" + (ORE.TerrainSession.Eraser ? "eraser" : ORE.TerrainSession.Material == 0 ? "imagery" : ORE.TerrainSession.Materials?.Find(ORE.TerrainSession.Material)?.Name ?? "no material") + (ORE.TerrainSession.PaintLine ? ", line" : "") + ")"
                 : tool == ORE.TerrainToolKind.Patch ? " (" + (!string.IsNullOrEmpty(ORE.TerrainSession.PutTexture) ? ORE.TerrainSession.PutTexture : ORE.TerrainSession.Picked?.Texture ?? "no texture yet") + ")" : "";
             Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Brush on: " + tool + with + ". " + ORE.EditorKeys.BindingText("BrushToggle") + " turns it off");
         }
@@ -1924,6 +1947,21 @@ namespace Orts.Viewer3D.Processes
             Viewer.Simulator.Confirmer?.Message(problems.Count > 0 ? ConfirmLevel.Warning : ConfirmLevel.Information, text);
         }
 
+        /// <summary>Right-click > Hide object: the selection goes out of the 3D view, not out of the route.</summary>
+        void HideSelected()
+        {
+            var hidden = Viewer.EditorSelection?.HideSelected() ?? 0;
+            if (hidden > 0)
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, (hidden == 1 ? "1 object" : hidden + " objects") + " hidden. View > Restore hidden objects");
+        }
+
+        void RestoreHidden()
+        {
+            var back = Viewer.EditorSelection?.RestoreHidden() ?? 0;
+            if (back > 0)
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, (back == 1 ? "1 hidden object" : back + " hidden objects") + " shown again");
+        }
+
         /// <summary>Edit > Delete: the selected objects (TrackObj / DynTrack are locked until the TDB can be recalculated).</summary>
         public void DeleteSelected()
         {
@@ -1969,6 +2007,11 @@ namespace Orts.Viewer3D.Processes
         /// <summary>Edit > Undo.</summary>
         public void Undo()
         {
+            if (Viewer.EditorSelection?.DropPaintLine() == true)
+            {
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Line dropped, nothing painted");
+                return;
+            }
             TdbSession.FlushHistory();
             if (TdbSession.Working)
             {
@@ -3304,14 +3347,15 @@ namespace Orts.Viewer3D.Processes
             if (ORE.ConsistTool.PlaceArmed) selection.ClearSelection();
             if (tool != ORE.PointerTool.Spike && ORE.SpikeTool.Running && !ORE.SpikeTool.Paused) selection.CancelSpikePath();
 
-            var brush = ORE.PointerTools.Terrain(tool);
+            var brush = tool == ORE.PointerTool.PaintLine ? ORE.TerrainToolKind.Materials : ORE.PointerTools.Terrain(tool);
             if (brush.HasValue)
             {
+                if (brush == ORE.TerrainToolKind.Materials) ORE.TerrainSession.PaintLine = tool == ORE.PointerTool.PaintLine;
                 ORE.TerrainSession.Tool = brush.Value;
                 if (!ORE.TerrainSession.Active) { ToggleBrush(); return; }
                 ShowTools(ORE.ToolPage.Terrain);
                 ORE.TerrainSession.NotifyChanged();
-                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Terrain tool: " + brush.Value);
+                Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Terrain tool: " + (tool == ORE.PointerTool.PaintLine ? "Line. Click where it starts and where it ends" : brush.Value.ToString()));
                 return;
             }
             if (ORE.TerrainSession.Active) ToggleBrush();

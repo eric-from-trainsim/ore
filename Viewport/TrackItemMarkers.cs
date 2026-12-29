@@ -43,6 +43,7 @@
 //                         one flag "TR:a/b"; a clicked item is yellow.
 //   2026-12-23 11:59 UTC  RereadRouteFlags.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-29 19:07 UTC  Sound sources, sound regions and car spawners hidden with Hide object have no markers.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -417,7 +418,7 @@ namespace Orts.Viewer3D
                     if (selection != null && Math.Abs(tx - tileX) <= 1 && Math.Abs(tz - tileZ) <= 1)
                     {
                         // Near tiles: the editor's objects, with unsaved changes.
-                        foreach (var obj in selection.ObjectsInTile(tx, tz))
+                        foreach (var obj in selection.ShownInTile(tx, tz))
                         {
                             if (!(obj.Source is SoundSourceObj sound))
                                 continue;
@@ -505,7 +506,7 @@ namespace Orts.Viewer3D
             }
             for (var tx = tileX - 1; tx <= tileX + 1; tx++)
                 for (var tz = tileZ - 1; tz <= tileZ + 1; tz++)
-                    foreach (var obj in selection.ObjectsInTile(tx, tz))
+                    foreach (var obj in selection.ShownInTile(tx, tz))
                     {
                         if (!(obj.Source is CarSpawnerObj spawner))
                             continue;
@@ -558,7 +559,7 @@ namespace Orts.Viewer3D
             var types = Viewer.TrackTypes;
             for (var tx = tileX - 1; tx <= tileX + 1; tx++)
                 for (var tz = tileZ - 1; tz <= tileZ + 1; tz++)
-                    foreach (var obj in selection.ObjectsInTile(tx, tz))
+                    foreach (var obj in selection.ShownInTile(tx, tz))
                     {
                         if (!(obj.Source is SoundRegionObj region))
                             continue;

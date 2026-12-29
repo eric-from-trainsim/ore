@@ -31,6 +31,7 @@
 //   2026-12-26 01:53 UTC  User: SelectPreviousTrack (Ctrl+N), the opposite way of Alt+N.
 //   2026-12-26 20:04 UTC  User: CameraFast and CameraSlow texts.
 //   2026-12-29 03:36 UTC  7 = eraser, 8 = brush round / square (terrain brush).
+//   2026-12-29 18:18 UTC  User: PaintLineToggle (9), the line tool for painted materials.
 
 using System;
 using System.Collections.Generic;
@@ -268,8 +269,8 @@ namespace ORE
             new EditorCommand("CutFillToTrack", "Terrain", "Global", CommandKind.Pressed, "Y", "TModify", "Cut and fill to the selected track, at once"),
             new EditorCommand("TerrainToTrack", "Terrain", "Global", CommandKind.Pressed, "Alt+Y", "", "Terrain to track (no side slopes), at once"),
             new EditorCommand("BrushToggle", "Terrain", "Global", CommandKind.Pressed, "B", "", "Terrain brush on / off (painting, height, water)"),
-            new EditorCommand("TerrainApply", "Terrain", "Terrain", CommandKind.Pressed, "Enter", "", "Apply the cut and fill / holes preview"),
-            new EditorCommand("TerrainCancel", "Terrain", "Terrain", CommandKind.Pressed, "Escape", "", "Drop the cut and fill / holes preview"),
+            new EditorCommand("TerrainApply", "Terrain", "Terrain", CommandKind.Pressed, "Enter", "", "Apply the cut and fill / holes preview, paint the line"),
+            new EditorCommand("TerrainCancel", "Terrain", "Terrain", CommandKind.Pressed, "Escape", "", "Drop the cut and fill / holes preview, or the line"),
             new EditorCommand("TerrainToolHeight", "Terrain", "Terrain", CommandKind.Pressed, "1", "", "Terrain tool: Height"),
             new EditorCommand("TerrainToolSamples", "Terrain", "Terrain", CommandKind.Pressed, "2", "EditorSampleSelect", "Terrain tool: Samples"),
             new EditorCommand("TerrainToolPaint", "Terrain", "Terrain", CommandKind.Pressed, "3", "EditorPencil", "Terrain tool: Patch"),
@@ -278,6 +279,7 @@ namespace ORE
             new EditorCommand("TerrainToolWater", "Terrain", "Terrain", CommandKind.Pressed, "6", "", "Terrain tool: Water"),
             new EditorCommand("TerrainEraser", "Terrain", "Terrain", CommandKind.Pressed, "7", "", "Materials: eraser on / off (takes paint off)"),
             new EditorCommand("PaintBrushShape", "Terrain", "Terrain", CommandKind.Pressed, "8", "", "Materials: brush round / square"),
+            new EditorCommand("PaintLineToggle", "Terrain", "Terrain", CommandKind.Pressed, "9", "", "Materials: line between two clicks / freehand"),
             new EditorCommand("BrushSmaller", "Terrain", "Terrain", CommandKind.Pressed, "[", "", "Brush smaller"),
             new EditorCommand("BrushLarger", "Terrain", "Terrain", CommandKind.Pressed, "]", "", "Brush larger"),
             new EditorCommand("BrushWeaker", "Terrain", "Terrain", CommandKind.Pressed, "Shift+[", "", "Brush intensity down"),

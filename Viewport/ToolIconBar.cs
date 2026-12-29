@@ -6,6 +6,7 @@
 //   2026-12-27 14:30 UTC  Created. User: a bar at the top shows what the pointer is attached to (brush, select, place), icons of 30 pixels
 //                         instead of text; a click on an icon changes to that tool. Open, Save, Undo, Redo and a gear for Settings.
 //   2026-12-27 14:37 UTC  User: greyscale icons, no colors. The tool in use is light on dark, what can't be used now is faint.
+//   2026-12-29 18:18 UTC  User: an icon for the paint line tool, beside the material brush.
 //
 // PointerTools.Now follows the order in which the 3D view gives the mouse to the tools (ObjectSelection.HandlePlaceInput).
 
@@ -19,7 +20,7 @@ using System.Windows.Forms;
 namespace ORE
 {
     /// <summary>What a left click in the 3D view does.</summary>
-    public enum PointerTool { Select, Place, AutoPlace, Rotate, Height, Samples, Patch, Materials, Holes, Water, Spike, Consist }
+    public enum PointerTool { Select, Place, AutoPlace, Rotate, Height, Samples, Patch, Materials, Holes, Water, PaintLine, Spike, Consist }
 
     /// <summary>The icons that do something at once.</summary>
     public enum BarCommand { Open, Save, Undo, Redo, Settings }
@@ -32,7 +33,7 @@ namespace ORE
             get
             {
                 if (ConsistTool.PlaceArmed) return PointerTool.Consist;
-                if (TerrainSession.Active && TerrainSession.Store != null) return Brush(TerrainSession.Tool);
+                if (TerrainSession.Active && TerrainSession.Store != null) return TerrainSession.Tool == TerrainToolKind.Materials && TerrainSession.PaintLine ? PointerTool.PaintLine : Brush(TerrainSession.Tool);
                 if (SpikeTool.Running && !SpikeTool.Paused) return PointerTool.Spike;
                 switch (PlaceTool.Mode)
                 {
@@ -51,7 +52,7 @@ namespace ORE
         /// <summary>The tip of an icon, with the key mapped now.</summary>
         public static string Tip(PointerTool tool)
         {
-            var brush = tool >= PointerTool.Height && tool <= PointerTool.Water ? "\nBrush on / off" + EditorKeys.Hint("BrushToggle") : "";
+            var brush = tool >= PointerTool.Height && tool <= PointerTool.PaintLine ? "\nBrush on / off" + EditorKeys.Hint("BrushToggle") : "";
             switch (tool)
             {
                 case PointerTool.Select: return "Select and move objects" + EditorKeys.Hint("EditorSelect");
@@ -62,6 +63,7 @@ namespace ORE
                 case PointerTool.Samples: return "Terrain: drag single height samples" + EditorKeys.Hint("TerrainToolSamples") + brush;
                 case PointerTool.Patch: return "Terrain: put a texture on a patch" + EditorKeys.Hint("TerrainToolPaint") + brush;
                 case PointerTool.Materials: return "Terrain brush: paint a material" + EditorKeys.Hint("TerrainToolMaterials") + brush;
+                case PointerTool.PaintLine: return "Terrain: paint a line between two clicks" + EditorKeys.Hint("PaintLineToggle") + brush;
                 case PointerTool.Holes: return "Terrain: holes" + EditorKeys.Hint("TerrainToolHoles") + brush;
                 case PointerTool.Water: return "Terrain: water" + EditorKeys.Hint("TerrainToolWater") + brush;
                 case PointerTool.Spike: return "Spike path: click spikes for track, road or a row of objects";
@@ -104,7 +106,7 @@ namespace ORE
             Strip.Items.Add(new ToolStripSeparator());
             Command(BarCommand.Undo); Command(BarCommand.Redo);
             Strip.Items.Add(new ToolStripSeparator());
-            foreach (PointerTool tool in Enum.GetValues(typeof(PointerTool)))
+            foreach (var tool in Order)
             {
                 if (tool == PointerTool.Height || tool == PointerTool.Spike) Strip.Items.Add(new ToolStripSeparator());
                 var button = new ToolStripButton(ToolIcons.Draw(tool, side)) { Name = tool.ToString(), DisplayStyle = ToolStripItemDisplayStyle.Image, AccessibleName = tool.ToString(), Margin = new Padding(1) };
@@ -126,6 +128,13 @@ namespace ORE
             EditorLayout.KeepViewLast();
             Update();
         }
+
+        /// <summary>The tools from left to right: the line beside the material brush.</summary>
+        static readonly PointerTool[] Order =
+        {
+            PointerTool.Select, PointerTool.Place, PointerTool.AutoPlace, PointerTool.Rotate, PointerTool.Height, PointerTool.Samples, PointerTool.Patch, PointerTool.Materials, PointerTool.PaintLine,
+            PointerTool.Holes, PointerTool.Water, PointerTool.Spike, PointerTool.Consist,
+        };
 
         public bool Visible { get => Strip.Visible; set => Strip.Visible = value; }
 
@@ -288,6 +297,11 @@ namespace ORE
                         Shape(Grey(215), 27, 3, 28, 5.5f, 18.5f, 16.5f, 15.5f, 13.7f, 25, 2.8f);
                         Shape(Grey(180), 15.5f, 13.7f, 18.5f, 16.5f, 16.5f, 19, 13, 16);
                         Shape(Paint, 13, 16, 16.5f, 19, 14.5f, 23, 8, 24, 9, 18.5f);
+                        break;
+                    case PointerTool.PaintLine:
+                        Line(Grass, 7, 6, 23, 24, 7);
+                        Line(Ink, 1.8f, 6, 23, 24, 7);
+                        Disc(Color.White, 6, 23, 3.6f, true); Disc(Color.White, 24, 7, 3.6f, true);
                         break;
                     case PointerTool.Holes:
                         Shape(Grass, 15, 5, 28, 14, 15, 25, 2, 14);

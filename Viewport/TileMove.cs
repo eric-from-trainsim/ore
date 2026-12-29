@@ -15,6 +15,7 @@
 //                         above every one the TDB and RDB use. There and back brings the same object back.
 //   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
 //   2026-12-26 23:09 UTC  An object of a shifted tile gets the mark of the tile it started in (TileMark). JNodePosn of a switch names the new tile.
+//   2026-12-29 19:07 UTC  A hidden object that changes tile or number stays hidden.
 
 using System;
 using System.Collections.Generic;
@@ -241,8 +242,12 @@ namespace Orts.Viewer3D
                     }
         }
 
+        static (int, int, uint) HideKey(EditorObject obj) => (obj.TileX, obj.TileZ, obj.Source.UID);
+
         void Go(TileSwap s)
         {
+            if (s.Displaced != null) HiddenObjects.Renamed(HideKey(s.Displaced), HideKey(s.Renumbered));
+            HiddenObjects.Renamed(HideKey(s.From), HideKey(s.To));
             if (s.Displaced != null)
             {
                 // The number changes hands: the plain object comes back under its new one, the track takes over the old one.
@@ -258,6 +263,8 @@ namespace Orts.Viewer3D
 
         void Return(TileSwap s)
         {
+            HiddenObjects.Renamed(HideKey(s.To), HideKey(s.From));
+            if (s.Displaced != null) HiddenObjects.Renamed(HideKey(s.Renumbered), HideKey(s.Displaced));
             if (s.Displaced != null)
             {
                 s.ToSlot = WorldEdits.TakeSlot(s.To.TileX, s.To.TileZ, s.To.Source.UID);

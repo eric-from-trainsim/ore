@@ -94,6 +94,7 @@
 //   2026-12-26 15:45 UTC  User: overlapping track shaded salmon (OverlapShade.cs).
 //   2026-12-27 02:34 UTC  OutlineMaterial: the edges of the spike path ribbon, seen through the ground.
 //   2026-12-29 12:36 UTC  .gltf / .glb objects can be selected with the mouse: their triangles are read by GltfTriangles (a tester's report).
+//   2026-12-29 19:07 UTC  Hidden objects (HiddenObjects.cs) are not picked, by click or rectangle.
 
 using System;
 using System.Collections.Generic;
@@ -684,7 +685,7 @@ namespace Orts.Viewer3D
                 : LastHits.Count == 1 ? "1 object under the pointer"
                 : string.Format("object {0} of {1} under the pointer (click the same spot again for the next)", LastHitIndex + 1, LastHits.Count);
             if (flag != null)
-                PickInfo = ItemFlags.KindName(flag.Kind).ToLowerInvariant() + " " + flag.Label + (hit != null ? ": its object is selected" : ": Properties shows it, Delete takes it out of the track database");
+                PickInfo = ItemFlags.KindName(flag.Kind).ToLowerInvariant() + " " + flag.Label + (hit != null ? ": its object is selected" + (IsHidden(hit) ? " (hidden)" : "") : ": Properties shows it, Delete takes it out of the track database");
             if (hit != null && hit.Source is CarSpawnerObj clicked && hit.PickedEnd >= 0)
                 PickInfo += string.Format(" - car spawner end {0} (road item {1})", hit.PickedEnd + 1, clicked.getTrItemID(hit.PickedEnd));
             if (hit != null && hit.Source is SignalObj && hit.PickedEnd == 0)
@@ -717,6 +718,7 @@ namespace Orts.Viewer3D
             var maxDistanceSq = Viewer.Settings.ViewingDistance * Viewer.Settings.ViewingDistance;
             foreach (var obj in ObjectsAround(camera.TileX, camera.TileZ))
             {
+                if (IsHidden(obj)) continue;
                 var centre = obj.MatrixRelativeTo(camera.TileX, camera.TileZ).Translation;
                 if ((centre - camera.XnaLocation(camera.CameraWorldLocation)).LengthSquared() > maxDistanceSq)
                     continue;
@@ -779,6 +781,7 @@ namespace Orts.Viewer3D
 
             foreach (var obj in ObjectsAround(camera.TileX, camera.TileZ))
             {
+                if (IsHidden(obj)) continue;
                 var matrix = obj.MatrixRelativeTo(camera.TileX, camera.TileZ);
                 // Car spawners: the markers at their road items (often far from the anchor) can be clicked too.
                 float? endDistance = null;
