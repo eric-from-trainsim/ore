@@ -17,6 +17,8 @@
 //                         editor, as instanced copies can't be moved one at a time.
 //   2026-12-19 06:01 UTC  ORE editor: after a track database save, TrackDbReload runs here (loader thread) and every loaded tile is rebuilt.
 //   2026-12-24 22:42 UTC  ORE editor: a dynamic switch's shape that is not saved yet is read from the temp folder (Locate).
+//   2026-12-29 16:49 UTC  ORE editor, user: placed objects show late. Edited tiles are built again before the terrain and the signals of the
+//                         whole route (EditorReload), and the log says how long it took from the edit (log level debug).
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -104,6 +106,41 @@ namespace Orts.Viewer3D
             return null;
         }
 
+        /// <summary>ORE editor: rebuilds the tiles whose objects were edited, unless ready says they must wait.</summary>
+        [CallOnThread("Loader")]
+        public void EditorReload(Func<IEnumerable<(int, int)>, bool> ready)
+        {
+            var reload = WorldEdits.TakeReloadRequests(out var since, ready);
+            if (reload == null) return;
+            var began = Environment.TickCount64;
+            EditorRebuild(reload);
+            if (ORE.DebugLog.On && WorldFiles.Any(f => reload.Contains((f.TileX, f.TileZ))))
+                ORE.DebugLog.Write("scenery", string.Format("objects of tile {0} built again: shown {1} ms after the edit, {2} ms of it waiting",
+                    string.Join(", ", reload.Take(4).Select(t => t.Item1 + " " + t.Item2)), Environment.TickCount64 - since, began - since));
+        }
+
+        void EditorRebuild(List<(int, int)> reload)
+        {
+            var rebuilt = new List<WorldFile>(WorldFiles);
+            var replaced = new List<WorldFile>();
+            foreach (var (reloadX, reloadZ) in reload)
+            {
+                var index = rebuilt.FindIndex(t => t.TileX == reloadX && t.TileZ == reloadZ);
+                if (index < 0)
+                    continue;
+                // The old tile's sound sources go first: the new tile adds them again under the same name.
+                Viewer.World.Sounds?.RemoveByTile(reloadX, reloadZ);
+                var tile = LoadWorldFile(reloadX, reloadZ, false);
+                if (tile == null)
+                    continue;
+                replaced.Add(rebuilt[index]);
+                rebuilt[index] = tile;
+            }
+            WorldFiles = rebuilt;
+            foreach (var tile in replaced)
+                tile.Unload(false);
+        }
+
         [CallOnThread("Loader")]
         public void Load()
         {
@@ -112,7 +149,8 @@ namespace Orts.Viewer3D
             // ORE editor: rebuild tiles whose objects were edited, so the 3D view shows the edit.
             if (Program.EditorMode)
             {
-                var reload = WorldEdits.TakeReloadRequests();
+                EditorReload(null);
+                List<(int, int)> reload = null;
                 // A saved track database was reloaded: rebuild every loaded tile so its shapes bind to the new objects.
                 if (TrackDbReload.RunIfRequested(Viewer))
                 {
@@ -121,28 +159,7 @@ namespace Orts.Viewer3D
                         if (!reload.Contains((loaded.TileX, loaded.TileZ)))
                             reload.Add((loaded.TileX, loaded.TileZ));
                 }
-                if (reload != null)
-                {
-                    var current = WorldFiles;
-                    var rebuilt = new List<WorldFile>(current);
-                    var replaced = new List<WorldFile>();
-                    foreach (var (reloadX, reloadZ) in reload)
-                    {
-                        var index = rebuilt.FindIndex(t => t.TileX == reloadX && t.TileZ == reloadZ);
-                        if (index < 0)
-                            continue;
-                        // The old tile's sound sources go first: the new tile adds them again under the same name.
-                        Viewer.World.Sounds?.RemoveByTile(reloadX, reloadZ);
-                        var tile = LoadWorldFile(reloadX, reloadZ, false);
-                        if (tile == null)
-                            continue;
-                        replaced.Add(rebuilt[index]);
-                        rebuilt[index] = tile;
-                    }
-                    WorldFiles = rebuilt;
-                    foreach (var tile in replaced)
-                        tile.Unload(false);
-                }
+                if (reload != null) EditorRebuild(reload);
             }
 
             if (TileX != VisibleTileX || TileZ != VisibleTileZ)

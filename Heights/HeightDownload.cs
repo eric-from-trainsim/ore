@@ -26,6 +26,7 @@
 //   2026-12-28 06:02 UTC  User: one file in five hours. A dead connection held the download forever and Stop did not end it: every read now has a time
 //                         //                         limit (Silence), is tried three times and can be stopped. LIDAR pieces come six at a time. A project without
 //                         //                         points over a tile is remembered and no longer counts as a problem of the tile.
+//   2026-12-29 16:46 UTC  The Canadian service was asked for tiles in Wisconsin, Michigan and New York: InCanada follows the border roughly.
 
 using System;
 using System.Collections.Generic;
@@ -70,6 +71,19 @@ namespace ORE.Heights
     {
         /// <summary>Box around Canada: outside it the service is not asked.</summary>
         static readonly GeoBox Canada = new GeoBox(41.6, -141.1, 83.6, -52.3);
+        /// <summary>Southernmost land of Canada from one longitude to the next, rounded down: (from, latitude).</summary>
+        static readonly (double From, double South)[] CanadaSouth =
+            { (-141.1, 48.2), (-123, 48.9), (-95.4, 47.9), (-88.4, 46.8), (-84.9, 45.6), (-83.4, 41.6), (-79.1, 42.7), (-78.8, 43.6), (-76.5, 43.9), (-74.8, 44.9), (-71.6, 44.9), (-70.9, 45.2), (-69.3, 46.9), (-68, 44.4), (-67, 43.3), (-52.3, 90) };
+
+        /// <summary>True when the box may hold land of Canada.</summary>
+        public static bool InCanada(GeoBox box)
+        {
+            if (!Canada.Intersects(box)) return false;
+            for (var i = 0; i + 1 < CanadaSouth.Length; i++)
+                if (box.East >= CanadaSouth[i].From && box.West <= CanadaSouth[i + 1].From && box.North >= CanadaSouth[i].South) return true;
+            return false;
+        }
+
         public const int TerrainTileZoom = 14;
         /// <summary>Compressed bytes per EPT point (measured on USGS 3DEP EPT nodes).</summary>
         public static double EptBytesPerPoint = 3.6;
@@ -249,7 +263,7 @@ namespace ORE.Heights
         IEnumerable<DownloadItem> PlanHrdem(List<(int X, int Z)> tiles, CancellationToken ct)
         {
             string Target((int X, int Z) t) => Path.Combine(Folder, "HRDEM", $"hrdem_{t.X}_{t.Z}{ImageryOffset.FileTag}.tif");
-            var ask = tiles.Where(t => Canada.Intersects(TileBox(t.X, t.Z)) && !File.Exists(Target(t))).ToList();
+            var ask = tiles.Where(t => InCanada(TileBox(t.X, t.Z)) && !File.Exists(Target(t))).ToList();
             if (ask.Count == 0) yield break;
             var all = GeoBox.Empty;
             foreach (var t in ask) { var b = TileBox(t.X, t.Z, 60); all = all.Add(new LatLon(b.South, b.West)).Add(new LatLon(b.North, b.East)); }

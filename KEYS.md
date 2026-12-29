@@ -260,6 +260,7 @@ Change history:
 - 2026-12-29 14:15 UTC  The shapes of dynamic switches are stored in the route's own SHAPES folder; switches made before are brought in.
 - 2026-12-29 14:40 UTC  View > USGS topo maps; USGS topo tick in the plan view. No new keys.
 - 2026-12-29 14:54 UTC  USGS topo maps are a layer of their own above the OSM overlay: View > Topo map options with scale, year, Opacity and Offset.... Plan view: tick OSM map, button Topo map.... No new keys.
+- 2026-12-29 16:54 UTC  Log level debug: lines "scenery" tell how long placed objects and train cars took to show. No new keys.
 
 ## Starting ORE
 

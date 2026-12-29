@@ -13,6 +13,7 @@
 //   2026-12-22 21:19 UTC  EditorTextures: terrain textures written again by a save are read again.
 //   2026-12-27 14:02 UTC  User: memory grows after many terrain updates and updates seem to stop after 20 to 25 minutes. Every update built 1024 patches anew and the old ones stayed in graphics memory for ever: they are freed now (EditorFree).
 //   2026-12-27 14:02 UTC  Patches that look the same are taken over from the older version of the tile, so an update builds a few patches only. An edit that can't be shown is tried again instead of ending the 3D view (EditorProblem).
+//   2026-12-29 16:49 UTC  EditorWaits, for objects that stand on changed ground.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -96,6 +97,10 @@ namespace Orts.Viewer3D
         readonly List<(Texture2D Texture, long Frame)> EditorOldTextures = new List<(Texture2D, long)>();
         /// <summary>ORE editor: the 3D view could not show an edit (called once until it works again).</summary>
         public static Action<string> EditorProblem;
+
+        /// <summary>ORE editor: true when a change of the ground of one of these tiles, or beside it, is still to be loaded.</summary>
+        public bool EditorWaits(IEnumerable<(int X, int Z)> tiles) =>
+            EditorRefresh.Any(e => tiles.Any(t => Math.Abs(e.X - t.X) <= 1 && Math.Abs(e.Z - t.Z) <= 1));
 
         void EditorApplyRefresh()
         {

@@ -14,6 +14,7 @@
 //                         LasSource = a point cloud file as a height source: bounds from the header right away, gridded
 //                         on first use (spacing from the point density, at least 0.5 m) and cached as .oregrid in the
 //                         heights cache folder, so a rerun does not regrid.
+//   2026-12-29 16:46 UTC  The grid of a point cloud lets go of its heights when they are not used (HeightMemory).
 
 using System;
 using System.Collections.Generic;
@@ -283,6 +284,6 @@ namespace ORE.Heights
             catch (Exception ex) { GridError = ex.Message; return false; }
         }
 
-        public void Dispose() { grid = null; }
+        public void Dispose() { grid?.Dispose(); grid = null; }
     }
 }

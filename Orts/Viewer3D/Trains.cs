@@ -5,6 +5,8 @@
 // Change history:
 //   2026-12-15 18:30 UTC  LoadPrep(): skip the player locomotive when there is none (editor mode).
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
+//   2026-12-29 16:49 UTC  ORE editor: the log says how long new cars took to load (log level debug).
+//                         User: a placed consist shows late. Its cars now show one by one as they are read.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
@@ -70,6 +72,7 @@ namespace Orts.Viewer3D
             if (visibleCars.Any(c => !cars.ContainsKey(c)) || cars.Keys.Any(c => !visibleCars.Contains(c)))
             {
                 var newCars = new Dictionary<TrainCar, TrainCarViewer>();
+                var began = Environment.TickCount64;
                 foreach (var car in visibleCars)
                 {
                     if (cancellation.IsCancellationRequested)
@@ -79,7 +82,16 @@ namespace Orts.Viewer3D
 						if (cars.ContainsKey(car))
 							newCars.Add(car, cars[car]);
 						else
+						{
 							newCars.Add(car, LoadCar(car));
+							if (Program.EditorMode)
+							{
+								// ORE: a long consist shows car by car instead of all at once at the end.
+								var soFar = new Dictionary<TrainCar, TrainCarViewer>(newCars);
+								foreach (var old in cars) if (visibleCars.Contains(old.Key)) soFar.TryAdd(old.Key, old.Value);
+								Cars = soFar;
+							}
+						}
 					}
 					catch (Exception error) 
                     {
@@ -87,6 +99,8 @@ namespace Orts.Viewer3D
                     }
                 }
                 Cars = newCars;
+                if (ORE.DebugLog.On && Program.EditorMode && newCars.Count > 0)
+                    ORE.DebugLog.Write("scenery", string.Format("train cars: {0} now, {1} new, loaded in {2} ms", newCars.Count, newCars.Keys.Count(c => !cars.ContainsKey(c)), Environment.TickCount64 - began));
 				//for those cars not visible now, will unload them (to remove attached sound)
 				foreach (var car in cars)
 				{

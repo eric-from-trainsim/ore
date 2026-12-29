@@ -15,6 +15,7 @@
 //   2026-12-27 16:01 UTC  User: the waiting tiles go on in a separate program after ORE is closed. KeepForLater writes them down (DownloadQueue),
 //                         TakeBack gets them when the route is opened, the downloaded ones first. While a tile is worked on, the route's
 //                         queue is held, so ORE and the download program never work on the same tile. Heights come through TileFetch.
+//   2026-12-29 16:49 UTC  User: placed objects show late. The work on a tile runs at a lower priority than the 3D view.
 
 using System;
 using System.Collections.Generic;
@@ -307,6 +308,10 @@ namespace ORE
                 Version++;
                 Task.Run(() =>
                 {
+                    // What is done in the 3D view goes first.
+                    var thread = Thread.CurrentThread;
+                    var before = thread.Priority;
+                    thread.Priority = ThreadPriority.BelowNormal;
                     try { using (held) Prepare(job); }
                     catch (OperationCanceledException) { }
                     catch (Exception error)
@@ -315,6 +320,7 @@ namespace ORE
                         job.Plan = null; job.Texture = null;
                         job.Notes.Add(error.Message);
                     }
+                    finally { thread.Priority = before; }
                     job.Ready = true;
                 });
                 return;

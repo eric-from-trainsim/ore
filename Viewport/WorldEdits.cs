@@ -24,6 +24,7 @@
 //   2026-12-26 23:04 UTC  FixTrackObjFlags covers forests and speed posts too: their flags were written back wrong (00100000 as 000186a0) when
 //                         one with flags was moved or edited.
 //   2026-12-27 14:16 UTC  Undo (or redo) after a save brings back an object the save took out of the .w file: its block is kept, or the whole tile was refused at the next save.
+//   2026-12-29 16:49 UTC  User: placed objects show late. TakeReloadRequests tells since when the tiles wait (log level debug).
 using System.Collections.Generic;
 using System.Linq;
 using Orts.Formats.Msts;
@@ -61,6 +62,15 @@ namespace Orts.Viewer3D
         static readonly object Lock = new object();
         static readonly Dictionary<(int, int), Dictionary<uint, WorldObjectEdit>> Edits = new Dictionary<(int, int), Dictionary<uint, WorldObjectEdit>>();
         static readonly HashSet<(int, int)> ReloadRequests = new HashSet<(int, int)>();
+        static long ReloadSince;
+
+        /// <summary>Call inside Lock.</summary>
+        static void AskReload(int tileX, int tileZ)
+        {
+            if (ReloadRequests.Count == 0) ReloadSince = System.Environment.TickCount64;
+            ReloadRequests.Add((tileX, tileZ));
+        }
+
         /// <summary>State of each edited object as it is on disk (before its first unsaved edit).</summary>
         static readonly Dictionary<(int, int, uint), ObjectState> Originals = new Dictionary<(int, int, uint), ObjectState>();
 
@@ -104,7 +114,7 @@ namespace Orts.Viewer3D
                 Originals.Remove((tileX, tileZ, uid));
                 if (Edits.TryGetValue((tileX, tileZ), out var tile) && tile.TryGetValue(uid, out slot.Edit)) tile.Remove(uid);
                 if (Added.TryGetValue((tileX, tileZ), out var added) && added.TryGetValue(uid, out slot.Added)) added.Remove(uid);
-                ReloadRequests.Add((tileX, tileZ));
+                AskReload(tileX, tileZ);
                 Version++;
                 return slot;
             }
@@ -253,7 +263,7 @@ namespace Orts.Viewer3D
                 }
                 else
                     tile[source.UID] = edit;
-                ReloadRequests.Add((tileX, tileZ));
+                AskReload(tileX, tileZ);
                 Version++;
             }
         }
@@ -396,16 +406,21 @@ namespace Orts.Viewer3D
         public static void RequestReload(int tileX, int tileZ)
         {
             lock (Lock)
-                ReloadRequests.Add((tileX, tileZ));
+                AskReload(tileX, tileZ);
         }
 
         /// <summary>Tiles to rebuild in the 3D view (taken by the scenery loader).</summary>
-        public static List<(int, int)> TakeReloadRequests()
+        public static List<(int, int)> TakeReloadRequests() => TakeReloadRequests(out _);
+
+        /// <summary>Tiles whose objects were edited; since = time of the first of these edits. ready = false leaves them for later.</summary>
+        public static List<(int, int)> TakeReloadRequests(out long since, System.Func<IEnumerable<(int, int)>, bool> ready = null)
         {
+            since = 0;
             lock (Lock)
             {
-                if (ReloadRequests.Count == 0)
+                if (ReloadRequests.Count == 0 || ready != null && !ready(ReloadRequests))
                     return null;
+                since = ReloadSince;
                 var list = ReloadRequests.ToList();
                 ReloadRequests.Clear();
                 return list;

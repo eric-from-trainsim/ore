@@ -7,6 +7,7 @@
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-16 05:34 UTC  Editor mode: world sound sources (.ws) load again (WorldSounds); still no in-game sounds.
 //   2026-12-16 06:31 UTC  Editor mode logs whether sound is on, the detail level and the volume.
+//   2026-12-29 16:49 UTC  ORE editor: edited objects are loaded before the terrain, unless the ground under them has changed too.
 
 // COPYRIGHT 2012, 2013 by the Open Rails project.
 // 
@@ -112,6 +113,9 @@ namespace Orts.Viewer3D
         [CallOnThread("Loader")]
         public void Load()
         {
+            // ORE editor: placed and moved objects first; terrain changes elsewhere on the route can wait.
+            if (Program.EditorMode) { Scenery.EditorReload(tiles => !Terrain.EditorWaits(tiles)); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return; }
+
             // Trigger the WatchDog after each phase
             Terrain.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;
             Scenery.Load(); if (Viewer.LoaderProcess.CancellationToken.IsCancellationRequested) return;

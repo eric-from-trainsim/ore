@@ -17,6 +17,9 @@
 //                         neither, so those samples kept their old height. Bounds now go to the edge of the outer cells, and Reach /
 //                         TryGetHeight with a weight let the library join files side by side.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-29 16:46 UTC  User: placed objects show late, ORE at 10 GB. Every saved LIDAR grid (.oregrid) was read whole when the folder was
+//                         looked through. Now only its description is; the heights are read at the first point asked for, and HeightMemory
+//                         lets go of the files used longest ago (also .hgt and the blocks of GeoTIFFs).
 
 using System;
 using System.Collections.Generic;
@@ -57,6 +60,58 @@ namespace ORE.Heights
         bool TryGetHeight(LatLon p, out double metres);
         /// <summary>Lookups that had to use filled (void) cells.</summary>
         int VoidsFilled { get; }
+    }
+
+    /// <summary>A height file that can forget the heights it holds and read them again.</summary>
+    public interface IForgetsHeights
+    {
+        /// <summary>HeightMemory's count when the file was last read from.</summary>
+        int LastUsed { get; }
+        long HeldBytes { get; }
+        void Forget();
+    }
+
+    /// <summary>Keeps the heights read from files within a limit: the files used longest ago are forgotten first.</summary>
+    public static class HeightMemory
+    {
+        static readonly object Lock = new object();
+        static readonly HashSet<IForgetsHeights> Holding = new HashSet<IForgetsHeights>();
+        /// <summary>While heights are worked out. Room for the tile and its neighbours on every processor, so that no file is read over and over.</summary>
+        public static long Limit = 64L * 1024 * 1024 * Math.Max(8, Math.Min(32, Environment.ProcessorCount));
+        /// <summary>What stays for the next tile.</summary>
+        public static long Rest = 256L * 1024 * 1024;
+        static int now;
+        public static int Now => now;
+
+        public static long Held { get { lock (Lock) return Holding.Sum(h => h.HeldBytes); } }
+
+        /// <summary>A file has just read heights. Never call this inside a lock that Forget takes.</summary>
+        public static void Read(IForgetsHeights file)
+        {
+            lock (Lock) { now++; Holding.Add(file); }
+            Trim(Limit, file);
+        }
+
+        public static void Gone(IForgetsHeights file) { lock (Lock) Holding.Remove(file); }
+
+        public static void Trim(long limit, IForgetsHeights except = null)
+        {
+            var leave = new List<IForgetsHeights>();
+            lock (Lock)
+            {
+                var held = Holding.Sum(h => h.HeldBytes);
+                if (held <= limit) return;
+                foreach (var file in Holding.OrderBy(h => h.LastUsed).ToList())
+                {
+                    if (held <= limit) break;
+                    if (ReferenceEquals(file, except)) continue;
+                    held -= file.HeldBytes;
+                    Holding.Remove(file);
+                    leave.Add(file);
+                }
+            }
+            foreach (var file in leave) file.Forget();
+        }
     }
 
     /// <summary>A regular grid of heights in a Crs. Cell (c, r) has its centre at (X0 + c * Dx, Y0 + r * Dy); Dy is negative for
@@ -170,9 +225,13 @@ namespace ORE.Heights
     }
 
     /// <summary>SRTM .hgt: square big-endian signed 16-bit grid covering 1 x 1 degree, row 0 at the north edge.</summary>
-    public sealed class HgtSource : GridSource
+    public sealed class HgtSource : GridSource, IForgetsHeights
     {
-        short[] data;
+        volatile short[] data;
+        public int LastUsed { get; private set; }
+        public long HeldBytes => data?.Length * 2L ?? 0;
+        public void Forget() => data = null;
+        public override void Dispose() { HeightMemory.Gone(this); data = null; }
         public override string Kind => "SRTM";
 
         public static bool TryParseName(string fileName, out int lat, out int lon)
@@ -206,24 +265,40 @@ namespace ORE.Heights
 
         protected override float Cell(int c, int r)
         {
-            if (data == null)
+            var d = data;
+            if (d == null)
+            {
                 lock (this)
-                    if (data == null)
+                {
+                    d = data;
+                    if (d == null)
                     {
                         var b = File.ReadAllBytes(FilePath);
-                        var d = new short[Width * Height];
+                        d = new short[Width * Height];
                         for (int i = 0; i < d.Length; i++) d[i] = (short)((b[2 * i] << 8) | b[2 * i + 1]);
                         data = d;
                     }
-            short v = data[r * Width + c];
+                }
+                HeightMemory.Read(this);
+            }
+            LastUsed = HeightMemory.Now;
+            short v = d[r * Width + c];
             return v == -32768 ? float.NaN : v;
         }
     }
 
-    /// <summary>A grid held in memory (gridded LIDAR), saved and loaded as a small .oregrid cache file.</summary>
-    public sealed class MemoryGrid : GridSource
+    /// <summary>A grid of heights (gridded LIDAR), saved as an .oregrid file. A grid opened from its file reads the heights when they are needed.</summary>
+    public sealed class MemoryGrid : GridSource, IForgetsHeights
     {
-        public float[] Data;
+        volatile float[] data;
+        /// <summary>Where the heights begin in the file; 0 = not in a file, they must stay in memory.</summary>
+        long start;
+        public int LastUsed { get; private set; }
+        public long HeldBytes => start > 0 ? data?.Length * 4L ?? 0 : 0;
+        public void Forget() { if (start > 0) data = null; }
+        public override void Dispose() { HeightMemory.Gone(this); Forget(); }
+        /// <summary>True while the heights are in memory.</summary>
+        public bool Loaded => data != null;
         public bool Lidar;
         public string SourceKind = "LIDAR";
         public override string Kind => SourceKind;
@@ -232,10 +307,38 @@ namespace ORE.Heights
 
         public MemoryGrid(string name, Crs crs, string crsText, int w, int h, double x0, double y0, double dx, double dy, float[] data, double heightScale)
         {
-            Name = name; FilePath = name; Crs = crs; CrsText = crsText ?? ""; Width = w; Height = h; X0 = x0; Y0 = y0; Dx = dx; Dy = dy; Data = data; HeightScale = heightScale;
+            Name = name; FilePath = name; Crs = crs; CrsText = crsText ?? ""; Width = w; Height = h; X0 = x0; Y0 = y0; Dx = dx; Dy = dy; this.data = data; HeightScale = heightScale;
             FinishSetup();
         }
-        protected override float Cell(int c, int r) => Data[r * Width + c];
+        protected override float Cell(int c, int r)
+        {
+            var d = data ?? Heights();
+            LastUsed = HeightMemory.Now;
+            return d[r * Width + c];
+        }
+
+        /// <summary>The heights, read from the file when they are not in memory.</summary>
+        float[] Heights()
+        {
+            float[] d;
+            lock (this)
+            {
+                d = data;
+                if (d != null) return d;
+                var buf = new byte[Width * Height * 4];
+                using (var file = File.OpenRead(FilePath))
+                {
+                    file.Position = start;
+                    for (int at = 0, n; at < buf.Length; at += n)
+                        if ((n = file.Read(buf, at, buf.Length - at)) == 0) throw new EndOfStreamException("height grid cut short: " + FilePath);
+                }
+                d = new float[Width * Height];
+                Buffer.BlockCopy(buf, 0, d, 0, buf.Length);
+                data = d;
+            }
+            HeightMemory.Read(this);
+            return d;
+        }
 
         const string Magic = "OREGRID1";
 
@@ -244,20 +347,27 @@ namespace ORE.Heights
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string tmp = path + ".tmp";
+            var heights = data ?? Heights();
+            long at;
             using (var w = new BinaryWriter(File.Create(tmp)))
             {
                 w.Write(Encoding.ASCII.GetBytes(Magic));
                 w.Write(CrsText); w.Write(Name);
                 w.Write(Width); w.Write(Height); w.Write(X0); w.Write(Y0); w.Write(Dx); w.Write(Dy); w.Write(HeightScale); w.Write(Lidar);
-                var buf = new byte[Data.Length * 4];
-                Buffer.BlockCopy(Data, 0, buf, 0, buf.Length);
+                w.Flush();
+                at = w.BaseStream.Position;
+                var buf = new byte[heights.Length * 4];
+                Buffer.BlockCopy(heights, 0, buf, 0, buf.Length);
                 w.Write(buf);
             }
             if (File.Exists(path)) File.Delete(path);
             File.Move(tmp, path);
             FilePath = path;
+            start = at;
+            HeightMemory.Read(this);
         }
 
+        /// <summary>Opens an .oregrid file. Its heights are read later, when a point of it is asked for.</summary>
         public static MemoryGrid Load(string path)
         {
             using (var r = new BinaryReader(File.OpenRead(path)))
@@ -267,11 +377,10 @@ namespace ORE.Heights
                 int w = r.ReadInt32(), h = r.ReadInt32();
                 double x0 = r.ReadDouble(), y0 = r.ReadDouble(), dx = r.ReadDouble(), dy = r.ReadDouble(), hs = r.ReadDouble();
                 bool lidar = r.ReadBoolean();
-                var buf = r.ReadBytes(w * h * 4);
-                var data = new float[w * h];
-                Buffer.BlockCopy(buf, 0, data, 0, buf.Length);
+                var at = r.BaseStream.Position;
+                if (w <= 0 || h <= 0 || r.BaseStream.Length < at + 4L * w * h) throw new InvalidDataException("height grid cut short: " + path);
                 var crs = CrsFromText(crsText, out string err) ?? throw new InvalidDataException(err);
-                return new MemoryGrid(name, crs, crsText, w, h, x0, y0, dx, dy, data, hs) { Lidar = lidar, FilePath = path };
+                return new MemoryGrid(name, crs, crsText, w, h, x0, y0, dx, dy, null, hs) { Lidar = lidar, FilePath = path, start = at };
             }
         }
 
@@ -284,8 +393,12 @@ namespace ORE.Heights
     }
 
     /// <summary>One-band GeoTIFF height grid read with LibTiff.Net.</summary>
-    public sealed class GeoTiffSource : GridSource
+    public sealed class GeoTiffSource : GridSource, IForgetsHeights
     {
+        long held;
+        public int LastUsed { get; private set; }
+        public long HeldBytes => System.Threading.Interlocked.Read(ref held);
+        public void Forget() { lock (gate) { cache.Clear(); lru.Clear(); held = 0; } }
         Tiff tif;
         readonly object gate = new object();
         bool tiled;
@@ -384,6 +497,7 @@ namespace ORE.Heights
             int across = (Width + blockW - 1) / blockW;
             int id = by * across + bx;
             float[] block;
+            var read = false;
             lock (gate)
             {
                 if (!cache.TryGetValue(id, out block))
@@ -392,8 +506,12 @@ namespace ORE.Heights
                     cache[id] = block;
                     lru.AddFirst(id);
                     if (lru.Count > CacheBlocks) { cache.Remove(lru.Last.Value); lru.RemoveLast(); }
+                    held = cache.Count * 4L * blockW * blockH;
+                    read = true;
                 }
             }
+            LastUsed = HeightMemory.Now;
+            if (read) HeightMemory.Read(this);
             return block[(r - by * blockH) * blockW + (c - bx * blockW)];
         }
 
@@ -425,6 +543,6 @@ namespace ORE.Heights
             return outp;
         }
 
-        public override void Dispose() { lock (gate) { tif?.Dispose(); tif = null; cache.Clear(); lru.Clear(); } }
+        public override void Dispose() { HeightMemory.Gone(this); lock (gate) { tif?.Dispose(); tif = null; cache.Clear(); lru.Clear(); held = 0; } }
     }
 }

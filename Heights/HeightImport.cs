@@ -22,6 +22,7 @@
 //                         counted per tile in the report.
 //   2026-12-27 04:36 UTC  Plan: joined = tiles that get their heights from the same source at another moment (tile jobs of the plan view);
 //                         no fade to the present heights along an edge with them.
+//   2026-12-29 16:46 UTC  Heights read for the work are let go afterwards, but for those the next tile may use (HeightMemory).
 
 using System;
 using System.Collections.Generic;
@@ -121,6 +122,13 @@ namespace ORE.Heights
         /// TrackHalfWidth + Reach (null = no track).</summary>
         public static ImportPlan Plan(MstsTerrainStore store, HeightLibrary lib, IList<(int X, int Z)> tiles, ImportOptions o, TrackCorridor track,
                                       object storeLock = null, CancellationToken ct = default, Action<double> progress = null, IEnumerable<(int X, int Z)> joined = null)
+        {
+            try { return WorkOut(store, lib, tiles, o, track, storeLock, ct, progress, joined); }
+            finally { HeightMemory.Trim(HeightMemory.Rest); }
+        }
+
+        static ImportPlan WorkOut(MstsTerrainStore store, HeightLibrary lib, IList<(int X, int Z)> tiles, ImportOptions o, TrackCorridor track,
+                                  object storeLock, CancellationToken ct, Action<double> progress, IEnumerable<(int X, int Z)> joined)
         {
             var plan = new ImportPlan { Options = o };
             storeLock = storeLock ?? new object();
