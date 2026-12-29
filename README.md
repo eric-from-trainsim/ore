@@ -21,6 +21,6 @@ New in build 131:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The main branch has the source of build 131 (commit 48c5bb0); the source of builds 132 and 133 will follow there; licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The main branch has the source of build 133 (commit e5248e3); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
 SHA256 of ORE-133.zip: e5070f40109241ac591b5e06a2d8c308e389cb7cc912ccfff0aaeba258048fab
