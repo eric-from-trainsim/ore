@@ -1,6 +1,6 @@
 # ORE build 133
 
-**ORE-133.zip** is the program, ready to run. The user guide is in **ORE-User-Guide.zip**, and as an e-book for e-readers in **ORE-User-Guide.epub**. This is a beta: keep a copy of your route before you edit it.
+**ORE-133.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
 New since build 132:
 - USGS historical topo maps (United States, 1879 to 2006), by scale and year: View > USGS topo maps, and in the plan view. They lie above the OSM overlay as a layer of their own, with opacity and an offset for each sheet.
