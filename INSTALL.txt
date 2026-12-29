@@ -9,6 +9,8 @@ What is in this folder:
   Reference\    KEYS.md (keys and instructions), ORE-beta-test-script.md, EXPERIMENTAL.md
   Libraries\    everything the program needs, including its own copy of the Open Rails libraries
                 (unstable build U2026.12.02), so Open Rails updates cannot break it
+  LICENSE.txt, THIRD-PARTY-NOTICES.txt
+                ORE's license (GPL 3 or later), where its source is, and the licenses of its libraries
   UserData\     made at the first start: your settings, map services and keys, logs, downloads
 
 New install
