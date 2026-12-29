@@ -244,13 +244,23 @@ Change history:
 - 2026-12-28 06:16 UTC  Shape viewer: track and offsets.
 - 2026-12-28 06:43 UTC  Shape viewer: parts, animations, key bar, ORE-ShapeViewer.exe, log.
 - 2026-12-28 12:43 UTC  Shape viewer: height of the track, wire, Browse, several files in one place.
+- 2026-12-28 16:03 UTC  Launcher: which folders a content folder must have.
+- 2026-12-28 16:07 UTC  The zip of a build is named ORE-<build>.zip.
+- 2026-12-28 16:08 UTC  Status bar: compass heading.
+- 2026-12-28 17:38 UTC  Check TDB, Rebuild TDB and Check route objects show a window with a progress bar.
+- 2026-12-28 17:47 UTC  Check TDB and Check route objects offer to rename a folder TrackProfile to TrackProfiles.
+- 2026-12-28 22:07 UTC  Editing lock for routes on a shared drive: who opens a route later gets it read-only or takes it over.
+- 2026-12-28 23:44 UTC  Track follows terrain (Tools, right-click > Track). Smooth angle keeps fixed track pieces. Ruling grade for both.
+- 2026-12-29 00:37 UTC  Shape viewer: Convert to PNG.
+- 2026-12-29 02:41 UTC  Forests are placed from the object list, class "(forest)". No new keys.
 
 ## Starting ORE
 
-1. Unzip ORE-run.zip into its own folder, e.g. `E:\ORE` (not into the Open Rails folder).
+1. Unzip `ORE-<build>.zip` (e.g. ORE-127.zip) into its own folder, e.g. `E:\ORE` (not into the Open Rails folder).
 2. Run `ORE.exe`. Needs the .NET 6 Desktop Runtime (already present if Open Rails unstable runs).
 3. Launcher (laid out like Open Rails Menu.exe):
-   - **Folder**: content folder (Open Rails folders, then recent ones). Missing subfolders can be created.
+   - **Folder**: content folder (Open Rails folders, then recent ones). It must have `Global` (with `Shapes` and `tsection.dat`) and `Routes`; missing
+     folders of these can be created. `Sound`, `Trains` and `Global\Textures` are only named in the line at the bottom when they are not there.
    - **Route**: routes in that folder (name from the .trk).
    - **Starting at**: one list. "Path: (route default start)" = RouteStart in the .trk, facing north;
      "Path: <place>" = the start of a path (camera at its first node, facing along it); then the route's
@@ -261,6 +271,13 @@ Change history:
      sets the place, and the starting terrain tiles are outlined. Latitude longitude or tile x z can still be typed. Signals, environments
      and the shapes they use are copied from the template route, which is not changed.
    - **Read-only** (beside Open Route): changes can be tried in the 3D view, nothing is written to the route.
+   - **Route in use**: while a route is open for editing, `ORE-editing.lock` in its folder says who edits it, on which computer and since when.
+     Whoever opens it later is asked: **Open read-only** (Enter), **Take over editing** (after a crash, or when nobody works there) or Cancel. The question
+     shows the last sign of life; ORE writes one every 5 minutes. A lock left by a crash on the same computer is replaced without a question.
+     The one who loses the route is told within seconds of the file arriving, the window bar says who edits, and Save asks before it takes the route back.
+     When the other one closes the route, a message says so and File > Reopen opens it for editing. Dropbox, OneDrive and Google Drive need a
+     moment to bring the lock to the other computers, and none comes while a computer is offline: two people who open a route in the same moment
+     both start, and the later one is stopped when the files arrive. Settings > Route Files: Editing lock (on), Your name.
    - **Settings...**: ORE settings (saved in `ORE.ini` beside ORE.exe). They are the same for
      every route. Only the latitude / longitude origin (Route Files tab) belongs to the chosen route and is kept in its `ORE-route.ini`, so it goes with the route folder.
    - **Shape viewer...**: starts `ORE-ShapeViewer.exe` without opening a route (see Tools > Shape viewer).
@@ -490,8 +507,19 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 - **Smooth curve / Smooth angle** (Tools menu, right-click > Track): select a connected run of plain track and / or dynamic track (no junctions)
   first. The selected pieces are taken as one line: joints between them that are open, out of line or overlap (up to 100 m and
   60 degrees) are closed, and the message tells how many. Track lying side by side is refused. Its pieces become spikes in the Spike path pane with both ends fixed; adjust them if you like and press Stop.
-  Smooth curve eases the curvature (and the grade within its limit), Smooth angle eases only the grade. The run is replaced
+  Smooth curve eases the curvature (and the grade within its limit). The run is replaced
   by small dynamic track sections; pieces in the TDB are taken out (Z) automatically. One undo step.
+- **Smooth angle with fixed track pieces** in the run: every piece stays the piece it is and gets a new grade; both ends stay at their
+  height. Done at once, one undo step; the message tells the largest change of grade before and after. The pieces have to be joined
+  (Smooth curve closes open joints). A run of dynamic track only becomes a spike path, as above, with only the grade eased.
+- **Track follows terrain...** (Tools menu, right-click > Track, below Smooth angle): the selected joined pieces (no junctions, up to 400) rise
+  and dip with the ground. The pieces stay the pieces they are, each with one grade. **Largest change of grade over the run** counts
+  from the steepest climb to the steepest fall of the whole run (1.5 %), and is spread over the joints. **Track above the ground** starts
+  with the ballast depth of the Terrain pane. An end joined to other track stays, and its grade counts; a loose end follows the
+  ground unless the tick is set. The window tells the grades, how far the track moves, and the bank and cutting that are left for
+  Cut and fill to track. Signals, posts and other items go along; roads, scenery and the ground do not. One undo step.
+- **Ruling grade**: Smooth angle and Track follows terrain make no grade steeper than Settings > Track > Ruling grade (1 in 75). When the ends
+  of the run can't be met with it, ORE works out the gentlest grade that does it and asks first.
 - **Right-click Edit joined spike paths (n)**: shown when the path joins other spike paths end to end. They open as one path, also when
   one runs the other way: all spikes are there, and Another track Left / Right goes along all of them. The line stays as it is; the
   direction at a joint is kept until you change that spike or one next to it. Apply replaces them by one path, one undo step; undo
@@ -717,7 +745,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   **Microtex grain** off lays the plain picture without that grain, also in Open Rails (a small grey ORE_flat.ace goes into
   TERRTEX). To change imagery already on the ground: tick or untick it, then **Use source** (no download). The starting value
   is in Settings > Imagery.
-- **Status bar** (along the bottom; View > Status bar hides it): the tile, X and Z, latitude and longitude, and the altitude of the ground under the pointer, in the 3D view and in the plan view. X and Z are metres from the middle of the tile. Away from both, the last place stays. The save reminder opens above it.
+- **Status bar** (along the bottom; View > Status bar hides it): the tile, X and Z, latitude and longitude, and the altitude of the ground under the pointer, in the 3D view and in the plan view. The last field is the compass heading of the 3D camera (0 = north, 90 = east). X and Z are metres from the middle of the tile. Away from both, the last place stays. The save reminder opens above it.
 - **Wheel and keys over a pane**: the wheel scrolls the pane, also over a list or a number box. A list changes with the wheel only while it is open, a number box only after it was clicked. After a choice from a list, and after a button that starts a job, the keys go to the 3D view again.
 - **Packed and binary .w files** (MSTS wrote its world files that way, also the empty ones): ORE reads them, and the save writes the ones you changed as text. The original goes to the backups. A file with something ORE does not know in it is left alone, and the save says so.
 - **Icon bar** (under the menu; View > Tool icons hides it): **Open**, **Save**, **Undo**, **Redo**, then the tools, and a gear for **Settings** at the right.
@@ -1064,6 +1092,11 @@ Before anything is written:
   shape, offsets / diameter off from the shape, animated pieces with no entry, and .tdb sections naming a path the
   shape doesn't have (Open Rails stops loading the route then). Tick rows and **Fix ticked** applies their fixes
   (undoable; Ctrl+S saves turntables.dat with a .bak). Double-click a row to go there. **Check again** re-reads.
+- **Progress window**: Check TDB, Rebuild TDB, their fixes, Check route objects and the first Find object show the step, a bar and the time
+  when they take longer than half a second. **Hide** only puts the window away; the work goes on.
+- **Track profile folder**: Open Rails reads track profiles only from <route>\TrackProfiles. Check TDB and Check route objects list a folder
+  with nearly that name (TrackProfile, Track Profiles) that holds .stf or .xml files; Fix ticked renames it at once (not part of Undo). With a filled
+  TrackProfiles beside it nothing is touched. File > Reopen shows the track with the profile.
 - **Tools > Check TDB...**: reads every .w file (in the background) and checks the track and road databases: pins
   (count, broken links, one-way links), sections turned the wrong way round (a flipped first section), gaps
   between sections, unknown section numbers, .w track pieces not in the database (fix: add = pending, orange) and
@@ -1105,10 +1138,10 @@ the Properties header says how many objects are under it. Dynamic track is selec
 ### Order of the Tools and right-click menus
 
 - **Tools**: Find object, Shape viewer | checks (TDB, route objects, turntables, round-trip, unused and missing files) | track (Rebuild TDB, Set grade) | Spike path,
-  Smooth curve, Smooth angle | placing (signals, gantries, consist) | the tile (Lift and shift, Create, Terrain grid, Repair
+  Smooth curve, Smooth angle, Track follows terrain, Straighten track | placing (signals, gantries, consist) | the tile (Lift and shift, Create, Terrain grid, Repair
   drop-outs, Restore all triangles) | Cut and fill, Terrain to track, Import heights, Map imagery | Settings.
 - **Right-click**: Properties and Track items | switch, signal aspect, level crossing | **Track** (select the node, next piece, elevation
-  profile, Replace track piece, Smooth curve / angle, Straighten track, Set grade, Cut and fill, Terrain to track) | Spike path, Create dynamic
+  profile, Replace track piece, Smooth curve / angle, Track follows terrain, Straighten track, Set grade, Cut and fill, Terrain to track) | Spike path, Create dynamic
   switch, Make switch one object, Track profile | Align, Rotate 90, **Position and rotation** (copy and paste), Animate |
   Pick for placement, favorites | **Here**, the ground under the pointer (Paint, Add sound source, Posts at intervals,
   Measure, Save current location) | Delete. What does not fit the clicked object is not shown.
@@ -1137,6 +1170,9 @@ double-click its picture.
   shape is moved. A new shape starts with all its offsets at 0. **Remove** takes one out. Choosing **Side by side** or **In one place** again puts them all back.
 - **Animations** are below the offsets, one line for each: **Off** (at rest), **On** (goes to its other end and stays there; wheels keep
   turning) or **Loop** (over and over), with a slider and a number for the speed in percent (100 = as Open Rails plays it).
+- **To PNG...** above the parts, or right-click > **Convert to PNG...**: saves the chosen texture as a PNG picture, with its transparency and
+  in the version that is shown (summer, snow, night). With a part, a shape, "Textures" or a file chosen, all of its .ace and .dds
+  textures go into the folder you pick; pictures that are there already are replaced only after a question. The textures stay as they are.
 - **Parts**: a tree of the files, their shapes, the named parts and the textures of each part. Untick one to take it out of the picture;
   what hangs on a part goes with it. Under **Textures** a texture is switched off everywhere in the shape: its faces are then plain, or
   not drawn (**Texture off**). A chosen entry gets a box in the picture. Right-click: **Show only this**, **Everything on**, **Expand
@@ -1366,6 +1402,10 @@ items / active minutes (0 = off).
   table) gives Animation and the X Y Z offsets, tsection.dat gives the diameter / length; choose the kind and Apply.
   **From shape** fills the rows from the shape again. The header shows
   "Animated=True" when Open Rails found the table's animation in the shape (False with the reason otherwise).
+- **Placing a forest**: the entries of the route's forests.dat are in the object list, class **(forest)**, with a picture of the tree. Choose one:
+  the **Forest** tab of the Placement pane comes up with **Width**, **Depth** and **Trees** (first values: Settings > Placement). Place (P) and
+  click the ground: the box under the pointer is the area. Tree picture, tree size and scale range come from forests.dat. The new
+  forest is selected, so its handles are there at once. Auto-place works too, for a row of forests along the track.
 - **Forest handles**: select one forest and nine handle poles appear, standing on the ground and reaching 3 m above
   the tallest tree with a diamond on top, and the area is outlined in green. Grab a pole or its diamond: left-drag the
   **centre** marker (yellow) to move the forest, an **edge** marker (green) to stretch that side while the opposite

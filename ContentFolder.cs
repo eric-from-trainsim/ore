@@ -9,6 +9,7 @@
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-27 22:18 UTC  Testers: ORE asked for a Sounds folder in complete content folders. MSTS and Open Rails read the folder Sound; that is what is asked for now.
+//   2026-12-28 16:00 UTC  User: a missing Sound folder kept routes from opening, and Dropbox renamed each one ORE made. Only what a route needs is required now.
 
 using System.Collections.Generic;
 using System.IO;
@@ -23,17 +24,22 @@ namespace ORE
     /// </summary>
     public static class ContentFolder
     {
-        /// <summary>Subfolders, relative to the parent content folder, that must exist.</summary>
+        /// <summary>Subfolders, relative to the parent content folder, that must exist: no route can be opened without them.</summary>
         public static readonly string[] RequiredSubfolders =
         {
             "Global",
             @"Global\Shapes",
+            "Routes",
+        };
+
+        /// <summary>Subfolders a content folder usually has. Routes open without them; the launcher only names those that are missing.</summary>
+        public static readonly string[] UsualSubfolders =
+        {
             @"Global\Textures",
             "Sound",
             "Trains",
             @"Trains\Trainset",
             @"Trains\Consists",
-            "Routes",
         };
 
         /// <summary>Files, relative to the parent content folder, that must exist.</summary>
@@ -69,6 +75,14 @@ namespace ORE
             foreach (var relative in RequiredFiles)
                 results.Add(new ContentCheck(relative, true, parentExists && File.Exists(Path.Combine(parentFolder, relative))));
             return results;
+        }
+
+        /// <summary>The usual subfolders that are not there. A missing folder stands for those inside it.</summary>
+        public static List<string> MissingUsual(string parentFolder)
+        {
+            if (string.IsNullOrWhiteSpace(parentFolder) || !Directory.Exists(parentFolder)) return new List<string>();
+            var missing = UsualSubfolders.Where(f => !Directory.Exists(Path.Combine(parentFolder, f))).ToList();
+            return missing.Where(f => !missing.Any(m => f.StartsWith(m + "\\"))).ToList();
         }
 
         /// <summary>

@@ -36,6 +36,7 @@
 //   2026-12-22 20:06 UTC  EntryText also writes StaticFlags, SelectionMethod and the kind's own values (objects taken from another route).
 //   2026-12-24 22:47 UTC  User: "Spike track" and "Spike road" entries beside the dynamic ones (Extra Spike = 1).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-29 02:37 UTC  Class "(forest)": the entries of forests.dat (ForestTypes.AddTo).
 
 using System;
 using System.Collections.Generic;
@@ -141,6 +142,7 @@ namespace ORE.Formats
         public const string BrowsedClass = "(not in .ref)";
         public const string GlobalClass = "(Global shapes)";
         public const string TrackClass = "(Track shapes)";
+        public const string ForestClass = "(forest)";
 
         /// <summary>Class names in .ref order, browsed shapes last.</summary>
         public List<string> Classes()

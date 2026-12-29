@@ -13,6 +13,7 @@
 //   2026-12-27 13:52 UTC  User: camera height lock (cameraHeightLock).
 //   2026-12-27 14:30 UTC  View > Tool icons follows its setting.
 //   2026-12-27 17:55 UTC  showStatusBar.
+//   2026-12-28 21:59 UTC  editingLock and editorName are read when a route opens.
 
 using System;
 using System.Collections.Generic;
@@ -31,6 +32,8 @@ namespace ORE
             ["viewportWindowSize"] = RouteOpens,
             ["quickSignalStart"] = RouteOpens,
             ["showPlacementPanel"] = RouteOpens,
+            ["editingLock"] = RouteOpens,
+            ["editorName"] = RouteOpens,
             ["logFolder"] = OreStarts,
             ["logKeepCount"] = OreStarts,
             ["logKeepDays"] = OreStarts,

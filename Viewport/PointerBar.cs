@@ -6,6 +6,7 @@
 //   2026-12-27 17:55 UTC  Created. User: the tile, the pointer's x and z, latitude and longitude, and the altitude under the pointer on
 //                         a status bar along the bottom of the window. Also for the pointer in the plan view. View > Status bar.
 //   2026-12-27 18:53 UTC  No latitude and longitude for a place outside the world map.
+//   2026-12-28 16:08 UTC  User: compass heading of the camera beside the altitude.
 
 using System;
 using System.Diagnostics;
@@ -25,7 +26,7 @@ namespace ORE
     {
         readonly Viewer Viewer;
         readonly StatusStrip Strip;
-        readonly ToolStripStatusLabel Tile, Place, Degrees, Altitude;
+        readonly ToolStripStatusLabel Tile, Place, Degrees, Altitude, Heading;
         readonly Stopwatch Clock = Stopwatch.StartNew();
         double NextLook;
 
@@ -46,6 +47,7 @@ namespace ORE
             Place = Add("X -1024.00  Z -1024.00", "The pointer's place in that tile: metres east (X) and north (Z) of its middle");
             Degrees = Add("Lat -89.999999  Lon -179.999999", "Latitude and longitude under the pointer");
             Altitude = Add("Altitude -99999.9 ft", "Height of the ground under the pointer");
+            Heading = Add("Heading 359.9\u00b0 NW", "Compass heading of the 3D camera: degrees clockwise from north");
             gameForm.Controls.Add(Strip);
             EditorLayout.KeepViewLast();
         }
@@ -57,6 +59,7 @@ namespace ORE
         {
             if (Strip.IsDisposed || !Strip.Visible || Clock.Elapsed.TotalSeconds < NextLook) return;
             NextLook = Clock.Elapsed.TotalSeconds + 0.1;
+            ShowHeading();
             if (PlanView.PointerPlace is (double east, double north))
             {
                 int x = (int)Math.Floor((east + 1024) / 2048), z = (int)Math.Floor((north + 1024) / 2048);
@@ -72,6 +75,21 @@ namespace ORE
                 if (selection.GroundAtScreen(view.X, view.Y) is ORTS.Common.WorldLocation g) Show(g.TileX, g.TileZ, g.Location.X, g.Location.Z, g.Location.Y);
             }
             catch (Exception error) { if (DebugLog.On) DebugLog.Write("status bar", error.Message); }
+        }
+
+        /// <summary>Where the camera looks, wherever the pointer is.</summary>
+        void ShowHeading()
+        {
+            var camera = Viewer.EditorCamera;
+            if (camera == null) return;
+            Set(Heading, HeadingText(camera.HeadingDegrees));
+        }
+
+        internal static string HeadingText(float degrees)
+        {
+            var shown = Math.Round(degrees, 1);
+            shown = (shown % 360 + 360) % 360;   // 359.96 is north, not 360.0
+            return "Heading " + shown.ToString("F1", CultureInfo.InvariantCulture) + "\u00b0 " + PositionWindow.CompassPoint((float)shown);
         }
 
         void Show(int tileX, int tileZ, double x, double z, float? altitude)

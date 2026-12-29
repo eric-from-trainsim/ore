@@ -29,6 +29,8 @@
 //   2026-12-26 14:12 UTC  An item whose noted position is old is put right by its distance along the node, not moved; the row says so.
 //   2026-12-26 15:31 UTC  User: track lying exactly on track of the database may be decorative: no "not in the database" row for it.
 //   2026-12-26 15:45 UTC  User: overlaps are information, not a defect (TdbFinding.Info).
+//   2026-12-28 17:23 UTC  The check tells its steps (WorkProgress).
+//   2026-12-28 17:45 UTC  Fix RenameProfiles (ProfileFolder).
 
 using System;
 using System.Collections.Generic;
@@ -59,6 +61,8 @@ namespace ORE.TrackDb
         RewriteItemTable,
         /// <summary>Delete the .w objects (and any of their items that do exist), one undo step.</summary>
         DeleteObjects,
+        /// <summary>Give the folder with the track profiles the name Open Rails reads (ProfileFolder).</summary>
+        RenameProfiles,
     }
 
     public sealed class TdbFinding
@@ -89,6 +93,7 @@ namespace ORE.TrackDb
             TdbFix.DropSignalLinks => "drop link",
             TdbFix.RewriteItemTable => "write item table again",
             TdbFix.DeleteObjects => "delete the object",
+            TdbFix.RenameProfiles => "rename to " + ProfileFolder.RightName,
             _ => "",
         };
         public override string ToString() => Database + " " + Group + ": " + Text + (Fix != TdbFix.None ? "  [" + FixText + "]" : "");
@@ -113,6 +118,7 @@ namespace ORE.TrackDb
             }
 
             // Pins.
+            WorkProgress.Step("checking the links between nodes", 0, 0.03);
             foreach (var node in model.AllNodes)
             {
                 var expected = node.Kind == TdbNodeKind.Vector ? 2 : node.Kind == TdbNodeKind.End ? 1 : -1;
@@ -164,8 +170,11 @@ namespace ORE.TrackDb
             // worked out from the database ends a little too high or low while the rails fit).
             bool PiecesMeet(TdbNode node, int i, TrackPose lineEnd) => pieces != null && i + 1 < node.Sections.Count && node.Sections[i].Piece != node.Sections[i + 1].Piece
                 && EndsOf(node.Sections[i].Piece).Any(a => TrackGeometry.Distance(a, lineEnd) < 2 && EndsOf(node.Sections[i + 1].Piece).Any(b => TrackGeometry.Distance(a, b) <= 0.05f));
-            foreach (var node in model.AllNodes.Where(n => n.Kind == TdbNodeKind.Vector))
+            var vectors = model.AllNodes.Where(n => n.Kind == TdbNodeKind.Vector).ToList();
+            WorkProgress.Step("checking the track sections", 0.03, 0.25, vectors.Count);
+            foreach (var node in vectors)
             {
+                WorkProgress.Next();
                 if (node.Sections.Count == 0)
                 {
                     AddPiecesFix(Add("Sections", NodeText(node) + " has no sections", null, TdbFix.RebuildPieces), node);
@@ -239,7 +248,7 @@ namespace ORE.TrackDb
                 var inDb = model.Pieces();
                 var missing = pieces.Where(p => p.IsRoad == model.IsRoad && !inDb.Contains(p.Key) && !(pendingExclude?.Contains(p.Key) ?? false)).ToList();
                 var doubles = new HashSet<PieceKey>();
-                foreach (var (piece, under) in TrackOverlays.FindDuplicates(missing, pieces.Where(p => p.IsRoad == model.IsRoad && inDb.Contains(p.Key)), catalog))
+                foreach (var (piece, under) in TrackOverlays.FindDuplicates(missing, pieces.Where(p => p.IsRoad == model.IsRoad && inDb.Contains(p.Key)), catalog, from: 0.25, to: 0.65))
                 {
                     doubles.Add(piece.Key);
                     var f = Add(OverlapGroup, piece + " lies exactly on " + string.Join(", ", under.Select(k => "UiD " + k.UiD)) + " and is not in the " + (model.IsRoad ? "road" : "track") + " database; nothing to repair", Place(piece), TdbFix.None);
@@ -252,6 +261,7 @@ namespace ORE.TrackDb
                     var f = Add("Not in database", p + " is in the .w file but not in the " + (model.IsRoad ? "road" : "track") + " database", Place(p), TdbFix.Include);
                     f.Pieces.Add(p.Key);
                 }
+                WorkProgress.Step("comparing with the world files", 0.65, 0.7);
                 var reported = new HashSet<PieceKey>();
                 foreach (var node in model.AllNodes)
                 {
@@ -281,9 +291,11 @@ namespace ORE.TrackDb
             }
 
             // Items.
+            WorkProgress.Step("checking the track items", 0.7, 0.9, model.Items.Count);
             var nodesOfItem = model.ItemNodes();
             for (var i = 0; i < model.Items.Count; i++)
             {
+                WorkProgress.At(i);
                 var item = model.Items[i];
                 // A deleted item's place holder keeps the other ids; on no node is how it should be.
                 if (item != null && item.Name.Equals("EmptyItem", StringComparison.OrdinalIgnoreCase) && !nodesOfItem.ContainsKey(i)) continue;
@@ -376,6 +388,7 @@ namespace ORE.TrackDb
                     list.Add(finding);
 
             // .tit / .rit.
+            WorkProgress.Step("comparing the item files", 0.9, 1);
             if (itemTable != null && !model.Dirty) // with unsaved changes the file is behind until Ctrl+S, which writes both
             {
                 var table = itemTable.Block("TrItemTable");

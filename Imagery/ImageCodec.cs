@@ -8,6 +8,7 @@
 //                         extra library), 24 / 32-bit BMP read directly on any system (used by the Linux test harness),
 //                         PNG written with GDI+. Decode refuses images over 16384 px a side.
 //   2026-12-21 17:45 UTC  GDI+ decode draws at the image's pixel size (DrawImageUnscaled scaled images that carry their own DPI).
+//   2026-12-29 00:34 UTC  User: Convert to PNG in the shape viewer: SavePngAlpha keeps the transparency.
 
 using System;
 using System.IO;
@@ -127,6 +128,30 @@ namespace ORE.Imagery
                     b[d] = img.Data[o + 2]; b[d + 1] = img.Data[o + 1]; b[d + 2] = img.Data[o];
                 }
             return b;
+        }
+
+        /// <summary>A PNG with 32 bits when any pixel is see-through, with 24 bits otherwise.</summary>
+        public static void SavePngAlpha(RgbaImage img, string path)
+        {
+            var solid = true;
+            for (var i = 3; solid && i < img.Data.Length; i += 4) solid = img.Data[i] == 255;
+            if (solid) { SavePng(img, path); return; }
+            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("PNG writing needs Windows (GDI+)");
+#pragma warning disable CA1416
+            using (var bmp = new System.Drawing.Bitmap(img.Width, img.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                var bd = bmp.LockBits(new System.Drawing.Rectangle(0, 0, img.Width, img.Height), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                var row = new byte[img.Width * 4];
+                for (int y = 0; y < img.Height; y++)
+                {
+                    for (int x = 0, o = y * img.Width * 4; x < row.Length; x += 4, o += 4)
+                    { row[x] = img.Data[o + 2]; row[x + 1] = img.Data[o + 1]; row[x + 2] = img.Data[o]; row[x + 3] = img.Data[o + 3]; }
+                    System.Runtime.InteropServices.Marshal.Copy(row, 0, bd.Scan0 + y * bd.Stride, row.Length);
+                }
+                bmp.UnlockBits(bd);
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+#pragma warning restore CA1416
         }
 
         public static void SavePng(RgbaImage img, string path)

@@ -6,6 +6,8 @@
 //   2026-12-27 14:01 UTC  Created. User: memory grows after many terrain updates. The graphics library frees a vertex buffer, index
 //                         buffer or texture only when Dispose is called, never when the object is merely dropped, so everything that
 //                         was drawn anew left its old buffers behind. They are handed in here and freed once no frame can use them.
+//   2026-12-28 22:46 UTC  Later: shapes and textures of tiles left behind are disposed some frames after, not while they are drawn (crash in
+//                         VertexBuffer.GenerateIfRequired, log of 2026-12-28).
 
 using System;
 using System.Collections.Generic;
@@ -54,6 +56,33 @@ namespace Orts.Viewer3D
             if (entry.Resources.Length > 0) lock (Lock) List.Add(entry);
         }
 
+        static readonly Queue<(IDisposable Thing, long Frame)> Waiting = new Queue<(IDisposable, long)>();
+
+        /// <summary>Disposes a shape or texture that no tile uses any more. In the editor only after some frames: the loader decides
+        /// this while the frame that still shows it is being drawn, and a buffer that goes in the middle of that ends the program.</summary>
+        [CallOnThread("Loader")]
+        public static void Later(IDisposable thing)
+        {
+            if (thing == null) return;
+            if (!Program.EditorMode) { thing.Dispose(); return; }
+            lock (Lock) Waiting.Enqueue((thing, Frame));
+        }
+
+        static void DisposeWaiting()
+        {
+            while (true)
+            {
+                IDisposable thing;
+                lock (Lock)
+                {
+                    if (Waiting.Count == 0 || Frame - Waiting.Peek().Frame < SafeFrames) return;
+                    thing = Waiting.Dequeue().Thing;
+                }
+                thing.Dispose();
+                Interlocked.Increment(ref freed);
+            }
+        }
+
         /// <summary>Frees one buffer or texture now.</summary>
         public static void Free(GraphicsResource resource)
         {
@@ -66,6 +95,7 @@ namespace Orts.Viewer3D
         [CallOnThread("Loader")]
         public static void Sweep(bool now = false)
         {
+            DisposeWaiting();
             if (!now && unchecked(Environment.TickCount - lastSweep) < 2000) return;
             lastSweep = Environment.TickCount;
             var free = new List<Owned>();

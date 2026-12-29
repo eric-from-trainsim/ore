@@ -5,13 +5,16 @@
 // Change history:
 //   2026-12-28 06:28  Created. User: a tree of the named parts of the shown shapes and their textures, each with a check box that
 //                         switches it off.
+//   2026-12-29 00:34  User: Convert to PNG for the textures shown from .ace and .dds files: one of them, or all of a part, shape or file.
 
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
+using ORE.Imagery;
 
 namespace ORE
 {
@@ -55,6 +58,14 @@ namespace ORE
         List<ShownFile> Listed = new List<ShownFile>();
         int Level;
         bool Filling;
+        bool Converting;
+        string PngFolder;
+        readonly Button Png = new Button { Text = "To PNG...", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 2, 4, 2) };
+
+        /// <summary>How a dialog is shown: in ORE the 3D view has to know that it waits.</summary>
+        public Func<Func<DialogResult>, DialogResult> Modal = show => show();
+        /// <summary>A line for the bottom of the window.</summary>
+        public Action<string> Say = text => { };
 
         public PartsPane(ShapeView view)
         {
@@ -71,6 +82,9 @@ namespace ORE
             bar.Controls.Add(all);
             bar.Controls.Add(new Label { Text = "Texture off:", AutoSize = true, Margin = new Padding(4, 7, 0, 0) });
             bar.Controls.Add(Off);
+            Tips.SetToolTip(Png, "Save the chosen texture as a PNG picture. With a part, a shape or a file chosen: all of its .ace and .dds textures.");
+            Png.Click += (s, e) => ToPng(Tree.SelectedNode);
+            bar.Controls.Add(Png);
             Controls.Add(Tree);
             Controls.Add(bar);
 
@@ -83,6 +97,14 @@ namespace ORE
             menu.Items.Add("Everything on", null, (s, e) => EverythingOn());
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Expand all below", null, (s, e) => Tree.SelectedNode?.ExpandAll());
+            menu.Items.Add(new ToolStripSeparator());
+            var png = menu.Items.Add("Convert to PNG...", null, (s, e) => ToPng(Tree.SelectedNode));
+            menu.Opening += (s, e) =>
+            {
+                var count = Sources(Tree.SelectedNode).Count;
+                png.Enabled = count > 0 && !Converting;
+                png.Text = count > 1 ? "Convert " + count + " textures to PNG..." : "Convert to PNG...";
+            };
             menu.Opening += (s, e) => { e.Cancel = Tree.SelectedNode == null; only.Enabled = Tree.SelectedNode?.Tag is Item i && (i.Kind == Kind.Part || i.Kind == Kind.PartTexture || i.Kind == Kind.Texture); };
             Tree.ContextMenuStrip = menu;
         }
@@ -215,6 +237,89 @@ namespace ORE
                 foreach (var n in Enumerable.Range(-1, shape.Nodes.Length + 1))
                     i.File.Switches(shape).Part(n, shape == i.Piece.Shape && keep.Contains(n));
             Refresh_();
+        }
+
+        /// <summary>The .ace and .dds files that are shown for an entry and what hangs on it; no entry = everything.</summary>
+        List<string> Sources(TreeNode node)
+        {
+            var items = (node == null ? Nodes(Tree.Nodes) : new[] { node }.Concat(Nodes(node.Nodes))).Select(n => (Item)n.Tag);
+            return items.Where(i => i.Piece != null && !string.IsNullOrEmpty(i.Texture)).Select(i => View3D.FileOf(i.Piece, i.Texture))
+                .Where(f => f != null && (f.EndsWith(".ace", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".dds", StringComparison.OrdinalIgnoreCase)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        /// <summary>Saves the pictures; the textures themselves stay as they are.</summary>
+        async void ToPng(TreeNode node)
+        {
+            if (Converting) return;
+            var from = Sources(node);
+            if (from.Count == 0) { Say("Convert to PNG: no .ace or .dds texture there. Choose a texture, a part or a file in the Parts list."); return; }
+            var jobs = new List<(string From, string To)>();
+            if (from.Count == 1)
+            {
+                using (var dialog = new SaveFileDialog { Title = "Convert " + Path.GetFileName(from[0]) + " to PNG", Filter = "PNG picture (*.png)|*.png", DefaultExt = "png", AddExtension = true, OverwritePrompt = true,
+                    FileName = Path.GetFileNameWithoutExtension(from[0]) + ".png", InitialDirectory = PngFolder ?? Path.GetDirectoryName(from[0]) })
+                {
+                    if (Modal(() => dialog.ShowDialog(this)) != DialogResult.OK) return;
+                    jobs.Add((from[0], dialog.FileName));
+                    PngFolder = Path.GetDirectoryName(dialog.FileName);
+                }
+            }
+            else
+            {
+                using (var dialog = new FolderBrowserDialog { Description = "Folder for " + from.Count + " PNG pictures", UseDescriptionForTitle = true, ShowNewFolderButton = true, SelectedPath = PngFolder ?? Path.GetDirectoryName(from[0]) })
+                {
+                    if (Modal(() => dialog.ShowDialog(this)) != DialogResult.OK) return;
+                    PngFolder = dialog.SelectedPath;
+                }
+                jobs = PngNames(from, PngFolder);
+                var there = jobs.Where(j => File.Exists(j.To)).ToList();
+                if (there.Count > 0)
+                {
+                    var answer = Modal(() => MessageBox.Show(this, there.Count + " of the " + jobs.Count + " pictures are in this folder already, for example " + Path.GetFileName(there[0].To) + ".\n\nYes: replace them.\nNo: keep them and write only the others.",
+                        "Convert to PNG", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2));
+                    if (answer == DialogResult.Cancel) return;
+                    if (answer == DialogResult.No) jobs = jobs.Except(there).ToList();
+                }
+            }
+            Converting = true; Png.Enabled = false;
+            var failed = new List<string>(); var done = 0;
+            foreach (var (file, to) in jobs)
+            {
+                Say("Converting to PNG: " + (done + failed.Count + 1) + " of " + jobs.Count + ", " + Path.GetFileName(file));
+                try { await Task.Run(() => Convert(file, to)); done++; }
+                catch (Exception error) { failed.Add(Path.GetFileName(file) + ": " + error.Message); }
+                if (IsDisposed) return;
+            }
+            Converting = false; Png.Enabled = true;
+            if (failed.Count > 0) ShapeViewerLog.Problems("Convert to PNG", failed.Select(f => "Error: " + f));
+            Say("Convert to PNG: " + (jobs.Count == 1 && done == 1 ? jobs[0].To + " saved." : done == 0 ? "nothing saved." : done + (done == 1 ? " picture" : " pictures") + " saved in " + PngFolder + ".")
+                + (failed.Count > 0 ? " " + failed.Count + " not converted: " + failed[0] : ""));
+        }
+
+        /// <summary>A name for each picture; two textures of one name from different folders get two pictures.</summary>
+        internal static List<(string From, string To)> PngNames(IEnumerable<string> from, string folder)
+        {
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var jobs = new List<(string, string)>();
+            foreach (var file in from)
+            {
+                var name = Path.GetFileNameWithoutExtension(file); var free = name;
+                for (var n = 2; !used.Add(free); n++) free = name + "-" + n;
+                jobs.Add((file, Path.Combine(folder, free + ".png")));
+            }
+            return jobs;
+        }
+
+        /// <summary>Written beside its place first: a picture that can't be finished doesn't spoil the one that was there.</summary>
+        static void Convert(string from, string to)
+        {
+            ORE.Formats.RouteAccess.Demand(to);
+            RgbaImage image;
+            try { image = TextureReader.Read(from, true); }
+            catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException || error is ArgumentException || error is EndOfStreamException) { throw new InvalidDataException("the file is damaged or not a texture", error); }
+            var part = to + ".tmp";
+            try { ImageCodec.SavePngAlpha(image, part); File.Move(part, to, true); }
+            finally { if (File.Exists(part)) File.Delete(part); }
         }
 
         void Mark(Item i)

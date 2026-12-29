@@ -20,6 +20,7 @@
 //   2026-12-26 17:11 UTC  User: no route-specific settings (text).
 //   2026-12-27 02:34 UTC  User: ticks for another track on the left / right of the path as the camera sees it, and the track spacing.
 //   2026-12-27 02:48 UTC  User: Straighten track: End curve radius, shown while it runs.
+//   2026-12-28 23:35 UTC  Apply asks when Smooth angle goes over the ruling grade.
 
 using System;
 using System.Drawing;
@@ -148,7 +149,7 @@ namespace ORE
                 SpikeTool.Profile = ProfileValue();
                 SpikeTool.Spacing = (float)SpacingBox.Value;
                 SpikeTool.SideOffset = (float)OffsetBox.Value;
-                SpikeTool.StopRequested = true;
+                SpikeTool.RequestApply();
                 EditorLayout.TakeFocusBack();
             });
             CancelButton = Make("Cancel", "Leave without building", (s, e) =>

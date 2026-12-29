@@ -43,6 +43,8 @@
 //   2026-12-26 20:38 UTC  The log says what the launcher found: window shown, content folder, what is missing, routes, errors that were
 //                         passed over before (testers' logs ended at "Launcher: opening").
 //   2026-12-28 06:36  User: Shape viewer button (ORE-ShapeViewer.exe).
+//   2026-12-28 16:00 UTC  User: only folders a route can't do without are asked for and keep Open Route off; others are named in the status line.
+//   2026-12-28 21:59 UTC  Open Route asks when another ORE has the route (RouteLockQuestion).
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -307,9 +309,11 @@ namespace ORE
         void LogState(string path, List<ContentFolder.ContentCheck> checks)
         {
             var missing = checks.Where(c => !c.Exists).Select(c => c.RelativePath).ToList();
+            var usual = ContentFolder.MissingUsual(path);
             var state = string.IsNullOrWhiteSpace(path) ? "no content folder chosen"
                 : !Directory.Exists(path) ? "content folder " + path + " does not exist"
-                : "content folder " + path + ", " + RouteCombo.Items.Count + " route(s), " + (missing.Count == 0 ? "nothing missing" : "missing: " + string.Join(", ", missing) + " (Open Route stays off)");
+                : "content folder " + path + ", " + RouteCombo.Items.Count + " route(s), " + (missing.Count == 0 ? "nothing missing" : "missing: " + string.Join(", ", missing) + " (Open Route stays off)")
+                    + (usual.Count == 0 ? "" : "; not there, not needed to open a route: " + string.Join(", ", usual));
             if (state == lastState) return;
             lastState = state;
             OreLog.Step("Launcher: " + state);
@@ -349,6 +353,8 @@ namespace ORE
                 StatusLabel.Text = missing == 1 ? "1 required folder or file is missing." : $"{missing} required folders or files are missing.";
             else
                 StatusLabel.Text = RouteCombo.Items.Count == 1 ? "Content folder OK. 1 route found." : $"Content folder OK. {RouteCombo.Items.Count} routes found.";
+            var usual = missing == 0 ? ContentFolder.MissingUsual(path) : new List<string>();
+            if (usual.Count > 0) StatusLabel.Text += " No " + string.Join(", ", usual) + " folder.";
 
             LogState(path, checks);
             UpdateOpenButton();
@@ -691,6 +697,8 @@ namespace ORE
                 TimeCombo.Focus();
                 return;
             }
+
+            if (!RouteLockQuestion.Open(this, route.Path, ReadOnlyBox.Checked)) return;
 
             var path = StartPath;
             var location = StartLocation;

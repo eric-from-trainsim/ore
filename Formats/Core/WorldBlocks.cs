@@ -14,6 +14,7 @@
 //                         [JNodePosn for junction shapes, with the tile], CollideFlags 39, FileName, StaticFlags 00200180,
 //                         Position, QDirection, VDbId).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-29 02:37 UTC  Forests without an area or number of trees of their own get those of the Forest tab (ForestArea, ForestTrees).
 
 using System;
 using System.Globalization;
@@ -53,6 +54,9 @@ namespace ORE.Formats
             s = s ?? "";
             return s.IndexOfAny(new[] { ' ', '\t', '(', ')', '"' }) >= 0 ? "\"" + s.Replace("\"", "'") + "\"" : s;
         }
+
+        /// <summary>Area in metres and number of trees of a new forest whose entry names none.</summary>
+        public static volatile string ForestArea = "50 50", ForestTrees = "50";
 
         static string Extra(LibraryEntry e, string name, string fallback)
         {
@@ -107,8 +111,8 @@ namespace ORE.Formats
                     sb.Append("\t\tUiD ( ").Append(uid.ToString(Inv)).Append(" )\r\n");
                     sb.Append("\t\tTreeTexture ( ").Append(Q(fileName)).Append(" )\r\n");
                     sb.Append("\t\tScaleRange ( ").Append(Extra(entry, "ScaleRange", "1 1")).Append(" )\r\n");
-                    sb.Append("\t\tArea ( ").Append(Extra(entry, "Area", "50 50")).Append(" )\r\n");
-                    sb.Append("\t\tPopulation ( ").Append(Extra(entry, "Population", "50")).Append(" )\r\n");
+                    sb.Append("\t\tArea ( ").Append(Extra(entry, "Area", ForestArea)).Append(" )\r\n");
+                    sb.Append("\t\tPopulation ( ").Append(Extra(entry, "Population", ForestTrees)).Append(" )\r\n");
                     sb.Append("\t\tTreeSize ( ").Append(Extra(entry, "TreeSize", "8 10")).Append(" )\r\n");
                     sb.Append("\t\tStaticFlags ( ").Append(flags).Append(" )\r\n");
                     sb.Append("\t\tPosition ( 0 0 0 )\r\n");

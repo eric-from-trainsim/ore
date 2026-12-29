@@ -7,6 +7,7 @@
 //                         shape in a track piece's place (G14), one grade over a run with the following track carried (G15).
 //   2026-12-23 11:34 UTC  T6 (user): lengths follow Settings > General > Use imperial units (Units, UnitBox).
 //   2026-12-27 02:48 UTC  User: starting and ending elevation for the grade of a run (RiseTo, lift).
+//   2026-12-28 23:29 UTC  PlanProfile and GroundOrNaN: track that follows the terrain, Smooth angle with fixed pieces.
 
 using System;
 using System.Collections.Generic;
@@ -214,6 +215,17 @@ namespace Orts.Viewer3D
 
         public GradeRun PlanGradeRun(IList<TrackPiece> run, PieceEnd fixedEnd, float rise, bool carry, float lift = 0) => GradeRun.Plan(run, fixedEnd, rise, carry, PiecesIn, TdbSession.Catalog, lift: lift);
         public float? RiseTo(IList<TrackPiece> run, PieceEnd fixedEnd, float lift, float height, out string problem) => GradeRun.RiseTo(run, fixedEnd, lift, height, TdbSession.Catalog, out problem);
+
+        /// <summary>A new height profile for a run that keeps its pieces: along the terrain, or its own heights eased.</summary>
+        public ProfileRun PlanProfile(IList<TrackPiece> run, ProfileRun.Options options) => ProfileRun.Make(run, options, PiecesIn, TdbSession.Catalog);
+
+        /// <summary>The ground at a place, NaN where no terrain is loaded.</summary>
+        public float GroundOrNaN(int tileX, int tileZ, float x, float z)
+        {
+            var location = new ORTS.Common.WorldLocation(tileX, tileZ, x, 0, z);
+            location.Normalize();
+            return Viewer.Tiles.GetTile(location.TileX, location.TileZ) == null ? float.NaN : Viewer.Tiles.GetElevation(location);
+        }
 
         /// <summary>Carries out a planned grade: the pieces, their TDB sections and items, and the objects of those items. One undo step.</summary>
         public string ApplyGradeRun(GradeRun plan)

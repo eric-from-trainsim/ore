@@ -65,6 +65,7 @@
 //   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
 //   2026-12-26 01:53 UTC  Ctrl+N selects the next track piece the other way.
 //   2026-12-27 05:09 UTC  EXPERIMENTAL-OSM: a request with a different block for every place (forests from a map file).
+//   2026-12-29 02:37 UTC  User: entries of forests.dat can be placed: class "(forest)", with the size and number of trees of the Forest tab.
 
 using System;
 using System.Collections.Generic;
@@ -119,6 +120,23 @@ namespace ORE
         public static volatile bool AngleSnap;
         public static volatile bool RotateAroundCentre;
 
+        /// <summary>Size (metres) and number of trees of the next forest.</summary>
+        public static float ForestWidth { get; private set; } = 50;
+        public static float ForestDepth { get; private set; } = 50;
+        public static int ForestTrees { get; private set; } = 50;
+
+        public static void SetForest(float width, float depth, int trees)
+        {
+            ForestWidth = Math.Max(1, width); ForestDepth = Math.Max(1, depth); ForestTrees = Math.Max(1, trees);
+            string N(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            WorldBlocks.ForestArea = N(ForestWidth) + " " + N(ForestDepth);
+            WorldBlocks.ForestTrees = ForestTrees.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            // The box under the pointer is made again.
+            if (IsForest(entry)) EntryVersion++;
+        }
+
+        public static bool IsForest(LibraryEntry e) => e != null && e.Kind.Equals("Forest", StringComparison.OrdinalIgnoreCase);
+
         // Auto-placement.
         /// <summary>0 = whole node, 1 = forward from the click, 2 = back from the click.</summary>
         public static volatile int AutoRange = 1;
@@ -155,6 +173,9 @@ namespace ORE
             if (Use("autoPlaceTwoPointRotation")) AutoTwoPoint = s.GetBool("autoPlaceTwoPointRotation", true);
             var target = (s.GetString("autoPlaceTarget", "tracks") ?? "").Trim().ToLowerInvariant();
             if (Use("autoPlaceTarget")) AutoTarget = target.StartsWith("road") ? 1 : target.StartsWith("both") ? 2 : 0;
+            if (Use("forestWidth") || Use("forestDepth") || Use("forestTrees"))
+                SetForest(Use("forestWidth") ? s.GetFloat("forestWidth", 50f) : ForestWidth, Use("forestDepth") ? s.GetFloat("forestDepth", 50f) : ForestDepth,
+                    Use("forestTrees") ? s.GetInt("forestTrees", 50) : ForestTrees);
             LoadTrackDefaults(changed);
         }
 
@@ -175,6 +196,8 @@ namespace ORE
                 }
                 MstsReferenceStore.AddDynamicEntries(library);
                 Orts.Viewer3D.TrackItemLibrary.AddEntries(library, routePath);
+                try { ForestTypes.AddTo(library, routePath); }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { library.Problems.Add("forests.dat not read: " + error.Message); }
                 Library = library;
                 foreach (var problem in Library.Problems)
                     Trace.TraceWarning("ORE library: {0}", problem);
@@ -223,6 +246,17 @@ namespace ORE
             SaveLists();
             Changed?.Invoke();
             return added;
+        }
+
+        /// <summary>The library entry a placed object can be made from; a forest is known by its tree picture and tree size.</summary>
+        public static LibraryEntry EntryFor(Orts.Formats.Msts.WorldObject source)
+        {
+            if (!(source is Orts.Formats.Msts.ForestObj forest)) return EntryForFile(source?.FileName);
+            if (Library == null || string.IsNullOrEmpty(forest.TreeTexture)) return null;
+            var known = Library.Entries.Where(e => IsForest(e) && e.Filename.Equals(forest.TreeTexture, StringComparison.OrdinalIgnoreCase)).ToList();
+            string N(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            var size = forest.treeSize == null ? "" : N(forest.treeSize.Width) + " " + N(forest.treeSize.Height);
+            return known.FirstOrDefault(e => e.Extra.TryGetValue("TreeSize", out var t) && t == size) ?? known.FirstOrDefault();
         }
 
         /// <summary>The library entry for a placed object's file name (for "Add to favorites" on an object).</summary>

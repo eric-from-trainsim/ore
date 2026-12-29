@@ -79,6 +79,8 @@
 //   2026-12-26 15:31 UTC  User: exact overlaps may be decorative and are left out without a report row; roads too.
 //   2026-12-26 15:45 UTC  User: overlaps are listed as information, in the rebuild report and in Check TDB.
 //   2026-12-26 15:54 UTC  User: smoothing of small gaps (trackSmoothJoints, trackSmoothGap).
+//   2026-12-28 17:26 UTC  Check, RebuildAll, RebuildPending and Fix tell their part of the work (WorkProgress).
+//   2026-12-28 17:45 UTC  Check lists a folder with track profiles under a wrong name (ProfileFolder).
 
 using System;
 using System.Collections.Generic;
@@ -837,6 +839,7 @@ namespace Orts.Viewer3D
                     var include = PendingPieces.Where(p => Adds(p.Value.State) && p.Value.Piece.IsRoad == road && !KeptOut(p.Key)).Select(p => Current(p.Key, p.Value.Piece)) // EXPERIMENTAL-SPIKESWITCH: KeptOut
                         .Where(p => p != null).Select(p => TrackPieces.Layout(p, Catalog)).ToList();
                     if (exclude.Count == 0 && include.Count == 0) continue;
+                    WorkProgress.Part(road ? 0.5 : 0, road ? 1 : 0.5, road ? "Roads: " : "Track: ");
                     var result = TdbBuilder.Apply(model, Catalog, exclude, include, settings);
                     result.Rows.Insert(0, new TdbReportRow { Kind = road ? "RDB" : "TDB", Text = result.Summary(road ? "Road database" : "Track database"), IsProblem = false });
                     results.Add(result);
@@ -859,7 +862,9 @@ namespace Orts.Viewer3D
             var results = new List<TdbRebuildResult>();
             if (!Ready) return results;
             var problems = new List<string>();
+            WorkProgress.Part(0, 0.32);
             var pieces = TrackPieces.ReadRoute(RoutePath, Catalog, problems, progress);
+            WorkProgress.Step("Waiting for the track database", 1, 1);
             progress?.Invoke("Rebuilding the track database...");
             lock (Lock)
             {
@@ -889,6 +894,7 @@ namespace Orts.Viewer3D
                 foreach (var road in new[] { false, true })
                 {
                     var inDb = road ? InRdb : InTdb;
+                    WorkProgress.Part(road ? 0.34 : 0.32, road ? 0.35 : 0.34, road ? "Roads: " : "Track: ");
                     doubles.AddRange(TrackOverlays.FindDuplicates(
                         pieces.Where(p => p.IsRoad == road && wanted.Contains(p.Key) && !inDb.Contains(p.Key) && !PendingPieces.ContainsKey(p.Key)),
                         pieces.Where(p => p.IsRoad == road && wanted.Contains(p.Key) && inDb.Contains(p.Key)), Catalog));
@@ -899,6 +905,7 @@ namespace Orts.Viewer3D
                     if (model == null) continue;
                     var layouts = pieces.Where(p => p.IsRoad == road && wanted.Contains(p.Key)).Select(p => TrackPieces.Layout(p, Catalog)).ToList();
                     var here = new HashSet<PieceKey>(pieces.Select(p => p.Key));
+                    WorkProgress.Part(road ? 0.96 : 0.35, road ? 1 : 0.96, road ? "Roads: " : "Track: ");
                     var result = TdbBuilder.RebuildAll(model, Catalog, layouts, settings);
                     foreach (var p in problems) result.Add(".w", p);
                     var missing = wanted.Where(k => (road ? InRdb : InTdb).Contains(k) && !here.Contains(k)).ToList();
@@ -923,6 +930,8 @@ namespace Orts.Viewer3D
                 Version++;
                 QueueHistory(new SnapshotAction("TDB rebuild of the whole route", before));
             }
+            WorkProgress.Part(0, 1);
+            WorkProgress.Step("writing the report to the log", 1, 1, results.Sum(x => x.Rows.Count));
             foreach (var r in results)
                 foreach (var row in r.Rows)
                     ORE.OreLog.Step("TDB rebuild: " + row);
@@ -938,7 +947,9 @@ namespace Orts.Viewer3D
             if (!Ready) return list;
             var problems = new List<string>();
             var itemRefs = new List<WorldItemRef>();
+            WorkProgress.Part(0, 0.45);
             var pieces = TrackPieces.ReadRoute(RoutePath, Catalog, problems, progress, itemRefs);
+            WorkProgress.Step("Waiting for the track database", 1, 1);
             progress?.Invoke("Checking the track database...");
             lock (Lock)
             {
@@ -946,9 +957,12 @@ namespace Orts.Viewer3D
                 foreach (var piece in pieces)
                     CheckedPieces[piece.Key] = piece;
                 var excluded = new HashSet<PieceKey>(PendingPieces.Keys);
+                WorkProgress.Part(0.45, 0.52, "Track: ");
                 if (Tdb != null) list.AddRange(TdbCheck.Run(Tdb, Catalog, pieces, Network.SeparateItemTable(false), Settings, "TDB", excluded, itemRefs));
+                WorkProgress.Part(0.52, 0.55, "Roads: ");
                 if (Rdb != null) list.AddRange(TdbCheck.Run(Rdb, Catalog, pieces, Network.SeparateItemTable(true), Settings, "RDB", excluded, itemRefs));
                 // Dynamic track lying on other track: leave it out instead of adding it.
+                WorkProgress.Part(0.55, 1);
                 foreach (var (overlay, under) in TrackOverlays.Find(pieces, Catalog))
                 {
                     var db = overlay.IsRoad ? "RDB" : "TDB";
@@ -969,6 +983,7 @@ namespace Orts.Viewer3D
             }
             foreach (var p in problems)
                 list.Add(new TdbFinding { Database = "", Group = ".w files", Text = p });
+            list.InsertRange(0, ProfileFolder.Check(RoutePath));
             return list.OrderBy(f => f.Info).ToList();
         }
 
@@ -1029,6 +1044,7 @@ namespace Orts.Viewer3D
                     if (model == null) continue;
                     var mine = findings.Where(f => f.Database == db).ToList();
                     if (mine.Count == 0) continue;
+                    WorkProgress.Part(road ? 0.5 : 0, road ? 1 : 0.5, road ? "Roads: " : "Track: ");
                     var result = new TdbRebuildResult();
                     TdbCheck.FlipSections(model, mine.Where(f => f.Fix == TdbFix.FlipSection).SelectMany(f => f.Sections));
                     TdbCheck.DropBadSignalLinks(model, mine.Where(f => f.Fix == TdbFix.DropSignalLinks).SelectMany(f => f.Items));

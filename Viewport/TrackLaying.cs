@@ -63,6 +63,7 @@
 //                         piece was dragged from (TrackSnap.BestPair). Open ends near the camera have their cyan posts while a piece is dragged.
 //   2026-12-27 00:37 UTC  User: X and Shift+X pick the nearest open end in all three dimensions (TrackSnap.NearestPair), not only by horizontal distance.
 //   2026-12-27 13:41 UTC  User: grades as 1 in X; GradeUnits is in GradeUnits.cs now.
+//   2026-12-28 23:35 UTC  RulingGradeRise (user: 1 in 75).
 
 using System;
 using System.Collections.Generic;
@@ -94,6 +95,9 @@ namespace ORE
         public static float OpenEndMarkerRange => Math.Max(10f, EditorSettings.Current.GetFloat("openEndMarkerRange", 500f));
         /// <summary>Largest grade change from the joined section, as rise per metre (setting in the grade unit).</summary>
         public static float MaxGradeChangeRise => Math.Abs(GradeUnits.ToRise(EditorSettings.Current.GetFloat("maxGradeChange", 10f)));
+
+        /// <summary>The steepest grade Smooth angle and Track follows terrain use without asking, as rise per metre (setting: 1 in X).</summary>
+        public static float RulingGradeRise => 1 / Math.Max(1, Math.Abs(EditorSettings.Current.GetFloat("rulingGrade", 75f)));
 
         /// <summary>Settings > Track maxDynTrackSections into DynamicTrackBlocks.MaxSections (empty = no limit, 0).
         /// Returns the limit (0 = none).</summary>

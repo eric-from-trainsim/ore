@@ -462,7 +462,7 @@ namespace ORE
 
         static readonly string[] Points = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
 
-        static string CompassPoint(float headingDegrees)
+        internal static string CompassPoint(float headingDegrees)
         {
             return Points[(int)Math.Round(headingDegrees / 45f) % 8];
         }

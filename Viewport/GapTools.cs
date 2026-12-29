@@ -12,6 +12,9 @@
 //   2026-12-25 22:17 UTC  User: menu items handed out one by one for the regrouped menus.
 //   2026-12-27 02:48 UTC  User: Set grade of selected run asks for a starting and an ending elevation; the grade is the third value.
 //   2026-12-27 13:41 UTC  User: Set grade takes grades as 1 in X.
+//   2026-12-28 17:26 UTC  Reading the whole route (Check route objects, Find object) shows the progress window.
+//   2026-12-28 17:45 UTC  Check route objects lists a folder with track profiles under a wrong name (ProfileFolder).
+//   2026-12-28 23:29 UTC  User: Track follows terrain; Smooth angle keeps fixed track pieces (ProfileRun).
 
 using System;
 using System.Collections.Generic;
@@ -291,6 +294,103 @@ namespace Orts.Viewer3D.Processes
             });
         }
 
+        /// <summary>The selected pieces for a new height profile, or null after telling why not.</summary>
+        List<TrackPiece> ProfilePieces(string title)
+        {
+            if (!TdbReadyFor(title)) return null;
+            var run = Viewer.EditorSelection.SelectedPieces();
+            var problem = SpikeTool.Running ? "a spike path is being edited: Stop or Cancel it first"
+                : run.Count == 0 ? "select the connected track pieces first"
+                : run.Any(p => p.IsRoad) && run.Any(p => !p.IsRoad) ? "select only track or only road"
+                : run.Any(p => TdbSession.KeptOut(p.Key)) ? "some pieces are taken out of the track database (Z); put them back first" : null;
+            if (problem == null) return run;
+            Tell(title + ": " + problem, true);
+            return null;
+        }
+
+        /// <summary>User: when the grade has to be steeper than the limit, ask first.</summary>
+        bool ConfirmOver(string title, bool gradeOver, float grade, bool changeOver, float change, float gradeLimit, float changeLimit)
+        {
+            var text = "The ends of this run can't be met within the limit.";
+            if (gradeOver) text += "\r\n\r\nSteepest grade needed: " + GradeUnits.Say(grade, "0.##") + " (" + GradeUnits.OneInText(grade) + "). Limit: " + GradeUnits.Say(gradeLimit, "0.##") + " (" + GradeUnits.OneInText(gradeLimit) + ").";
+            if (changeOver) text += "\r\n\r\nChange of grade over the run needed: " + GradeUnits.Say(change, "0.##") + ". Limit: " + GradeUnits.Say(changeLimit, "0.##") + ".";
+            text += "\r\n\r\nA longer run would be gentler. Do it anyway?";
+            return AskModal(() => MessageBox.Show(GameForm, text, "ORE - " + title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)) == DialogResult.Yes;
+        }
+
+        /// <summary>Smooth angle on a run with fixed pieces: the pieces stay, each gets a new grade. At once, one undo step.</summary>
+        void SmoothAngleOfPieces()
+        {
+            const string Title = "Smooth angle";
+            var run = ProfilePieces(Title);
+            if (run == null) return;
+            var selection = Viewer.EditorSelection;
+            var limit = PlaceTool.MaxGradeChangeRise;
+            RunGuarded(() =>
+            {
+                var made = selection.PlanProfile(run, new ProfileRun.Options { KeepEnds = true, MaxChange = limit > 0 ? limit : 1, MaxGrade = PlaceTool.RulingGradeRise });
+                if (DebugLog.On) DebugLog.Write("track", "Smooth angle: " + run.Count + " pieces, " + (made.Problem ?? "change " + made.ChangeBefore + " to " + made.Change));
+                if (made.Problem != null) { Tell(Title + ": " + made.Problem, true); return; }
+                if (made.Up < 0.002f && made.Down < 0.002f) { Tell(Title + ": the grades are as even as they can be between these ends", false); return; }
+                if (made.GradeOver && !ConfirmOver(Title, true, made.Steepest, false, 0, PlaceTool.RulingGradeRise, 0)) return;
+                if (TdbSession.Working) { Tell(Title + ": the track database is busy; try again", true); return; }
+                var error = selection.ApplyGradeRun(made.Plan);
+                Tell(error ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "Smooth angle: {0} pieces kept, largest change of grade {1}, was {2}; up to {3:0.00} m up, {4:0.00} m down", made.Count, GradeUnits.Say(made.Change), GradeUnits.Say(made.ChangeBefore), made.Up, made.Down))
+                    + (made.Change > limit + 1e-4f ? ". More than Max grade change: select a longer run" : ""), error != null || made.Change > limit + 1e-4f);
+            });
+        }
+
+        ToolStripMenuItem FollowTerrainItem() => new ToolStripMenuItem("Track follows t&errain...", null, (s, e) => TrackFollowsTerrain()) { ToolTipText = "The selected connected pieces rise and dip with the ground, within a largest change of grade over the whole run, spread over the joints. The pieces stay the pieces they are" };
+
+        void TrackFollowsTerrain()
+        {
+            const string Title = "Track follows terrain";
+            var run = ProfilePieces(Title);
+            if (run == null) return;
+            var selection = Viewer.EditorSelection;
+            RunGuarded(() =>
+            {
+                using (var form = new GapDialog("track follows terrain", "Apply"))
+                {
+                    var settings = EditorSettings.Current;
+                    var change = form.Row(new Label { Text = "Largest change of grade over the run (" + GradeUnits.Label + ")" }, new GradeBox());
+                    var steepest = form.Row(new Label { Text = "Steepest grade (" + GradeUnits.Label + ")" }, new GradeBox());
+                    change.Rise = settings.GetFloat("trackTerrainMaxChange", 1.5f) / 100;
+                    steepest.Rise = PlaceTool.RulingGradeRise;
+                    var above = form.Row(UnitBox.Follow(new Label { Text = "Track above the ground (m)" }), new UnitBox { Minimum = -100, Maximum = 100, DecimalPlaces = 2, Increment = 0.1m, Width = 100, Value = (decimal)Math.Round(TerrainSession.CutFill.Ballast, 2) });
+                    var keep = form.Wide(new CheckBox { Text = "An end that is not joined to other track stays at its height too", AutoSize = true });
+                    var result = form.Note("");
+                    result.MinimumSize = new Size(440, 95);
+                    form.Note("The change of grade is counted from the steepest climb to the steepest fall, over a crest or through a valley, and spread over the joints. An end joined to other track always stays, and its grade counts too. Moves the track, its database lines, and the signals, posts, platforms and other items on it. Roads, scenery and terrain stay: use Cut and fill to track afterwards.");
+                    ProfileRun made = null;
+                    void Preview()
+                    {
+                        float most = Math.Abs(change.Rise), steep = Math.Abs(steepest.Rise);
+                        made = most < 1e-5f || steep < 1e-5f ? new ProfileRun { Problem = "type a change of grade and a steepest grade above zero" }
+                            : selection.PlanProfile(run, new ProfileRun.Options { Ground = selection.GroundOrNaN, Above = (float)above.Value, MaxWhole = most, MaxGrade = steep, KeepEnds = keep.Checked });
+                        form.Ok.Enabled = made.Problem == null;
+                        result.ForeColor = made.Problem != null || made.GradeOver || made.ChangeOver ? Color.Firebrick : SystemColors.ControlText;
+                        result.Text = Units.Say(made.Problem) ?? Units.Say(string.Format(CultureInfo.InvariantCulture, "{0} pieces over {1:0} m; {2}.\r\nChange of grade over the whole run {3}, at one joint {9} at most. Steepest grade {4}.{10}\r\nThe track moves up to {5:0.0} m up and {6:0.0} m down.\r\nLeft for cut and fill: up to {7:0.0} m of bank and {8:0.0} m of cutting.", made.Count, made.Length,
+                            made.FixedEnds == 2 ? "both ends stay" : made.FixedEnds == 1 ? "one end stays, the other follows the ground" : "both ends follow the ground", GradeUnits.Say(made.Whole, "0.##"), GradeUnits.Say(made.Steepest, "0.##"), made.Up, made.Down, made.Over, made.Under, GradeUnits.Say(made.Change, "0.##"), made.GradeOver || made.ChangeOver ? " Over the limit: the ends can't be met within it." : ""));
+                    }
+                    change.ValueChanged += (s, e) => Preview();
+                    steepest.ValueChanged += (s, e) => Preview();
+                    above.ValueChanged += (s, e) => Preview();
+                    keep.CheckedChanged += (s, e) => Preview();
+                    Preview();
+                    if (form.Ask(GameForm) != DialogResult.OK) return;
+                    // A typed number that has not left its box yet: reading the values takes it in.
+                    _ = change.Value + steepest.Value + above.Value;
+                    if (DebugLog.On) DebugLog.Write("track", "Track follows terrain: " + run.Count + " pieces, " + (made.Problem ?? "change " + made.Whole + ", steepest " + made.Steepest));
+                    if (made.Problem != null) { Tell(Title + ": " + made.Problem, true); return; }
+                    if ((made.GradeOver || made.ChangeOver) && !ConfirmOver(Title, made.GradeOver, made.Steepest, made.ChangeOver, made.Whole, Math.Abs(steepest.Rise), Math.Abs(change.Rise))) return;
+                    if (TdbSession.Working) { Tell(Title + ": the track database is busy; try again", true); return; }
+                    var error = selection.ApplyGradeRun(made.Plan);
+                    Tell(error ?? made.Count + " pieces follow the terrain, change of grade over the run " + GradeUnits.Say(made.Whole, "0.##") + ". Cut and fill to track shapes the ground to them", error != null);
+                }
+            });
+        }
+
         // ------------------------------------------------------------------ G13
 
         void RestoreBackup()
@@ -428,12 +528,14 @@ namespace Orts.Viewer3D.Processes
             if (ScanRunning) { Tell(what + ": the route is already being read", true); return false; }
             ScanRunning = true;
             Tell(what + ": reading the route...", false);
+            var bar = TdbProgressWindow.Begin(GameForm, "ORE - " + char.ToLowerInvariant(what[0]) + what.Substring(1));
             Task.Run(() =>
             {
                 T result = null;
-                try { result = work(); }
+                try { using (bar.Progress.Follow()) result = work(); }
                 catch (Exception error) { OreLog.Step(what + " failed: " + error); }
                 ScanRunning = false;
+                bar.End();
                 try
                 {
                     GameForm.BeginInvoke((Action)(() =>
@@ -464,7 +566,8 @@ namespace Orts.Viewer3D.Processes
                 var problems = new List<string>();
                 void Progress(string text) => OreLog.Step("Check route objects: " + text);
                 var objects = RouteScan.Read(routePath, problems, Progress);
-                var findings = new List<TdbFinding>();
+                WorkProgress.Step("Checking the objects", 1, 1);
+                var findings = ProfileFolder.Check(routePath);
                 findings.AddRange(RouteScan.Crowded(objects));
                 findings.AddRange(RouteScan.Doubles(objects));
                 var terrain = ORE.TerrainSession.Store ?? new ORE.Terrain.MstsTerrainStore(routePath);

@@ -71,6 +71,7 @@
 //                         curve of EndRadius at each end (SplinePath.Straighten).
 //   2026-12-27 02:57 UTC  User: consecutive spike paths edited as one (JoinedPaths, BeginEditJoined): one path after Apply, its line unchanged where no spike was
 //                         changed (the spike at a joint keeps its direction).
+//   2026-12-28 23:35 UTC  Smooth angle keeps to the ruling grade and asks before it goes over it.
 
 using System;
 using System.Collections.Generic;
@@ -205,6 +206,18 @@ namespace ORE
 
         public static event Action Changed;
         public static void NotifyChanged() => Changed?.Invoke();
+
+        /// <summary>The steepest grade of the path in the preview.</summary>
+        public static volatile float Steepest;
+        /// <summary>Asks about a grade over the limit (its rise); set by the editor window.</summary>
+        public static Func<float, bool> ConfirmSteep;
+
+        /// <summary>UI thread: Apply. Smooth angle asks before it goes over the ruling grade (user).</summary>
+        public static void RequestApply()
+        {
+            if (Mode == SpikeMode.SmoothAngle && Steepest > PlaceTool.RulingGradeRise + 1e-5f && ConfirmSteep?.Invoke(Steepest) == false) return;
+            StopRequested = true;
+        }
 
         public static float StepLength => Math.Max(0.5f, EditorSettings.Current.GetFloat("splineStepLength", 5f));
         public static float MaxTurnChangeDeg => Math.Max(0.01f, EditorSettings.Current.GetFloat("splineMaxCurvatureChange", 1f));
@@ -969,7 +982,7 @@ namespace Orts.Viewer3D
             var maxTurn = SpikeTool.Mode == SpikeMode.SmoothAngle ? MathHelper.Pi : MathHelper.ToRadians(SpikeTool.MaxTurnChangeDeg);
             // User 2026-12-18: Smooth made a different curve (March chased the line and lagged under the curvature cap).
             // SmoothRun follows the line's own curvature, eased without lag, and lands exactly on the fixed end.
-            run = SplinePath.SmoothRun(start, dense, SpikeTool.StepLength, maxTurn, SpikeTool.Mode != SpikeMode.SmoothAngle, PlaceTool.MaxGradeChangeRise, 5, fixedEnd, startRise);
+            run = SplinePath.SmoothRun(start, dense, SpikeTool.StepLength, maxTurn, SpikeTool.Mode != SpikeMode.SmoothAngle, PlaceTool.MaxGradeChangeRise, 5, fixedEnd, startRise, SpikeTool.Mode == SpikeMode.SmoothAngle ? PlaceTool.RulingGradeRise * 0.999f : 0);
             }
             plan.Run = run;
             plan.StartPose = start;
@@ -1011,6 +1024,9 @@ namespace Orts.Viewer3D
                 plan.Warnings.Add(string.Format(CultureInfo.InvariantCulture, "tightest radius {0:0} m is under the {1:0} m minimum (allowed)", run.MinRadius, SpikeTool.MinRadius));
             if (run.MaxGradeChange > PlaceTool.MaxGradeChangeRise + 1e-5f)
                 plan.Warnings.Add("grade changes more than the limit (allowed)");
+            var steepest = run.Steps.Max(x => Math.Abs(x.Rise));
+            if (SpikeTool.Mode == SpikeMode.SmoothAngle && steepest > PlaceTool.RulingGradeRise + 1e-5f)
+                plan.Warnings.Add("steepest grade " + GradeUnits.Say(steepest) + ", over the ruling grade of " + GradeUnits.Say(PlaceTool.RulingGradeRise));
             if (SpikeTool.Mode != SpikeMode.Path && !straight && run.LineLength > 1 && run.Length > run.LineLength * 1.3f)
                 plan.Warnings.Add("the curvature limit makes the track wander off the spikes: add spikes or raise Settings > Track > curvature change");
             if (fixedEnd.HasValue && (run.EndErrorM > 0.05f || run.EndErrorDeg > 0.5f))
@@ -1104,6 +1120,7 @@ namespace Orts.Viewer3D
                 try
                 {
                     SpikePreview = PlanSpikes(spikes, start, end);
+                    SpikeTool.Steepest = SpikePreview.Run?.Steps.Select(x => Math.Abs(x.Rise)).DefaultIfEmpty(0).Max() ?? 0;
                 }
                 catch (Exception error)
                 {

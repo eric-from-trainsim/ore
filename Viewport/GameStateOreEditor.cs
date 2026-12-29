@@ -217,6 +217,10 @@
 //   2026-12-27 20:12 UTC  The pointer's last place over the 3D view is kept every frame.
 //   2026-12-28 04:42 UTC  User: Tools > Shape viewer (ShapeViewerWindow.cs).
 //   2026-12-28 04:54 UTC  Tools > Unused and missing files (RouteCleanupWindow.cs).
+//   2026-12-28 17:26 UTC  User: Check TDB, Rebuild TDB and the rebuild at a save show a window with a progress bar (TdbProgressWindow).
+//   2026-12-28 21:59 UTC  Editing lock: checked before each save, title and message when another ORE takes the route or gives it back.
+//   2026-12-28 23:29 UTC  User: Track follows terrain in Tools and right-click > Track; Smooth angle keeps fixed pieces.
+//   2026-12-29 02:37 UTC  A selected forest finds its entry of forests.dat (favorites, place another).
 
 using System;
 using System.Collections.Generic;
@@ -637,7 +641,7 @@ namespace Orts.Viewer3D.Processes
             file.DropDownOpening += (s, e) =>
             {
                 var count = UnsavedCount;
-                save.Text = ORE.Formats.RouteAccess.ReadOnly ? "&Save (route is read-only)" : count > 0 ? "&Save (" + count + " unsaved)" : "&Save";
+                save.Text = ORE.Formats.RouteAccess.ReadOnly && !ORE.Formats.RouteLock.Lost ? "&Save (route is read-only)" : count > 0 ? "&Save (" + count + " unsaved)" : "&Save";
             };
             var edit = new System.Windows.Forms.ToolStripMenuItem("&Edit");
             var undo = new System.Windows.Forms.ToolStripMenuItem("&Undo", null, (s, e) => Undo()); ORE.EditorKeys.Bind(undo, "EditUndo");
@@ -951,7 +955,7 @@ namespace Orts.Viewer3D.Processes
             Group(checkTdb, CheckObjectsItem(), turntables, roundTrip, unusedFiles);
             Group(rebuild, trackEdits.Grade);
             SpikeMenuItems.Add(spike);
-            Group(spike, trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Straighten); // spike path and dynamic track together
+            Group(spike, trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.FollowTerrain, trackEdits.Straighten); // spike path and dynamic track together
             Group(autoSignals, gantry, consist);
             Group(shiftTile, createTile, grid, repair, restoreHoles);
             Group(trackEdits.CutFill, trackEdits.ToTrack, heights, imagery);
@@ -1021,15 +1025,16 @@ namespace Orts.Viewer3D.Processes
         }
 
         /// <summary>The commands for the selected track, for Tools and for right-click > Track (a menu item can only be in one menu).</summary>
-        (System.Windows.Forms.ToolStripMenuItem SmoothCurve, System.Windows.Forms.ToolStripMenuItem SmoothAngle, System.Windows.Forms.ToolStripMenuItem Straighten, System.Windows.Forms.ToolStripMenuItem Grade, System.Windows.Forms.ToolStripMenuItem CutFill, System.Windows.Forms.ToolStripMenuItem ToTrack) TrackEditItems()
+        (System.Windows.Forms.ToolStripMenuItem SmoothCurve, System.Windows.Forms.ToolStripMenuItem SmoothAngle, System.Windows.Forms.ToolStripMenuItem FollowTerrain, System.Windows.Forms.ToolStripMenuItem Straighten, System.Windows.Forms.ToolStripMenuItem Grade, System.Windows.Forms.ToolStripMenuItem CutFill, System.Windows.Forms.ToolStripMenuItem ToTrack) TrackEditItems()
         {
             var smoothCurve = new System.Windows.Forms.ToolStripMenuItem("Smooth &curve", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothCurve))
             {
                 ToolTipText = "Turn the selected connected run of track or dynamic track into small dynamic track sections with eased curvature (ends kept); locked pieces are taken out of the TDB (Z) in the same undo step"
             };
+            ORE.SpikeTool.ConfirmSteep = rise => ConfirmOver("Smooth angle", true, rise, false, 0, ORE.PlaceTool.RulingGradeRise, 0);
             var smoothAngle = new System.Windows.Forms.ToolStripMenuItem("Smooth &angle", null, (s, e) => SmoothSelected(ORE.SpikeMode.SmoothAngle))
             {
-                ToolTipText = "As Smooth curve, easing the grade only (stepped grade within the grade change limit)"
+                ToolTipText = "Ease the grade of the selected connected run between its two ends. Fixed track pieces stay the pieces they are and get new grades at once; a run of dynamic track only becomes a spike path, as with Smooth curve"
             };
             var straighten = new System.Windows.Forms.ToolStripMenuItem("St&raighten track", null, (s, e) => SmoothSelected(ORE.SpikeMode.Straighten))
             {
@@ -1045,7 +1050,7 @@ namespace Orts.Viewer3D.Processes
                 ToolTipText = "Only the formation under the selected track, at once. Preview is on the Terrain pane, Height tab"
             };
             ORE.EditorKeys.Bind(toTrack, "TerrainToTrack", textOnly: true);
-            return (smoothCurve, smoothAngle, straighten, GradeItem(), cutFill, toTrack);
+            return (smoothCurve, smoothAngle, FollowTerrainItem(), straighten, GradeItem(), cutFill, toTrack);
         }
 
         void CreateObjectMenu()
@@ -1125,7 +1130,7 @@ namespace Orts.Viewer3D.Processes
             var pick = new System.Windows.Forms.ToolStripMenuItem("Pic&k for placement", null, (s, e) =>
             {
                 var focus = MenuFocus();
-                var entry = focus?.Source != null ? ORE.PlaceTool.EntryForFile(focus.Source.FileName) : null;
+                var entry = focus?.Source != null ? ORE.PlaceTool.EntryFor(focus.Source) : null;
                 if (entry == null)
                 {
                     Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, (focus?.Source?.FileName ?? "This object") + " is not in the route's library (.ref or SHAPES)");
@@ -1187,7 +1192,7 @@ namespace Orts.Viewer3D.Processes
             // User: the spike path's Pause, Stop / Apply and Cancel on the right-click menu while spiking.
             // Other menu items leave a spike path that is being edited (SpikeMenuItems).
             var spikePause = new System.Windows.Forms.ToolStripMenuItem("Spike path: &Pause", null, (s, e) => { ORE.SpikeTool.Paused = !ORE.SpikeTool.Paused; ORE.SpikeTool.NotifyChanged(); });
-            var spikeStop = new System.Windows.Forms.ToolStripMenuItem("Spike path: &Apply", null, (s, e) => ORE.SpikeTool.StopRequested = true) { ToolTipText = "Build the track, road or objects along the spikes (one undo step)" };
+            var spikeStop = new System.Windows.Forms.ToolStripMenuItem("Spike path: &Apply", null, (s, e) => ORE.SpikeTool.RequestApply()) { ToolTipText = "Build the track, road or objects along the spikes (one undo step)" };
             var spikeCancel = new System.Windows.Forms.ToolStripMenuItem("Spike path: &Cancel", null, (s, e) => ORE.SpikeTool.CancelRequested = true) { ToolTipText = "Drop the spikes without building anything" };
             // User: start a spike path from the right-click menu (kind = the one last chosen in the Spike path pane).
             var spikeStart = new System.Windows.Forms.ToolStripMenuItem("Spike path: S&tart", null, (s, e) => Viewer.EditorSelection?.BeginSpikePath(ORE.SpikeTool.Kind))
@@ -1275,7 +1280,7 @@ namespace Orts.Viewer3D.Processes
             {
                 node.SelectNode, node.SelectNext, node.SelectPrevious, node.Profile, new System.Windows.Forms.ToolStripSeparator(),
                 gap.Replace, new System.Windows.Forms.ToolStripSeparator(),
-                trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Straighten, trackEdits.Grade, new System.Windows.Forms.ToolStripSeparator(),
+                trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.FollowTerrain, trackEdits.Straighten, trackEdits.Grade, new System.Windows.Forms.ToolStripSeparator(),
                 trackEdits.CutFill, trackEdits.ToTrack,
             });
             var poseMenu = new System.Windows.Forms.ToolStripMenuItem("Position and r&otation");
@@ -1359,7 +1364,7 @@ namespace Orts.Viewer3D.Processes
                 rotate90.Enabled = anyMovable;
                 var hasPose = focus?.Source?.Position != null && !focus.IsSound;
                 pick.Visible = focus?.Source != null && !focus.IsSound;
-                pick.Enabled = focus?.Source != null && ORE.PlaceTool.EntryForFile(focus.Source.FileName) != null;
+                pick.Enabled = focus?.Source != null && ORE.PlaceTool.EntryFor(focus.Source) != null;
                 copyPosition.Enabled = copyRotation.Enabled = copyBoth.Enabled = hasPose;
                 var clip = ObjectSelection.PoseClip;
                 pastePose.Enabled = (clip.HasPosition || clip.HasRotation) && anyMovable;
@@ -1399,12 +1404,12 @@ namespace Orts.Viewer3D.Processes
                         trackProfile.DropDownItems.Add(item);
                     }
                 }
-                var favoriteEntry = focus?.Source != null ? ORE.PlaceTool.EntryForFile(focus.Source.FileName) : null;
+                var favoriteEntry = focus?.Source != null ? ORE.PlaceTool.EntryFor(focus.Source) : null;
                 favorite.Visible = favoriteEntry != null;
                 favorite.Tag = favoriteEntry;
                 if (favoriteEntry != null)
                     favorite.Text = ORE.PlaceTool.Lists.IsFavorite(favoriteEntry.Key) ? "Remove from &favorites" : "Add to &favorites";
-                foreach (var item in new[] { trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.Straighten, trackEdits.Grade, trackEdits.CutFill, trackEdits.ToTrack })
+                foreach (var item in new[] { trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.FollowTerrain, trackEdits.Straighten, trackEdits.Grade, trackEdits.CutFill, trackEdits.ToTrack })
                     item.Available = selection.AnyTrackSelected;
                 // Last, when every item knows whether it shows.
                 trackMenu.Available = ORE.MenuGroups.Tidy(trackMenu.DropDownItems);
@@ -1606,6 +1611,12 @@ namespace Orts.Viewer3D.Processes
         /// <summary>Tools > Smooth curve / Smooth angle / Straighten track on the selected run.</summary>
         void SmoothSelected(ORE.SpikeMode mode)
         {
+            // Fixed pieces stay fixed pieces (user); only a run that is all dynamic track is laid anew.
+            if (mode == ORE.SpikeMode.SmoothAngle && Viewer.EditorSelection?.SelectedPieces().Any(p => !p.IsDynamic) == true)
+            {
+                SmoothAngleOfPieces();
+                return;
+            }
             var name = mode == ORE.SpikeMode.Straighten ? "Straighten track: " : "Smooth: ";
             var problem = Viewer.EditorSelection?.BeginSmooth(mode) ?? "No selection.";
             if (problem != null)
@@ -1976,7 +1987,7 @@ namespace Orts.Viewer3D.Processes
 
         void ShowTitle()
         {
-            Game.Window.Title = ORE.BuildInfo.Title("Other Route Editor") + " - " + Viewer.Simulator.RouteName + (ORE.Formats.RouteAccess.ReadOnly ? "  [read-only]" : "")
+            Game.Window.Title = ORE.BuildInfo.Title("Other Route Editor") + " - " + Viewer.Simulator.RouteName + (ORE.Formats.RouteAccess.ReadOnly ? "  [read-only" + (ORE.Formats.RouteLock.Holder != null ? ": " + ORE.Formats.RouteLock.Holder.Who + " is editing" : "") + "]" : "")
                 + (Orts.Viewer3D.OsmOverlay.Visible || Orts.Viewer3D.OsmOverlay.Railways ? "  |  Map " + ORE.Imagery.RailwayMap.OsmCredit : "") + (Orts.Viewer3D.OsmOverlay.Railways ? "; " + ORE.Imagery.RailwayMap.Credit : "");
             if (System.Windows.Forms.Control.FromHandle(Game.Window.Handle) is System.Windows.Forms.Form form) form.Text = Game.Window.Title;
         }
@@ -1990,8 +2001,36 @@ namespace Orts.Viewer3D.Processes
             finally { ORE.TileJobs.Hold = held; }
         }
 
+        System.Windows.Forms.Timer LockNews;
+
+        /// <summary>What the editing lock has to say (lost to another ORE, or free again) is found in the background and told here.</summary>
+        void WatchLock()
+        {
+            LockNews = new System.Windows.Forms.Timer { Interval = 1000, Enabled = true };
+            LockNews.Tick += (s, e) =>
+            {
+                var news = ORE.Formats.RouteLock.TakeNews();
+                if (news == null || ExitConfirmed) return;
+                ShowTitle();
+                AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, news, "ORE", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Information));
+            };
+        }
+
+        /// <summary>Before a save: true when the route's lock was lost and is not taken back.</summary>
+        bool LockStop()
+        {
+            ORE.Formats.RouteLock.Check();
+            if (!ORE.Formats.RouteLock.Blocked || !ORE.Formats.RouteLock.Lost) return false;
+            ORE.Formats.RouteLock.TakeNews();
+            var back = false;
+            AskModal(() => { back = ORE.RouteLockQuestion.TakeBack(GameForm, Start.RoutePath); return System.Windows.Forms.DialogResult.OK; });
+            ShowTitle();
+            return !back;
+        }
+
         bool SaveAll(bool offerReopen)
         {
+            if (UnsavedCount > 0 && LockStop()) return false;
             if (ReadOnlyStop()) return false;
             if (UnsavedCount == 0)
             {
@@ -2419,8 +2458,10 @@ namespace Orts.Viewer3D.Processes
                 Exception failure = null;
                 RunGuarded(() =>
                 {
-                    try { results = TdbSession.RebuildPending(); }
+                    TdbSession.Working = true;
+                    try { TdbProgressWindow.Run(GameForm, "ORE - rebuild track database", () => results = TdbSession.RebuildPending()); }
                     catch (Exception error) { failure = error; }
+                    finally { TdbSession.Working = false; }
                 });
                 if (failure != null)
                 {
@@ -2494,15 +2535,23 @@ namespace Orts.Viewer3D.Processes
                 return false;
             TdbSession.Working = true;
             Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, "Track database check running...");
+            var bar = TdbProgressWindow.Begin(GameForm, "ORE - check track database");
             System.Threading.Tasks.Task.Run(() =>
             {
                 List<ORE.TrackDb.TdbFinding> findings = null;
                 try
                 {
-                    findings = TdbSession.Check(message => ORE.OreLog.Step("Check TDB: " + message));
-                    ORE.OreLog.Step("Check TDB: " + findings.Count(f => !f.Info) + " finding(s), " + findings.Count(f => f.Info) + " overlap(s) for information");
-                    foreach (var finding in findings)
-                        ORE.OreLog.Step("Check TDB: " + finding);
+                    using (bar.Progress.Follow())
+                    {
+                        findings = TdbSession.Check(message => ORE.OreLog.Step("Check TDB: " + message));
+                        ORE.OreLog.Step("Check TDB: " + findings.Count(f => !f.Info) + " finding(s), " + findings.Count(f => f.Info) + " overlap(s) for information");
+                        ORE.TrackDb.WorkProgress.Step("writing the findings to the log", 1, 1, findings.Count);
+                        foreach (var finding in findings)
+                        {
+                            ORE.TrackDb.WorkProgress.Next();
+                            ORE.OreLog.Step("Check TDB: " + finding);
+                        }
+                    }
                 }
                 catch (Exception error)
                 {
@@ -2511,6 +2560,7 @@ namespace Orts.Viewer3D.Processes
                 finally
                 {
                     TdbSession.Working = false;
+                    bar.End();
                 }
                 try
                 {
@@ -2562,13 +2612,15 @@ namespace Orts.Viewer3D.Processes
             var whole = choice == 2;
             TdbSession.Working = true;
             Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, whole ? "Rebuilding the whole track database from the .w files..." : "Rebuilding the track database around the toggled pieces...");
+            var bar = TdbProgressWindow.Begin(GameForm, "ORE - rebuild track database");
             System.Threading.Tasks.Task.Run(() =>
             {
                 List<ORE.TrackDb.TdbRebuildResult> results = null;
                 Exception failure = null;
                 try
                 {
-                    results = whole ? TdbSession.RebuildAll(message => ORE.OreLog.Step("Rebuild TDB: " + message)) : TdbSession.RebuildPending();
+                    using (bar.Progress.Follow())
+                        results = whole ? TdbSession.RebuildAll(message => ORE.OreLog.Step("Rebuild TDB: " + message)) : TdbSession.RebuildPending();
                 }
                 catch (Exception error)
                 {
@@ -2578,6 +2630,7 @@ namespace Orts.Viewer3D.Processes
                 finally
                 {
                     TdbSession.Working = false;
+                    bar.End();
                 }
                 try
                 {
@@ -2930,7 +2983,7 @@ namespace Orts.Viewer3D.Processes
             var count = UnsavedCount;
             if (count > 0)
             {
-                if (ORE.Formats.RouteAccess.ReadOnly)
+                if (ORE.Formats.RouteAccess.ReadOnly && !ORE.Formats.RouteLock.Lost)
                 {
                     var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, string.Format("This route is open read-only. Leave and drop {0} change(s) made in the view?", count), "ORE",
                         System.Windows.Forms.MessageBoxButtons.OKCancel, System.Windows.Forms.MessageBoxIcon.Question));
@@ -3055,8 +3108,9 @@ namespace Orts.Viewer3D.Processes
                 ORE.DebugLog.Chosen += MenuItemChosen;
                 ORE.DebugLog.Refresh(); // the route may have its own value
                 CreatePlacementPanel();
-                ToolIcons = new ORE.ToolIconBar(GameForm, ChooseTool, RunCommand, () => ORE.Formats.RouteAccess.ReadOnly ? 0 : UnsavedCount) { Visible = ToolIconsItem.Checked };
-                SaveReminder = new ORE.SaveReminderBar(GameForm, () => ORE.Formats.RouteAccess.ReadOnly ? 0 : UnsavedCount, () => Save());
+                ToolIcons = new ORE.ToolIconBar(GameForm, ChooseTool, RunCommand, () => ORE.Formats.RouteAccess.ReadOnly && !ORE.Formats.RouteLock.Lost ? 0 : UnsavedCount) { Visible = ToolIconsItem.Checked };
+                SaveReminder = new ORE.SaveReminderBar(GameForm, () => ORE.Formats.RouteAccess.ReadOnly && !ORE.Formats.RouteLock.Lost ? 0 : UnsavedCount, () => Save());
+                WatchLock();
                 // After the reminder: the bar added last is the lowest, so the reminder opens above the status bar.
                 StatusBar = new ORE.PointerBar(GameForm, Viewer) { Visible = StatusBarItem.Checked };
                 StartBackupCleanup(30);
@@ -3273,6 +3327,7 @@ namespace Orts.Viewer3D.Processes
         internal override void Dispose()
         {
             ORE.DebugLog.Chosen -= MenuItemChosen;
+            LockNews?.Dispose();
             // Owned windows normally close with the 3D window; this covers leaving the state any other way.
             try
             {

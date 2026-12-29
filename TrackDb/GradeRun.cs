@@ -45,7 +45,7 @@ namespace ORE.TrackDb
 
         const float Joint = 0.25f;
 
-        static TrackPiece Copy(TrackPiece p, Vector3 position, Quaternion rotation)
+        internal static TrackPiece Copy(TrackPiece p, Vector3 position, Quaternion rotation)
         {
             var c = new TrackPiece { Key = p.Key, WFile = p.WFile, FileName = p.FileName, ShapeIndex = p.ShapeIndex, IsDynamic = p.IsDynamic, IsRoad = p.IsRoad, Position = position, Rotation = rotation };
             c.DynamicSections.AddRange(p.DynamicSections);

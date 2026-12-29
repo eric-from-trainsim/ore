@@ -25,6 +25,8 @@
 //   2026-12-26 00:44 UTC  "Tick all" leaves out findings that are only fixed by hand (lines of deleted roads).
 //   2026-12-26 02:17 UTC  "Tick all" ticks every finding with a fix again.
 //   2026-12-26 15:45 UTC  User: overlaps are information: last in the list, gray, not counted as problems, left alone by "Tick all fixes".
+//   2026-12-28 17:26 UTC  Fixes and approved joins show the progress window.
+//   2026-12-28 17:45 UTC  Fix ticked renames a folder with track profiles (ProfileFolder).
 
 using System;
 using System.Collections.Generic;
@@ -202,6 +204,22 @@ namespace Orts.Viewer3D
                     return;
                 }
             }
+            // The folder is renamed at once: no step for Undo, nothing for Ctrl+S.
+            var folderRows = ticked.Where(f => f.Fix == TdbFix.RenameProfiles).ToList();
+            var folderTold = "";
+            if (folderRows.Count > 0)
+            {
+                var why = ProfileFolder.Rename(Viewer.Simulator.RoutePath);
+                folderTold = why == null ? "Folder renamed to " + ProfileFolder.RightName + "; File > Reopen shows the track with it. " : "Folder not renamed: " + why + ". ";
+                ORE.OreLog.Step("Track profile folder: " + folderTold);
+                ticked = ticked.Except(folderRows).ToList();
+                if (why == null) Findings = Findings.Except(folderRows).ToList();
+                if (ticked.Count == 0)
+                {
+                    ShowFindings(folderTold);
+                    return;
+                }
+            }
             // .w objects are edited on this (the 3D window's) thread; the rest goes to the database in the background.
             var objectRows = ticked.Where(f => f.Fix == TdbFix.DeleteObjects).ToList();
             var objectsDeleted = 0;
@@ -215,26 +233,29 @@ namespace Orts.Viewer3D
                     Guarded(() =>
                     {
                         Findings = Findings.Except(objectRows).ToList();
-                        ShowFindings(objectsDeleted + " object(s) deleted (Edit > Undo takes them back; Ctrl+S saves). ");
+                        ShowFindings(folderTold + objectsDeleted + " object(s) deleted (Edit > Undo takes them back; Ctrl+S saves). ");
                     });
                     return;
                 }
             }
             FixButton.Enabled = false;
             Status.Text = "Fixing...";
+            var bar = TdbProgressWindow.Begin(this, "ORE - track database fixes");
             System.Threading.Tasks.Task.Run(() =>
             {
                 List<TdbRebuildResult> results = null;
                 string error = null;
                 try
                 {
-                    results = TdbSession.Fix(ticked, null);
+                    using (bar.Progress.Follow())
+                        results = TdbSession.Fix(ticked, null);
                 }
                 catch (Exception e)
                 {
                     error = e.Message;
                     ORE.OreLog.Step("Check TDB fix failed: " + e);
                 }
+                bar.End();
                 try
                 {
                     BeginInvoke((Action)(() =>
@@ -251,7 +272,7 @@ namespace Orts.Viewer3D
                         Guarded(() =>
                         {
                             Findings = Findings.Except(ticked).Except(objectRows).ToList();
-                            ShowFindings(ticked.Count + " fix(es) applied" + (objectsDeleted > 0 ? ", " + objectsDeleted + " object(s) deleted" : "")
+                            ShowFindings(folderTold + ticked.Count + " fix(es) applied" + (objectsDeleted > 0 ? ", " + objectsDeleted + " object(s) deleted" : "")
                                 + " (Edit > Undo takes them back; Ctrl+S saves). ");
                             if (results.Any(r => r.Rows.Any(row => row.IsProblem)))
                                 TdbReportWindow.ShowReport(Owner, Viewer, "ORE - track database fixes", results);
@@ -390,13 +411,14 @@ namespace Orts.Viewer3D
             status.Text = "Joining...";
             TdbSession.Working = true;
             var owner = Owner;
+            var bar = TdbProgressWindow.Begin(this, "ORE - approved joins");
             System.Threading.Tasks.Task.Run(() =>
             {
                 List<TdbRebuildResult> results = null;
                 string error = null;
-                try { results = TdbSession.ApproveJoins(keys); }
+                try { using (bar.Progress.Follow()) results = TdbSession.ApproveJoins(keys); }
                 catch (Exception e) { error = e.Message; ORE.OreLog.Step("Approve joins failed: " + e); }
-                finally { TdbSession.Working = false; }
+                finally { TdbSession.Working = false; bar.End(); }
                 try
                 {
                     BeginInvoke((Action)(() =>
@@ -442,7 +464,7 @@ namespace Orts.Viewer3D
                     MaximumSize = new Size(520, 0),
                     Text = "Toggled pieces: rebuild the nodes around the " + pending + " track piece(s) toggled with Z and re-land the items on them. Node numbers elsewhere stay as they are."
                         + Environment.NewLine + Environment.NewLine
-                        + "Whole route: read every .w file and build the track and road databases again again the MSTS way: every track and road piece in the .w files goes in, including pieces missing from them now. Pieces taken out with Z (pending) stay out. Nodes are numbered again; item numbers stay. Items that can't be put back on track stay in the item table, unattached, for you to fix."
+                        + "Whole route: read every .w file and build the track and road databases again the MSTS way: every track and road piece in the .w files goes in, including pieces missing from them now. Pieces taken out with Z (pending) stay out. Nodes are numbered again; item numbers stay. Items that can't be put back on track stay in the item table, unattached, for you to fix."
                         + Environment.NewLine + Environment.NewLine
                         + "Either way: Edit > Undo takes it back, Ctrl+S saves (with .bak backups).",
                 });

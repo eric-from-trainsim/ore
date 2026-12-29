@@ -599,7 +599,11 @@ namespace Orts.Viewer3D
                 }
             }
             else // Using default track profile
+            {
                 Trace.TraceInformation("No track profiles found in TrackProfiles folder, using default track profile.");
+                foreach (var folder in ORE.TrackDb.ProfileFolder.Wrong(Simulator.RoutePath)) // ORE
+                    Trace.TraceWarning("The track profiles in folder {0} are not used, Open Rails reads only TrackProfiles. Tools > Check TDB offers to rename it.", Path.GetFileName(folder));
+            }
 
             World = new World(this, Simulator.ClockTime);
 

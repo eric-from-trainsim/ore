@@ -12,6 +12,7 @@
 //   2026-12-21 04:22 UTC  P4 check: ReadRoute / Read can also collect the .w item objects and their TrItemIds (WorldItemRef, ItemRefOf)
 //                         for Check TDB's "item id missing or placeholder" finding.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-28 17:23 UTC  ReadRoute tells how far it is (WorkProgress).
 
 using System;
 using System.Collections.Generic;
@@ -253,8 +254,10 @@ namespace ORE.TrackDb
                 return list;
             }
             var files = Directory.GetFiles(folder, "w*.w");
+            WorkProgress.Step("Reading the world files", 0, 1, files.Length);
             for (var i = 0; i < files.Length; i++)
             {
+                WorkProgress.At(i);
                 if (i % 100 == 0) progress?.Invoke(string.Format(Inv, "Reading .w files {0} of {1}...", i, files.Length));
                 try
                 {

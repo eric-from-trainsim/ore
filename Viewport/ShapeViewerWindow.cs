@@ -13,6 +13,7 @@
 //   2026-12-28 06:37 UTC  User: a button bar at the bottom with the Open Rails keys of the named parts that move (ShapeViewerKeys.cs).
 //   2026-12-28 06:41 UTC  Started by itself without a content folder, GLOBAL is looked for above the shown file.
 //   2026-12-28 12:40 UTC  User: a Browse... button for the folder instead of the list of places; overhead wire with its height; several files start in one place.
+//   2026-12-29 00:34 UTC  User: Convert to PNG in the Parts list.
 
 using System;
 using System.Collections.Generic;
@@ -212,7 +213,7 @@ namespace ORE
             Split.Panel1.Controls.Add(Keep);
             Split.Panel1.Controls.Add(top);
             Offsets = new OffsetsPane { Dock = DockStyle.Fill };
-            Parts = new PartsPane(View3D) { Dock = DockStyle.Fill };
+            Parts = new PartsPane(View3D) { Dock = DockStyle.Fill, Modal = show => Modal(show), Say = text => Status.Text = text };
             Side.Panel1.Controls.Add(Offsets);
             Side.Panel2.Controls.Add(Parts);
             Offsets.Moved += () => { View3D.Moved(); };

@@ -30,6 +30,7 @@
 //   2026-12-27 04:37 UTC  Choice: the settings shown, for the tile jobs of the plan view; one waits for the other.
 //   2026-12-27 20:11 UTC  User: Area starts with the tile under the pointer (Settings > Imagery > Default area).
 //   2026-12-27 20:12 UTC  The tile under the pointer is named beside the choice.
+//   2026-12-28 22:00 UTC  The offset is not saved while another ORE edits the route.
 
 using System;
 using System.Collections.Generic;
@@ -180,6 +181,7 @@ namespace ORE
         {
             var routePath = TerrainSession.RoutePath;
             if (routePath == null) { status.Text = "No route open."; return; }
+            if (ORE.Formats.RouteLock.Blocked) { status.Text = ORE.Formats.RouteAccess.Message + " " + ORE.Formats.RouteAccess.HowTo; return; }
             ImageryOffset.Save(routePath, (float)numNorthM.Value, (float)numEastM.Value);
             Orts.Viewer3D.OsmOverlay.Clear();
             status.Text = "Offset (imagery, OSM overlay, height imports) saved for this route: north " + numNorthM.Value.ToString("0.#") + " m, east " + numEastM.Value.ToString("0.#") + " m. The OSM overlay reloads now; run Map imagery or Import heights again on the tiles to apply it there.";

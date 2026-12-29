@@ -7,6 +7,7 @@
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-22 21:19 UTC  EditorForget: textures written again by a save are read again.
 //   2026-12-27 14:02 UTC  ORE: textures that are read again or belonged to an older version of an edited tile can be freed (EditorForget).
+//   2026-12-28 22:46 UTC  SharedTextureManager.Sweep: in the editor a texture is disposed some frames later (GraphicsLeftovers.Later).
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -346,7 +347,7 @@ namespace Orts.Viewer3D
         {
             foreach (var path in TextureMarks.Where(kvp => !kvp.Value).Select(kvp => kvp.Key))
             {
-                Textures[path].Dispose();
+                GraphicsLeftovers.Later(Textures[path]);
                 Textures.Remove(path);
             }
         }

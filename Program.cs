@@ -18,10 +18,12 @@
 //   2026-12-23 22:36 UTC  User: the empty AppData\Roaming folder the Open Rails libraries make is removed at the end.
 //   2026-12-27 16:01 UTC  ORE-Downloads.exe starts the same library and gets the download program (DownloadProgram).
 //   2026-12-28 06:36 UTC  ORE-ShapeViewer.exe starts the same library and gets the shape viewer alone (ShapeViewerProgram).
+//   2026-12-28 21:59 UTC  Editing lock: asked for at Reopen, given back when the 3D window closes.
 
 using System;
 using System.Diagnostics;
 using System.Windows.Forms;
+using ORE.Formats;
 using Orts.Viewer3D.Processes;
 
 namespace ORE
@@ -75,7 +77,8 @@ namespace ORE
             if (start != null)
             {
                 OreLog.Step("Reopen: " + start.RoutePath);
-                OreViewport.Run(start);
+                if (RouteLockQuestion.Open(null, start.RoutePath, start.ReadOnly)) Edit(start);
+                else EditorSession.Exit = ViewportExit.Launcher;
                 EditorSession.StartNextIfAsked();
                 return;
             }
@@ -103,8 +106,15 @@ namespace ORE
             OreLog.Step("Launcher: Open Route " + start.RoutePath);
 
             // The launcher is closed before the 3D window opens; ORE exits when the viewport closes.
-            OreViewport.Run(start);
+            Edit(start);
             EditorSession.StartNextIfAsked();
+        }
+
+        /// <summary>The 3D window; the route's editing lock goes when it closes, before another ORE is started.</summary>
+        static void Edit(OreRouteStart start)
+        {
+            try { OreViewport.Run(start); }
+            finally { RouteLock.Release(); }
         }
     }
 }

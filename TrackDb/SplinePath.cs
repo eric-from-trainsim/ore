@@ -30,6 +30,7 @@
 //   2026-12-27 02:48 UTC  User: Straighten: a straight line between two ends with one curve at each end.
 //   2026-12-27 02:57 UTC  User: consecutive spike paths as one: Together, and spikes that keep the direction of the track at a joint (Heading).
 //   2026-12-27 02:59 UTC  Breaks: a new dynamic track at every spike.
+//   2026-12-28 23:35 UTC  Smooth angle: grades are eased until none is over the ruling grade, where the length allows.
 
 using System;
 using System.Collections.Generic;
@@ -414,7 +415,7 @@ namespace ORE.TrackDb
         /// small constant + linear curvature correction and a length scale (Newton) land the end on it; the last group's
         /// grade meets its height.
         /// </summary>
-        public static SplineRun SmoothRun(TrackPose start, List<Vector3> dense, float step, float maxTurnChangeRad, bool smoothCurve, float maxRiseChange, int group, TrackPose? endTarget, float startRise = 0)
+        public static SplineRun SmoothRun(TrackPose start, List<Vector3> dense, float step, float maxTurnChangeRad, bool smoothCurve, float maxRiseChange, int group, TrackPose? endTarget, float startRise = 0, float steepest = 0)
         {
             var run = new SplineRun { Start = start };
             if (dense.Count < 2 || step <= 0.1f) return run;
@@ -535,7 +536,7 @@ namespace ORE.TrackDb
                 grades[k] = (toY - fromY) / lengths[k];
                 fromY = toY;
             }
-            EaseGrades(grades, lengths, endY - start.P.Y, startRise, endTarget.HasValue ? TrackGrade.RiseOfAx(endTarget.Value.AX) : (float?)null, maxRiseChange);
+            EaseGrades(grades, lengths, endY - start.P.Y, startRise, endTarget.HasValue ? TrackGrade.RiseOfAx(endTarget.Value.AX) : (float?)null, maxRiseChange, steepest);
             for (var i = 0; i < count; i++)
             {
                 if (i % group == 0)
@@ -576,11 +577,11 @@ namespace ORE.TrackDb
         }
 
         /// <summary>Spread grade changes over the whole run until none is more than max (rise per metre), or as even as the length
-        /// allows; the total climb stays exact. startRise / endRise = the grades of the track before and after.</summary>
-        public static void EaseGrades(float[] grades, float[] lengths, float climb, float startRise, float? endRise, float max)
+        /// allows; the total climb stays exact. steepest: goes on until no grade is over it (0 = any). startRise / endRise = the grades of the track before and after.</summary>
+        public static void EaseGrades(float[] grades, float[] lengths, float climb, float startRise, float? endRise, float max, float steepest = 0)
         {
             var n = grades.Length;
-            if (max <= 0 || n < 2) return;
+            if (max <= 0 && steepest <= 0 || n < 2) return;
             var total = lengths.Sum();
             var work = new float[n];
             for (var iteration = 0; iteration < 5000; iteration++)
@@ -588,7 +589,7 @@ namespace ORE.TrackDb
                 var worst = Math.Abs(grades[0] - startRise);
                 for (var i = 0; i + 1 < n; i++) worst = Math.Max(worst, Math.Abs(grades[i + 1] - grades[i]));
                 if (endRise.HasValue) worst = Math.Max(worst, Math.Abs(endRise.Value - grades[n - 1]));
-                if (worst <= max) return;
+                if ((max <= 0 || worst <= max) && (steepest <= 0 || grades.All(g => Math.Abs(g) <= steepest))) return;
                 double got = 0;
                 for (var i = 0; i < n; i++)
                 {

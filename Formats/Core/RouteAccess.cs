@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-23 11:31 UTC  Created (user 2026-12-23, T1: open a route read-only). Settings > Route Files > Write enabled off
 //                         (all routes or this route), or the launcher's Read-only tick. Every writer asks Demand() first.
+//   2026-12-28 21:59 UTC  Read-only too while another ORE has the route (RouteLock).
 
 using System;
 using System.IO;
@@ -15,7 +16,9 @@ namespace ORE.Formats
     public static class RouteAccess
     {
         public const string Message = "This route is open read-only: nothing is written to it.";
-        public const string HowTo = "To save, turn Settings > Route Files > Write enabled on, or open the route without the launcher's Read-only tick.";
+        public static string HowTo => RouteLock.Blocked && !Ticked && WriteEnabled()
+            ? (RouteLock.Holder != null ? RouteLock.Holder.Who + " is editing it. " : "") + "File > Reopen opens it for editing when it is free, and lets you take it over when it is not."
+            : "To save, turn Settings > Route Files > Write enabled on, or open the route without the launcher's Read-only tick.";
 
         /// <summary>The open route's folder (null = no route open: nothing is held back).</summary>
         public static string RoutePath { get; private set; }
@@ -26,7 +29,7 @@ namespace ORE.Formats
         /// <summary>The setting (replaced in tests).</summary>
         public static Func<bool> WriteEnabled = () => EditorSettings.Current.GetBool("writeEnabled", true);
 
-        public static bool ReadOnly => RoutePath != null && (Ticked || !WriteEnabled());
+        public static bool ReadOnly => RoutePath != null && (Ticked || !WriteEnabled() || RouteLock.Blocked);
 
         public static void Open(string routePath, bool readOnly)
         {
@@ -36,12 +39,13 @@ namespace ORE.Formats
 
         public static void Close() => Open(null, false);
 
-        /// <summary>Stops a write (or delete) of a file of a read-only route. ORE-route.ini may be changed: it holds the setting itself.</summary>
+        /// <summary>Stops a write (or delete) of a file of a read-only route. ORE-route.ini may be changed
+        /// (favorites, saved locations), but not while another ORE has the route.</summary>
         public static void Demand(string path)
         {
             var route = RoutePath;
             if (route == null || !Path.GetFullPath(path).StartsWith(route, StringComparison.OrdinalIgnoreCase) || !ReadOnly) return;
-            if (string.Equals(Path.GetFileName(path), RoutePreferences.FileName, StringComparison.OrdinalIgnoreCase)) return;
+            if (!RouteLock.Blocked && string.Equals(Path.GetFileName(path), RoutePreferences.FileName, StringComparison.OrdinalIgnoreCase)) return;
             throw new UnauthorizedAccessException(Message + " (" + Path.GetFileName(path) + ")");
         }
     }

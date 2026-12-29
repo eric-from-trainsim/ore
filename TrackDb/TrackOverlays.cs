@@ -15,6 +15,7 @@
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
 //   2026-12-26 14:17 UTC  User: track on top of track makes new nodes. FindDuplicates: pieces not in the database that lie exactly on track that is.
 //   2026-12-26 15:45 UTC  FindDuplicates: dynamic track counts within 20 cm on request (for the salmon shading).
+//   2026-12-28 17:23 UTC  Both searches tell how far they are (WorkProgress).
 
 using System;
 using System.Collections.Generic;
@@ -131,8 +132,9 @@ namespace ORE.TrackDb
         }
 
         /// <summary>Pieces of "added" that lie within 5 cm of the pieces "there" over their whole length (every path), with the pieces under
-        /// them. In the database they would only double the line: loose nodes on top, or a node split where an end is taken.</summary>
-        public static List<(TrackPiece Piece, List<PieceKey> Under)> FindDuplicates(IEnumerable<TrackPiece> added, IEnumerable<TrackPiece> there, TsectionCatalog catalog, bool looseDynamic = false)
+        /// them (from, to: share of the progress bar). In the database they would only double the line: loose nodes on top, or a node split where an end is taken.</summary>
+        public static List<(TrackPiece Piece, List<PieceKey> Under)> FindDuplicates(IEnumerable<TrackPiece> added, IEnumerable<TrackPiece> there, TsectionCatalog catalog, bool looseDynamic = false,
+            double from = 0, double to = 1)
         {
             var found = new List<(TrackPiece, List<PieceKey>)>();
             var list = added.ToList();
@@ -144,8 +146,10 @@ namespace ORE.TrackDb
             var segments = there.Where(p => near.Contains((p.Key.TileX, p.Key.TileZ))).Select(p => TrackPieces.Layout(p, catalog)).Where(l => l.Problem == null)
                 .SelectMany(l => l.Segments).Where(s => s.Geom != null).ToList();
             var cos = Math.Cos(AngleLimit * Math.PI / 180);
+            WorkProgress.Step("looking for overlapping pieces", from, to, list.Count);
             foreach (var piece in list)
             {
+                WorkProgress.Next();
                 var layout = TrackPieces.Layout(piece, catalog);
                 var own = layout.Problem != null ? new List<PieceSegment>() : layout.Segments.ToList();
                 if (own.Count == 0 || own.Any(s => s.Geom == null)) continue;
@@ -190,8 +194,11 @@ namespace ORE.TrackDb
             }
             var overlays = new HashSet<PieceKey>();
             var cos = Math.Cos(AngleLimit * Math.PI / 180);
-            foreach (var d in layouts.Where(x => x.Piece.IsDynamic).OrderByDescending(x => x.Piece.Key.UiD))
+            var dynamics = layouts.Where(x => x.Piece.IsDynamic).OrderByDescending(x => x.Piece.Key.UiD).ToList();
+            WorkProgress.Step("looking for dynamic track on other track", 0, 1, dynamics.Count);
+            foreach (var d in dynamics)
             {
+                WorkProgress.Next();
                 // Sample points every 2 m (and both ends) with their headings.
                 var samples = new List<TrackPose>();
                 foreach (var s in d.Layout.Segments.Where(s => s.Geom != null))

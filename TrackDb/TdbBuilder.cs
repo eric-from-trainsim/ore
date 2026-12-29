@@ -33,6 +33,9 @@
 //   2026-12-26 02:17 UTC  User: deleting a road takes its lines out, so RebuildAll keeps none any more (keep removed).
 //   2026-12-26 14:12 UTC  User: rebuilds broke station platforms. (1) An item goes back by its distance along the node, which Open Rails uses, when its position does not agree (PlaceOf): platforms with two markers 2 m apart shrank to 2 m. (2) Ends joined in the saved database stay joined (SavedJoints); join angle 1 to 5 degrees. (3) Reland looks only at nearby sections.
 //   2026-12-26 15:54 UTC  User: small gaps between adjoining track pieces are smoothed in the database (JointSmoother, SmoothJoints, SmoothGap).
+//   2026-12-28 17:23 UTC  The rebuild tells its steps (WorkProgress).
+//   2026-12-28 17:27 UTC  The search for crossing track, the longest part of a rebuild, looks in 16 m squares (before: 3 x 3 squares of 64 m);
+//                         open ends are compared only with the ends beside them.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -266,6 +269,7 @@ namespace ORE.TrackDb
         static void Rebuild(TdbModel model, TsectionCatalog catalog, HashSet<int> region, HashSet<int> anchorIds, HashSet<PieceKey> exclude,
             IList<PieceLayout> include, TdbSettings settings, TdbRebuildResult result, bool wholeRoute)
         {
+            WorkProgress.Step("reading the saved nodes", 0, 0.04);
             var includeKeys = new HashSet<PieceKey>(include.Select(l => l.Piece.Key));
 
             // 1. Old orientation of every section (for keeping node directions) and items to put back.
@@ -445,6 +449,7 @@ namespace ORE.TrackDb
             // 3. Join the remaining ends by place and direction.
             JoinEnds(segs, hubs, settings, savedJoints, result);
 
+            WorkProgress.Step("making the nodes", 0.09, 0.22);
             // 4. Chains of segments between junctions and open ends.
             var chains = MakeChains(segs, result);
 
@@ -613,8 +618,10 @@ namespace ORE.TrackDb
 
             // 8. Put the items back.
             var index = new SectionIndex(newVectorNodes, catalog, settings.RelandDistance + 1);
+            WorkProgress.Step("putting the track items back", 0.22, 0.39, items.Count);
             foreach (var place in items)
             {
+                WorkProgress.Next();
                 var item = model.Items[place.Id];
                 if (!Reland(index, place, settings, out var node, out var along, out var onTrack, out var heading))
                 {
@@ -656,11 +663,16 @@ namespace ORE.TrackDb
             CheckPairs(model, newVectorNodes, result);
 
             // 9. Crossover items for new crossing pieces.
+            WorkProgress.Step("making the crossover items", 0.39, 0.65, include.Count);
             foreach (var layout in include)
+            {
+                WorkProgress.Next();
                 AddCrossovers(model, catalog, layout, newVectorNodes, result);
+            }
             AddCrossings(model, catalog, newVectorNodes, settings.CrossingHeightTolerance, result);
 
             // 10. Numbering.
+            WorkProgress.Step("numbering the nodes", 0.99, 1);
             if (wholeRoute)
             {
                 var order = model.AllNodes.OrderBy(n => n.Id).ToList();
@@ -709,6 +721,7 @@ namespace ORE.TrackDb
 
         static void JoinEnds(List<Seg> segs, List<Hub> hubs, TdbSettings settings, HashSet<string> savedJoints, TdbRebuildResult result)
         {
+            WorkProgress.Step("joining the ends", 0.04, 0.085);
             var free = new List<Conn>();
             foreach (var seg in segs)
             {
@@ -782,11 +795,19 @@ namespace ORE.TrackDb
             }
             // Ends that met more than one other end.
             var overlapping = new List<Conn>();
-            foreach (var a in free.Where(c => c.Partner == null))
+            var open = free.Where(c => c.Partner == null).ToList();
+            WorkProgress.Step("looking at the open ends", 0.085, 0.09, open.Count);
+            foreach (var a in open)
             {
-                var near = free.Count(b => !ReferenceEquals(a, b) && b.Partner != null && TrackGeometry.Distance(a.Pos, b.Pos) <= settings.JoinGap
-                    && Math.Abs(TrackGeometry.HeadingDifference(a.Facing, b.Facing + MathHelper.Pi)) <= maxTurn);
-                if (near > 0) overlapping.Add(a);
+                WorkProgress.Next();
+                var (kx, kz) = Key(a.Pos);
+                var near = false;
+                for (var dx = -1; dx <= 1 && !near; dx++)
+                    for (var dz = -1; dz <= 1 && !near; dz++)
+                        near = grid.TryGetValue((kx + dx, kz + dz), out var list) && list.Any(b => !ReferenceEquals(a, b) && b.Partner != null
+                            && TrackGeometry.Distance(a.Pos, b.Pos) <= settings.JoinGap
+                            && Math.Abs(TrackGeometry.HeadingDifference(a.Facing, b.Facing + MathHelper.Pi)) <= maxTurn);
+                if (near) overlapping.Add(a);
             }
             // One row per piece: a road piece has one end per lane.
             foreach (var g in overlapping.GroupBy(Describe))
@@ -1240,54 +1261,60 @@ namespace ORE.TrackDb
             if (newNodes == null || newNodes.Count == 0 || tolerance <= 0) return;
             // Roads crossing roads need no crossover items (MSTS road databases have none; road traffic does not use them).
             if (model.IsRoad) return;
-            const double cell = 64;
+            const double cell = 16; // the stretches are 2 m long; each is in every square it touches
             var all = model.AllNodes.Where(n => n.Kind == TdbNodeKind.Vector && n.Sections.Count > 0).ToList();
             var points = all.ToDictionary(n => n, n => NodePoints(n, catalog));
             (long, long) Cell(double x, double z) => ((long)Math.Floor(x / cell), (long)Math.Floor(z / cell));
             double WX(in TrackPose p) => p.TileX * (double)TrackGeometry.TileSize + p.P.X;
             double WZ(in TrackPose p) => p.TileZ * (double)TrackGeometry.TileSize + p.P.Z;
-            var grid = new Dictionary<(long, long), List<(TdbNode Node, int Index)>>();
+            // With the two points of the stretch on the map, so that most pairs are done with without looking anything up.
+            var grid = new Dictionary<(long, long), List<(TdbNode Node, int Index, double AX, double AZ, double BX, double BZ)>>();
             foreach (var n in all)
             {
                 var pts = points[n];
                 for (var i = 0; i + 1 < pts.Count; i++)
                 {
-                    var a = Cell(WX(pts[i].Pose), WZ(pts[i].Pose));
-                    var b = Cell(WX(pts[i + 1].Pose), WZ(pts[i + 1].Pose));
+                    double x1 = WX(pts[i].Pose), z1 = WZ(pts[i].Pose), x2 = WX(pts[i + 1].Pose), z2 = WZ(pts[i + 1].Pose);
+                    var a = Cell(x1, z1);
+                    var b = Cell(x2, z2);
                     for (var cx = Math.Min(a.Item1, b.Item1); cx <= Math.Max(a.Item1, b.Item1); cx++)
                         for (var cz = Math.Min(a.Item2, b.Item2); cz <= Math.Max(a.Item2, b.Item2); cz++)
                         {
-                            if (!grid.TryGetValue((cx, cz), out var list)) grid[(cx, cz)] = list = new List<(TdbNode, int)>();
-                            list.Add((n, i));
+                            if (!grid.TryGetValue((cx, cz), out var list)) grid[(cx, cz)] = list = new List<(TdbNode, int, double, double, double, double)>();
+                            list.Add((n, i, x1, z1, x2, z2));
                         }
                 }
             }
             var newSet = new HashSet<TdbNode>(newNodes.Where(n => n.Kind == TdbNodeKind.Vector));
             var done = new HashSet<(int, int, long, long)>();
+            WorkProgress.Step("looking for track that crosses", 0.65, 0.99, newSet.Count);
             foreach (var n in newSet)
             {
+                WorkProgress.Next();
                 if (!points.TryGetValue(n, out var pts)) continue;
                 for (var i = 0; i + 1 < pts.Count; i++)
                 {
                     var p1 = pts[i].Pose; var p2 = pts[i + 1].Pose;
                     double ax = WX(p1), az = WZ(p1), bx = WX(p2), bz = WZ(p2);
-                    var c = Cell(ax, az);
-                    for (var dx = -1; dx <= 1; dx++)
-                        for (var dz = -1; dz <= 1; dz++)
+                    double lowX = Math.Min(ax, bx), highX = Math.Max(ax, bx), lowZ = Math.Min(az, bz), highZ = Math.Max(az, bz);
+                    var (fromX, fromZ) = Cell(lowX, lowZ);
+                    var (toX, toZ) = Cell(highX, highZ);
+                    for (var gx = fromX; gx <= toX; gx++)
+                        for (var gz = fromZ; gz <= toZ; gz++)
                         {
-                            if (!grid.TryGetValue((c.Item1 + dx, c.Item2 + dz), out var list)) continue;
-                            foreach (var (other, j) in list)
+                            if (!grid.TryGetValue((gx, gz), out var list)) continue;
+                            foreach (var (other, j, cx2, cz2, ex, ez) in list)
                             {
+                                if (Math.Max(cx2, ex) < lowX || Math.Min(cx2, ex) > highX || Math.Max(cz2, ez) < lowZ || Math.Min(cz2, ez) > highZ) continue;
                                 if (other == n || newSet.Contains(other) && other.Id < n.Id) continue;
-                                var opts = points[other];
-                                var q1 = opts[j].Pose; var q2 = opts[j + 1].Pose;
-                                double cx2 = WX(q1), cz2 = WZ(q1), ex = WX(q2), ez = WZ(q2);
                                 var rx = bx - ax; var rz = bz - az; var sx = ex - cx2; var sz = ez - cz2;
                                 var den = rx * sz - rz * sx;
                                 if (Math.Abs(den) < 1e-9) continue;
                                 var t = ((cx2 - ax) * sz - (cz2 - az) * sx) / den;
                                 var u = ((cx2 - ax) * rz - (cz2 - az) * rx) / den;
                                 if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+                                var opts = points[other];
+                                var q1 = opts[j].Pose; var q2 = opts[j + 1].Pose;
                                 // Two paths of one piece (junction legs near the frog, road tee lanes) are not a crossing;
                                 // crossover shapes get their items from tsection.dat (AddCrossovers).
                                 if (pts[i].Piece == opts[j].Piece || pts[i + 1].Piece == opts[j + 1].Piece) continue;

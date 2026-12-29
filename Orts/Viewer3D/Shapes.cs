@@ -7,6 +7,7 @@
 //   2026-12-15 23:17 UTC  Renamed: ORE = Other Route Editor.
 //   2026-12-16 05:44 UTC  LevelCrossingShape: in editor mode also closes when ORE closes the crossing (LevelCrossingControl).
 //   2026-12-17 05:19 UTC  TurntableShape / TransfertableShape: in editor mode record whether the animation was found (MovingTableInfo, F2 window).
+//   2026-12-28 22:46 UTC  SharedShapeManager.Sweep: in the editor a shape is disposed some frames later (GraphicsLeftovers.Later).
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -121,7 +122,7 @@ namespace Orts.Viewer3D
         {
             foreach (var path in ShapeMarks.Where(kvp => !kvp.Value).Select(kvp => kvp.Key))
             {
-                Shapes[path].Dispose();
+                GraphicsLeftovers.Later(Shapes[path]);
                 Shapes.Remove(path);
             }
         }

@@ -47,6 +47,7 @@
 //   2026-12-27 13:48 UTC  User: no Class column in the library list (the class is in the tip of a row), the picture and its buttons to the right of the list.
 //   2026-12-28 04:44 UTC  User: right-click > Show in the shape viewer, also a double-click on the picture.
 //   2026-12-28 04:57 UTC  The right-click menu of the entries also opens in the big list.
+//   2026-12-29 02:37 UTC  User: entries of forests.dat, class "(forest)": the tree picture beside the list, and a Forest tab with the size and number of trees.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -93,6 +94,10 @@ namespace ORE
         readonly NumericUpDown StepBox, OffX, OffY, OffZ, RotX, RotY, RotZ;
         readonly CheckBox TwoPointBox;
         readonly Button DeleteLastButton;
+
+        // Forest tab.
+        readonly NumericUpDown ForestWidthBox, ForestDepthBox, ForestTreesBox;
+        readonly Label ForestInfo;
 
         // Bottom lists.
         readonly ListBox RecentUsedList, RecentSelectedList, FavoritesList;
@@ -356,12 +361,29 @@ namespace ORE
             AddRow(itemsGrid, "", ItemHelp = new Label { AutoSize = true, MaximumSize = new Size(260, 0), ForeColor = SystemColors.GrayText });
             items.Controls.Add(itemsGrid);
 
+            // ---------------------------------------------------------- forest tab
+            var forest = new TabPage("Forest");
+            var forestGrid = NewGrid();
+            ForestWidthBox = Length(1, 2000, 1, (decimal)PlaceTool.ForestWidth);
+            ForestDepthBox = Length(1, 2000, 1, (decimal)PlaceTool.ForestDepth);
+            ForestTreesBox = Number(1, 10000, 0, PlaceTool.ForestTrees);
+            ForestInfo = new Label { AutoSize = true, MaximumSize = new Size(260, 0), ForeColor = SystemColors.GrayText };
+            foreach (var box in new[] { ForestWidthBox, ForestDepthBox, ForestTreesBox })
+                box.ValueChanged += (s, e) => { if (!Filling) PlaceTool.SetForest((float)ForestWidthBox.Value, (float)ForestDepthBox.Value, (int)ForestTreesBox.Value); ShowForest(); };
+            AddRow(forestGrid, "Width (m)", ForestWidthBox);
+            AddRow(forestGrid, "Depth (m)", ForestDepthBox);
+            AddRow(forestGrid, "Trees", ForestTreesBox);
+            AddRow(forestGrid, "", ForestInfo);
+            forest.Controls.Add(forestGrid);
+
             var placeTabs = new TabControl { Dock = DockStyle.Fill };
-            placeTabs.TabPages.AddRange(new[] { place, track, items, auto });
+            placeTabs.TabPages.AddRange(new[] { place, track, items, forest, auto });
             PlaceTool.Changed += () => BeginInvokeSafe(() =>
             {
                 if (PlaceTool.Entry?.IsTrackShape == true && placeTabs.SelectedTab == place) placeTabs.SelectedTab = track;
                 else if (Orts.Viewer3D.TrackItemLibrary.KindOf(PlaceTool.Entry) != Orts.Viewer3D.ItemKind.None && placeTabs.SelectedTab == place) placeTabs.SelectedTab = items;
+                else if (PlaceTool.IsForest(PlaceTool.Entry) && PlaceTool.Entry != ForestShown && placeTabs.SelectedTab != auto) placeTabs.SelectedTab = forest;
+                ForestShown = PlaceTool.IsForest(PlaceTool.Entry) ? PlaceTool.Entry : null;
             });
             var placementPane = new Panel { Dock = DockStyle.Fill, Font = Font };
             placementPane.Controls.Add(placeTabs);
@@ -402,8 +424,8 @@ namespace ORE
             {
                 if (e.ListItem is EditorObject o && o.Source != null)
                 {
-                    var known = PlaceTool.EntryForFile(o.Source.FileName);
-                    var name = known != null ? known.DisplayName : System.IO.Path.GetFileNameWithoutExtension(o.Source.FileName ?? "");
+                    var known = PlaceTool.EntryFor(o.Source);
+                    var name = known != null ? known.DisplayName : System.IO.Path.GetFileNameWithoutExtension((o.Source as Orts.Formats.Msts.ForestObj)?.TreeTexture ?? o.Source.FileName ?? "");
                     e.Value = (o.Edited ? "*" : "") + (name.Length > 0 ? name : o.Kind) + "  (" + o.Kind + " " + o.Source.UID + ")";
                 }
             };
@@ -412,7 +434,7 @@ namespace ORE
                 if (!Filling && RecentSelectedList.SelectedItem is EditorObject obj)
                 {
                     // User: the object's shape becomes the one to place (until another is chosen).
-                    var entry = PlaceTool.EntryForFile(obj.Source.FileName);
+                    var entry = PlaceTool.EntryFor(obj.Source);
                     if (entry != null && entry.Placeable)
                         Choose(entry, false);
                     else
@@ -432,7 +454,7 @@ namespace ORE
             objectMenu.Items.Add(objectFav);
             objectMenu.Opening += (s, e) =>
             {
-                var entry = (RecentSelectedList.SelectedItem as EditorObject) is EditorObject o ? PlaceTool.EntryForFile(o.Source.FileName) : null;
+                var entry = (RecentSelectedList.SelectedItem as EditorObject) is EditorObject o ? PlaceTool.EntryFor(o.Source) : null;
                 if (entry == null) { e.Cancel = true; return; }
                 objectFav.Text = PlaceTool.Lists.IsFavorite(entry.Key) ? "Remove from favorites" : "Add to favorites";
                 objectFav.Tag = entry;
@@ -660,6 +682,15 @@ namespace ORE
             if (shapePath == null)
             {
                 Thumbnail.Image = null;
+                if (PlaceTool.IsForest(entry))
+                {
+                    if (entry.Extra.TryGetValue("TreeSize", out var tree) && tree.Split(' ') is string[] p && p.Length == 2)
+                        lines.Add("Tree " + string.Join(" x ", p.Select(v => double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var m) ? Units.Length(m, 1) : v)));
+                    if (entry.Extra.TryGetValue("ScaleRange", out var scale)) lines.Add("Scale " + scale.Replace(" ", " to "));
+                    var on = EditorSettings.Current.GetBool("previewThumbnails", true);
+                    if (ForestTypes.PictureFile(Viewer.Simulator.RoutePath, entry.Filename) == null) lines.Add("The picture is missing in TEXTURES");
+                    else if (on && (Thumbnail.Image = PictureOfTree(entry)) == null) lines.Add("The picture can't be read");
+                }
                 EntryInfo.Text = string.Join("\n", lines);
                 return;
             }
@@ -688,6 +719,55 @@ namespace ORE
                 lines.Add("drawing picture...");
             }
             EntryInfo.Text = string.Join("\n", lines);
+        }
+
+        /// <summary>The forest entry the Forest tab came up for: another tab chosen by the user stays.</summary>
+        LibraryEntry ForestShown;
+
+        void ShowForest()
+        {
+            var perHectare = ForestTreesBox.Value * 10000 / (ForestWidthBox.Value * ForestDepthBox.Value);
+            ForestInfo.Text = "About " + perHectare.ToString("N0") + " trees per hectare. Choose an entry in \"" + ReferenceLibrary.ForestClass + "\" and use Place" + EditorKeys.Hint("PlaceToggle")
+                + ". The placed forest is selected: drag its poles to move, stretch or turn it; F2 changes the trees.";
+        }
+
+        string TreeFile;
+        Bitmap TreePicture;
+
+        /// <summary>The tree picture of a forest entry on the grey of the shape pictures; null = no such file, or not readable.</summary>
+        Bitmap PictureOfTree(LibraryEntry entry)
+        {
+            var file = ForestTypes.PictureFile(Viewer.Simulator.RoutePath, entry.Filename);
+            if (file == null) return null;
+            if (file == TreeFile) return TreePicture;
+            TreeFile = file; TreePicture = null;
+            try
+            {
+                var image = ORE.Imagery.TextureReader.Read(file, true);
+                var bits = new int[image.Width * image.Height];
+                for (int i = 0, o = 0; i < bits.Length; i++, o += 4) bits[i] = image.Data[o + 3] << 24 | image.Data[o] << 16 | image.Data[o + 1] << 8 | image.Data[o + 2];
+                using (var tree = new Bitmap(image.Width, image.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    var data = tree.LockBits(new Rectangle(0, 0, image.Width, image.Height), System.Drawing.Imaging.ImageLockMode.WriteOnly, tree.PixelFormat);
+                    System.Runtime.InteropServices.Marshal.Copy(bits, 0, data.Scan0, bits.Length);
+                    tree.UnlockBits(data);
+                    // In the proportions the tree has in the route.
+                    float w = image.Width, h = image.Height;
+                    if (entry.Extra.TryGetValue("TreeSize", out var size) && size.Split(' ') is string[] p && p.Length == 2
+                        && float.TryParse(p[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var tw)
+                        && float.TryParse(p[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var th) && tw > 0 && th > 0) { w = tw; h = th; }
+                    var scale = Math.Min(ShapeThumbnails.Width / w, ShapeThumbnails.Height / h);
+                    TreePicture = new Bitmap(ShapeThumbnails.Width, ShapeThumbnails.Height);
+                    using (var g = Graphics.FromImage(TreePicture))
+                    {
+                        g.Clear(Color.FromArgb(200, 200, 200));
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(tree, new RectangleF((ShapeThumbnails.Width - w * scale) / 2, ShapeThumbnails.Height - h * scale, w * scale, h * scale));
+                    }
+                }
+            }
+            catch (Exception error) { System.Diagnostics.Trace.TraceWarning("ORE library: {0}: {1}", file, error.Message); }
+            return TreePicture;
         }
 
         LibraryEntry TexturedEntry;
@@ -776,7 +856,11 @@ namespace ORE
             RotationOnlyBox.Checked = PlaceTool.StickRotationOnly;
             MatchGradeBox.Checked = PlaceTool.MatchGrade;
             FollowTerrainBox.Checked = PlaceTool.FollowTerrain;
+            ForestWidthBox.Value = Math.Max(1, Math.Min(2000, (decimal)PlaceTool.ForestWidth));
+            ForestDepthBox.Value = Math.Max(1, Math.Min(2000, (decimal)PlaceTool.ForestDepth));
+            ForestTreesBox.Value = Math.Max(1, Math.Min(10000, PlaceTool.ForestTrees));
             Filling = false;
+            ShowForest();
             ShowKeys();
             if (ClassFilter.Items.Count <= 1 && PlaceTool.Library != null) { FillClasses(); FillLibrary(); }
             LastListsShown = -1;

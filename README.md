@@ -97,6 +97,15 @@ Change history:
 - 2026-12-28 06:16 UTC  Shape viewer: track under the model (dynamic track or a track shape), offsets with sliders for every shown shape.
 - 2026-12-28 06:43 UTC  Shape viewer: tree of parts and textures, animations, key bar, own program ORE-ShapeViewer.exe with a button on the launcher, own log.
 - 2026-12-28 12:43 UTC  Shape viewer: track 0.3 m lower, overhead wire, several files start in one place, Browse button.
+- 2026-12-28 16:03 UTC  Launcher: a missing Sound or Trains folder no longer keeps routes from opening.
+- 2026-12-28 16:08 UTC  Status bar: compass heading of the camera.
+- 2026-12-28 17:38 UTC  Progress window for the track database check and rebuild; the rebuild of a large route is faster.
+- 2026-12-28 17:47 UTC  Check TDB renames a track profile folder with the wrong name.
+- 2026-12-28 22:07 UTC  Editing lock: one person edits a route at a time (Formats/Core/RouteLock.cs, Viewport/RouteLockQuestion.cs).
+- 2026-12-28 22:49 UTC  Crash while moving through a route: shapes and textures of tiles left behind are freed some frames later (GraphicsLeftovers.Later).
+- 2026-12-28 23:44 UTC  Tools > Track follows terrain; Smooth angle keeps fixed track pieces; ruling grade 1 in 75, with a question before it is exceeded (TrackDb/ProfileRun.cs).
+- 2026-12-29 00:37 UTC  Shape viewer: Convert to PNG for .ace and .dds textures (ShapeViewerParts.cs, TextureReader with transparency, ImageCodec.SavePngAlpha).
+- 2026-12-29 02:41 UTC  Object list: entries of forests.dat, class "(forest)", placed as forest objects (Formats/Core/ForestTypes.cs, Forest tab in PlacementPanel.cs).
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build

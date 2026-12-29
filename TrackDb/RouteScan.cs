@@ -6,6 +6,7 @@
 //   2026-12-22 20:06 UTC  Created (MSTS guide gaps). Reads every .w object of the route (with unsaved edits) for Find object (G10) and
 //                         the object checks: doubles (C3), missing season and night textures (C4), objects per tile (C5).
 //   2026-12-23 11:32 UTC  T4 (user): Deep(), objects far below the ground.
+//   2026-12-28 17:23 UTC  Read tells how far it is (WorkProgress).
 
 using System;
 using System.Collections.Generic;
@@ -42,8 +43,10 @@ namespace ORE.TrackDb
             var folder = Path.Combine(routePath, "WORLD");
             if (!Directory.Exists(folder)) return list;
             var files = Directory.GetFiles(folder, "w*.w");
+            WorkProgress.Step("Reading the world files", 0, 1, files.Length);
             for (var i = 0; i < files.Length; i++)
             {
+                WorkProgress.At(i);
                 if (i % 100 == 0) progress?.Invoke("Reading .w files " + i + " of " + files.Length + "...");
                 if (!TrackPieces.TileOf(Path.GetFileName(files[i]), out var x, out var z)) continue;
                 try
