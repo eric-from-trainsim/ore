@@ -1,6 +1,6 @@
 # ORE build 132
 
-**ORE-132.zip** is the program, ready to run. The user guide is in **ORE-User-Guide.zip**. This is a beta: keep a copy of your route before you edit it.
+**ORE-132.zip** is the program, ready to run. The user guide is in **ORE-User-Guide.zip**, and as an e-book for e-readers in **ORE-User-Guide.epub**. This is a beta: keep a copy of your route before you edit it.
 
 New since build 131:
 - Objects with a .gltf or .glb shape can be selected with the mouse.
