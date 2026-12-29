@@ -37,6 +37,7 @@
 //   2026-12-24 22:47 UTC  User: "Spike track" and "Spike road" entries beside the dynamic ones (Extra Spike = 1).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-29 02:37 UTC  Class "(forest)": the entries of forests.dat (ForestTypes.AddTo).
+//   2026-12-29 14:09 UTC  A track shape in the route's own SHAPES folder is placed with the way to it; switch shapes are not listed as static objects.
 
 using System;
 using System.Collections.Generic;
@@ -372,7 +373,7 @@ namespace ORE.Formats
             foreach (var file in files.OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
             {
                 var rel = file.Substring(shapes.Length).TrimStart('\\', '/').Replace('/', '\\');
-                if (named.Contains(rel)) continue;
+                if (named.Contains(rel) || ORE.TrackDb.SpikeSwitchShapes.IsSwitchName(rel)) continue;   // switches are listed as track
                 var e = new LibraryEntry
                 {
                     Kind = "Static",
@@ -468,7 +469,8 @@ namespace ORE.Formats
                     Source = found,
                     Browsed = true,
                 };
-                e.Filenames.Add(name);
+                // Track shapes are named from Global\SHAPES, also one that lies in the route's own SHAPES.
+                e.Filenames.Add(global != null && Path.GetDirectoryName(found) != global ? Path.GetRelativePath(global, found).Replace('\\', '/') : name);
                 shape.MarkOn(e);
                 lib.Entries.Add(e);
                 listed++;

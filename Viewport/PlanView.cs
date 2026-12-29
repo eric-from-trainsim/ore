@@ -33,6 +33,8 @@
 //   2026-12-27 19:16 UTC  Crosses on removed tiles: the waiting files are looked through once per drawing, not once per tile.
 //   2026-12-27 20:19 UTC  User: a click on a line of the map data or of OpenRailwayMap offers to make it a spike path; on a track piece it selects as before.
 //   2026-12-27 20:22 UTC  Objects placed on a tile that has no .w file yet are shown and can be selected before the save.
+//   2026-12-29 14:28 UTC  User: USGS historical topo maps (tick USGS topo, kept as planViewTopo; Sheets = scale and year). They lie under everything else.
+//   2026-12-29 14:46 UTC  User: OSM as a key below the topo maps: tick OSM map (planViewStreets). The topo maps have their own opacity and offset (button Topo map...).
 
 using System;
 using System.Collections.Generic;
@@ -329,7 +331,11 @@ namespace ORE
         readonly HashSet<(int, int)> footprintsLoading = new HashSet<(int, int)>();
         int footprintWorldVersion = -1;
 
-        readonly CheckBox showObjects, showItems, showRailways, follow;
+        readonly CheckBox showObjects, showItems, showRailways, showStreets, showTopo, follow;
+        readonly PlanMapLayer topo = PlanMapLayer.Topo(), streets;
+        float topoStrength;
+        readonly string routeFolder;
+        ((double, double) Middle, double Scale) topoSeen;
         readonly Label info;
         readonly PictureBox canvas;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 300 };
@@ -339,22 +345,30 @@ namespace ORE
         /// <summary>Settings were changed: the tick follows, without being saved again.</summary>
         public void SettingsChanged(ICollection<string> changed)
         {
-            if (!changed.Contains("planViewObjects") && !changed.Contains("planViewRailways")) return;
+            if (!changed.Contains("planViewObjects") && !changed.Contains("planViewRailways") && !changed.Contains("planViewTopo") && !changed.Contains("planViewStreets"))
+            {
+                if (changed.Contains("topoOverlayOpacity")) canvas.Invalidate();
+                return;
+            }
             following = true;
             try
             {
                 showObjects.Checked = EditorSettings.Current.GetBool("planViewObjects", true);
                 showRailways.Checked = EditorSettings.Current.GetBool("planViewRailways", false);
+                showStreets.Checked = EditorSettings.Current.GetBool("planViewStreets", false);
+                showTopo.Checked = EditorSettings.Current.GetBool("planViewTopo", false);
             }
             finally { following = false; }
         }
 
-        public PlanView(ObjectSelection selection, string routePath, Func<(int, int, float, float, float)?> cameraPlace, Action<int, int, float, float> moveCamera)
+        public PlanView(ObjectSelection selection, string routePath, Func<(int, int, float, float, float)?> cameraPlace, Action<int, int, float, float> moveCamera, Action topoOffset = null)
         {
+            streets = PlanMapLayer.Streets(routePath);
             this.selection = selection;
             this.cameraPlace = cameraPlace;
             this.moveCamera = moveCamera;
             worldFolder = Path.Combine(routePath, "WORLD");
+            routeFolder = routePath;
             ReadWorldTiles();
             cover = new TerrainCover(routePath);
             ORE.TrackDb.TileShiftStore.Open(routePath);
@@ -363,6 +377,27 @@ namespace ORE
             showObjects = new CheckBox { Text = "Objects", Checked = EditorSettings.Current.GetBool("planViewObjects", true), AutoSize = true };
             showItems = new CheckBox { Text = "Items", Checked = true, AutoSize = true };
             showRailways = new CheckBox { Text = "OpenRailwayMap", Checked = EditorSettings.Current.GetBool("planViewRailways", false), AutoSize = true };
+            showTopo = new CheckBox { Text = "USGS topo", Checked = EditorSettings.Current.GetBool("planViewTopo", false), AutoSize = true };
+            showStreets = new CheckBox { Text = "OSM map", Checked = EditorSettings.Current.GetBool("planViewStreets", false), AutoSize = true };
+            void Map(CheckBox tick, string key, PlanMapLayer layer) => tick.CheckedChanged += (s, e) =>
+            {
+                if (!following)
+                {
+                    EditorSettings.Current.TrySetText(key, tick.Checked ? "true" : "false", out _);
+                    try { EditorSettings.Current.Save(); } catch (Exception) { }
+                }
+                if (!tick.Checked) layer.Clear();
+                canvas.Invalidate();
+            };
+            Map(showStreets, "planViewStreets", streets); Map(showTopo, "planViewTopo", topo);
+            var sheets = new Button { Text = "Topo map...", AutoSize = true };
+            var sheetMenu = new ContextMenuStrip();
+            sheets.Click += (s, e) =>
+            {
+                TopoMenu.Fill(sheetMenu.Items, ORE.Geo.MstsGeo.WorldToLatLon(centreE - ImageryOffset.EastM, centreN - ImageryOffset.NorthM), routeFolder, () => { showTopo.Checked = true; canvas.Invalidate(); }, () => topoOffset?.Invoke());
+                sheetMenu.Show(sheets, new Point(0, sheets.Height));
+            };
+            Disposed += (s, e) => { sheetMenu.Dispose(); topo.Dispose(); streets.Dispose(); };
             follow = new CheckBox { Text = "Follow camera", Checked = false, AutoSize = true };
             showObjects.CheckedChanged += (s, e) =>
             {
@@ -385,7 +420,7 @@ namespace ORE
             follow.CheckedChanged += (s, e) => { if (follow.Checked) CentreOnCamera(); };
             var home = new Button { Text = "Camera", AutoSize = true };
             home.Click += (s, e) => CentreOnCamera();
-            bar.Controls.AddRange(new Control[] { showObjects, showItems, showRailways, follow, home });
+            bar.Controls.AddRange(new Control[] { showObjects, showItems, showRailways, showStreets, showTopo, sheets, follow, home });
             info = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 18, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8f) };
             canvas = new DoubleBufferedBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(236, 236, 228) };
             canvas.Paint += (s, e) => PaintMap(e.Graphics);
@@ -529,6 +564,7 @@ namespace ORE
                 RebuildLines();
             ReadCover();
             ReadRailways();
+            ReadMaps();
             var worldVersion = WorldEdits.Version;
             if (worldVersion != footprintWorldVersion)
             {
@@ -545,6 +581,20 @@ namespace ORE
             lastSelectionVersion = selection.Version;
             lastCamera = camera;
             canvas.Invalidate();
+        }
+
+        /// <summary>The street map and the topo maps of the window, asked for once the map has stood still for a moment.</summary>
+        void ReadMaps()
+        {
+            if (!showTopo.Checked && !showStreets.Checked || !centred || canvas.Width < 10 || canvas.Height < 10) return;
+            var (west, north) = ToWorld(new Point(0, 0));
+            var (east, south) = ToWorld(new Point(canvas.Width, canvas.Height));
+            var now = ((centreE, centreN), scale);
+            var still = now.Equals(topoSeen) && !dragging || follow.Checked;
+            topoSeen = now;
+            if (showTopo.Checked && topoStrength != OsmOverlay.TopoOpacity) { topoStrength = OsmOverlay.TopoOpacity; canvas.Invalidate(); }
+            var news = showStreets.Checked && streets.Tick(west, south, east, north, scale, still);
+            if (showTopo.Checked && topo.Tick(west, south, east, north, scale, still) || news) canvas.Invalidate();
         }
 
         // ------------------------------------------------------------------ OpenRailwayMap (background)
@@ -977,6 +1027,8 @@ namespace ORE
                         }
             }
 
+            if (showStreets.Checked) streets.Draw(g, ToScreen, scale, canvas.Size);
+            if (showTopo.Checked) topo.Draw(g, ToScreen, scale, canvas.Size);
             OsmTool.Draw(g, ToScreen, scale, west, south, east, north, true); // EXPERIMENTAL-OSM
             DrawTileJobs(g);
             DrawMarked(g);
@@ -1048,11 +1100,16 @@ namespace ORE
                 }
             }
             using (var hint = new Font("Segoe UI", 7.5f))
+            using (var pale = new SolidBrush(Color.FromArgb(215, canvas.BackColor)))
+            {
+                if (showTopo.Checked || showStreets.Checked) g.FillRectangle(pale, 0, canvas.Height - 17, canvas.Width, 17);
                 g.DrawString("N \u2191   drag pan, wheel zoom, click select, right-click tile menu, double-click move camera, Ctrl + click / Shift + box select tiles", hint, Brushes.DimGray, 4, canvas.Height - 16);
-            if (showRailways.Checked || OsmTool.File != null) // EXPERIMENTAL-OSM
+            }
+            if (showRailways.Checked || showStreets.Checked || showTopo.Checked || OsmTool.File != null) // EXPERIMENTAL-OSM
                 using (var credit = new Font("Segoe UI", 7.5f))
                 {
-                    var text = showRailways.Checked ? RailwayMap.Credit + ", " + RailwayMap.OsmCredit : OsmTool.Credit;
+                    var text = showRailways.Checked ? RailwayMap.Credit + ", " + RailwayMap.OsmCredit : showStreets.Checked ? RailwayMap.OsmCredit : OsmTool.File != null ? OsmTool.Credit : null;
+                    if (showTopo.Checked) text = TopoMaps.Credit + (text == null ? "" : "; " + text);
                     var size = g.MeasureString(text, credit);
                     var x = Math.Max(4, canvas.Width - size.Width - 4);
                     using (var back = new SolidBrush(Color.FromArgb(190, canvas.BackColor))) g.FillRectangle(back, x, canvas.Height - 31, size.Width, 14);
@@ -1061,7 +1118,7 @@ namespace ORE
             if (showRailways.Checked) railwaysDrawn = RailwayState;
             var left = TileJobs.Count;
             var shifts = ORE.TrackDb.TileShiftStore.Tiles.Count;
-            if (cover.Any || showRailways.Checked || left > 0 || shifts > 0 || OsmTool.File != null)
+            if (cover.Any || showRailways.Checked || showStreets.Checked || showTopo.Checked || left > 0 || shifts > 0 || OsmTool.File != null)
                 using (var legend = new Font("Segoe UI", 7.5f))
                 using (var edge = new Pen(Color.FromArgb(150, 150, 140)))
                 {
@@ -1069,8 +1126,20 @@ namespace ORE
                     var rows = new List<(Color, string)>();
                     if (cover.Any) { rows.Add((MapColor, "Map textures and heights")); rows.Add((PlainColor, "Terrain, no map textures")); }
                     if (showRailways.Checked) rows.Add((RailwayColor, railwaysDrawn));
+                    if (showStreets.Checked) rows.Add((Color.FromArgb(242, 239, 233), streets.State));
+                    if (showTopo.Checked) rows.Add((Color.FromArgb(170, 110, 60), topo.State));
                     rows.AddRange(OsmTool.Legend); // EXPERIMENTAL-OSM
                     if (left > 0) rows.Add((JobColor(new TileJob()), left + (left == 1 ? " tile job" : " tile jobs")));
+                    // Over a map the words need a ground of their own.
+                    if (showTopo.Checked || showStreets.Checked)
+                        using (var pale = new SolidBrush(Color.FromArgb(215, canvas.BackColor)))
+                        {
+                            var texts = rows.Select(q => q.Item2).ToList();
+                            if (cover.AnyPictures && 2048 * scale >= YearWidth) texts.Add("Year: date of the map texture file");
+                            if (shifts > 0) texts.Add("Shifted, not finished");
+                            var wide = texts.Max(t => g.MeasureString(t, legend).Width) + 28;
+                            g.FillRectangle(pale, canvas.Width - wide, 0, wide, texts.Count * 15 + 8);
+                        }
                     foreach (var (color, text) in rows)
                     {
                         var size = g.MeasureString(text, legend);

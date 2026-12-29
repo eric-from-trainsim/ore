@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-27 15:25 UTC  Created (user: service addresses can change, so they are settings on their own tab, with the keywords the imagery services have).
 //                         The addresses of the internet services, Settings > Services. The imagery services stay in ImageryServices.ini and are shown on that tab too.
+//   2026-12-29 14:26 UTC  topoIndexService: the list of the USGS historical topo sheets.
 
 using System;
 using System.Collections.Generic;
@@ -19,7 +20,7 @@ namespace ORE
     {
         public const string Section = "Services";
         public const string OsmData = "osmDataService", OsmExport = "osmExportPage", Railways = "railwayMapService",
-            Dep3 = "height3depService", Lidar = "lidarIndexService", Hrdem = "heightHrdemService", TerrainTiles = "heightTerrainTileService", Srtm = "heightSrtmService";
+            Dep3 = "height3depService", Lidar = "lidarIndexService", Hrdem = "heightHrdemService", TerrainTiles = "heightTerrainTileService", Srtm = "heightSrtmService", Topo = "topoIndexService";
 
         /// <summary>Built-in address and the keywords it can't do without.</summary>
         static readonly Dictionary<string, (string Address, string[] Needs)> Known = new Dictionary<string, (string, string[])>(StringComparer.OrdinalIgnoreCase)
@@ -27,6 +28,7 @@ namespace ORE
             [OsmData] = ("https://overpass.private.coffee/api/interpreter", new string[0]),
             [OsmExport] = ("https://www.openstreetmap.org/export#map={zoom}/{lat}/{lon}", new string[0]),
             [Railways] = ("https://tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png", new[] { "{z}", "{x}", "{y}" }),
+            [Topo] = ("https://prd-tnm.s3.amazonaws.com/StagedProducts/Maps/Metadata/historicaltopo.zip", new string[0]),
             [Dep3] = ("https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox={xmin},{ymin},{xmax},{ymax}&bboxSR=3857&imageSR=3857&size={width},{height}&format=tiff&pixelType=F32&noData=-999999&noDataInterpretation=esriNoDataMatchAny&interpolation=RSP_BilinearInterpolation&f=image",
                 new[] { "{xmin}", "{ymin}", "{xmax}", "{ymax}", "{width}", "{height}" }),
             [Lidar] = ("https://raw.githubusercontent.com/hobuinc/usgs-lidar/master/boundaries/resources.geojson", new string[0]),

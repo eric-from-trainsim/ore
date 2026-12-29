@@ -14,6 +14,7 @@
 //   2026-12-27 14:30 UTC  View > Tool icons follows its setting.
 //   2026-12-27 17:55 UTC  showStatusBar.
 //   2026-12-28 21:59 UTC  editingLock and editorName are read when a route opens.
+//   2026-12-29 14:46 UTC  Topo map opacity is taken over.
 
 using System;
 using System.Collections.Generic;
@@ -137,6 +138,7 @@ namespace Orts.Viewer3D.Processes
             // 3D view.
             if (changed.Contains("cameraHeightLock") && Viewer.EditorCamera != null) Viewer.EditorCamera.LockHeight = settings.GetBool("cameraHeightLock", false);
             Orts.Viewer3D.OsmOverlay.Opacity = Math.Max(0, Math.Min(100, settings.GetInt("osmOverlayOpacity", 85))) / 100f;
+            Orts.Viewer3D.OsmOverlay.TopoOpacity = ORE.TopoMenu.OpacitySet;
             if (changed.Contains("weatherSoundVolume")) SoundStream.EditorWeatherVolumeChanged();
             if (changed.Contains("terrainGridColor") || changed.Contains("terrainGridTileColor")) TerrainGrid.Redraw = true;
             if (changed.Contains("tdbPendingColor") || changed.Contains("wireLineHeight"))

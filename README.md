@@ -109,6 +109,10 @@ Change history:
 - 2026-12-29 03:51 UTC  Materials brush: eraser, square brush that follows the camera. Train paths: every kind of point can be removed.
 - 2026-12-29 05:23 UTC  Smooth angle, Track follows terrain and Set grade take pieces with 2 to 9 tracks, and tracks beside each other.
 - 2026-12-29 06:07 UTC  Spike paths with up to 20 tracks on each side; Smooth curve and Straighten track change all tracks together.
+- 2026-12-29 12:40 UTC  Objects with a .gltf or .glb shape can be selected with the mouse.
+- 2026-12-29 14:15 UTC  The shapes of dynamic switches are stored in the route's own SHAPES folder; nothing is written outside the route.
+- 2026-12-29 14:40 UTC  USGS historical topo maps over the ground and in the plan view, by scale and year (United States).
+- 2026-12-29 14:54 UTC  USGS topo maps are a layer of their own over the OSM map, with opacity and an offset for each sheet; OSM map in the plan view.
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build

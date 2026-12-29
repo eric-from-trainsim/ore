@@ -93,6 +93,7 @@
 //   2026-12-26 02:17 UTC  User: deleting a road removes its RDB lines too, in the same undo step.
 //   2026-12-26 15:45 UTC  User: overlapping track shaded salmon (OverlapShade.cs).
 //   2026-12-27 02:34 UTC  OutlineMaterial: the edges of the spike path ribbon, seen through the ground.
+//   2026-12-29 12:36 UTC  .gltf / .glb objects can be selected with the mouse: their triangles are read by GltfTriangles (a tester's report).
 
 using System;
 using System.Collections.Generic;
@@ -998,6 +999,7 @@ namespace Orts.Viewer3D
             Vector3[] result = null;
             try
             {
+                if (GltfTriangles.Is(shapePath)) return GltfTriangles.Read(shapePath);
                 var shape = new ShapeFile(shapePath, true).shape;
                 var level = shape?.lod_controls?.FirstOrDefault()?.distance_levels?.FirstOrDefault();
                 if (shape?.points != null && level?.sub_objects != null)
@@ -1601,6 +1603,7 @@ namespace Orts.Viewer3D
 
         XnaBox? ShapePointsBox(string shapePath)
         {
+            if (GltfTriangles.Is(shapePath)) return TrianglesBox(shapePath);
             if (ShapePointBoxes.TryGetValue(shapePath, out var cached))
                 return cached;
             XnaBox? box = null;

@@ -256,6 +256,10 @@ Change history:
 - 2026-12-29 03:51 UTC  7 = eraser, 8 = brush round / square (terrain brush, Materials). Plan view: Remove point for train paths.
 - 2026-12-29 05:23 UTC  Smooth angle, Track follows terrain, Set grade: pieces with 2 to 9 tracks and tracks side by side.
 - 2026-12-29 06:07 UTC  Spike path: up to 20 more tracks on each side. Smooth curve and Straighten track take all tracks of a path, and tracks side by side.
+- 2026-12-29 12:40 UTC  Objects with a .gltf or .glb shape can be selected with the mouse.
+- 2026-12-29 14:15 UTC  The shapes of dynamic switches are stored in the route's own SHAPES folder; switches made before are brought in.
+- 2026-12-29 14:40 UTC  View > USGS topo maps; USGS topo tick in the plan view. No new keys.
+- 2026-12-29 14:54 UTC  USGS topo maps are a layer of their own above the OSM overlay: View > Topo map options with scale, year, Opacity and Offset.... Plan view: tick OSM map, button Topo map.... No new keys.
 
 ## Starting ORE
 
@@ -460,9 +464,11 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
     track in the same place: before the junction, and after it. On a double (or triple) piece the other tracks become
     dynamic track too. Rails and ballast then look as the route's track profile, not as the old shape. Not possible on
     switches, crossings, tunnels, rack track, turntables and pieces with more than 4 tracks; the message says why.
-  - **One object**: the switch draws itself. ORE makes its shape from the route's track profile and Save puts it in Global\SHAPES as
-    ORE_<route>_Switch<number>.s (with .sd); take those files along when you copy the route to another PC. The points don't
-    move. Only with a track profile that uses 3D templates is the switch still drawn by two overlay dynamic tracks.
+  - **One object**: the switch draws itself. ORE makes its shape from the route's track profile and Save puts it in the route's own
+    SHAPES folder as ORE_<route>_Switch<number>.s (with .sd). The world file and the route's OpenRails\TSECTION.DAT name it
+    there, so nothing outside the route changes and the switch goes along when you copy the route. Switches made before with a
+    shape in Global\SHAPES are brought in when the route is opened, and also after the route folder got a new name: a message
+    tells how many, and Save keeps it. The old files in Global\SHAPES stay where they are. The points don't move. Only with a track profile that uses 3D templates is the switch still drawn by two overlay dynamic tracks.
   - **Make switch one object** (right-click a switch made before, or its overlay track): gives it its own shape and removes
     the two overlay tracks. One undo step; the junction keeps its UiD and place, so the track database does not change.
   - The switch lies on the one track piece at the sever point. Where that piece or the new path is shorter than the set
@@ -777,6 +783,16 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 - **Latitude / longitude origin** (Settings > Route Files; belongs to the chosen or open route): openrails (default, new routes) or alternate, for a
   route whose terrain or track was placed with an editor that starts the grid 11 m further east and 16 m further south. Imagery, height imports, map overlays, marker flags and coordinates all follow it.
   The two are 11 m east-west and 16 m north-south apart. Imagery and heights already in the route stay until they are run again.
+- **View > USGS topo maps** (United States only): scanned topographic maps of the US Geological Survey, 1879 to 2006, over the tiles around the camera,
+  editor only (not saved). They are a layer of their own above the OSM overlay; show either one or both. **View > Topo map options** lists the scales and years
+  there are at the camera. Choose Newest, Oldest or a year; a place without a sheet of that year shows the nearest year. The scale stays the one you chose, and
+  where it has no sheet nothing is drawn. **Opacity** (25 to 100 %; Settings > Imagery > Topo map opacity) sets how strongly they cover the ground or the OSM map.
+  **Offset...** moves them, because old sheets are off by some metres, some by much more: show the OSM overlay below them, find a crossing of old roads, slide
+  the opacity to and fro and change East and North until both maps agree. **Move this sheet only** moves the sheet under the camera, since each one is off by
+  its own amount; **Move all sheets of this route** gives all the same offset and replaces those of single sheets. **Reset** takes the offset away. The most is
+  1,500 m (4,921 ft). It comes on top of the route's imagery offset and moves only the topo maps. Scale, year and offsets belong to the route (ORE-route.ini).
+  The first use fetches a list of 17 MB, then each sheet once (3 to 12 MB). They are kept in UserData\Imagery\Topo; Clear cache leaves them there, and you may
+  delete the folder. The address of the list is in Settings > Services.
 - **View > OpenRailwayMap lines**: railway lines on the ground, 1 m wide along the middle of each track, in the colors of the map, alone
   or on top of the OSM overlay, editor only (not saved). They are traced from the map's pictures: names, kilometre numbers and level crossing signs are left
   out and the line is carried on under them (a sharp curve under a long name can leave a gap). The tile under the camera comes first. The plan view has the same lines.
@@ -954,6 +970,10 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 **OpenRailwayMap** (tick, kept as Settings > General): the railway lines of OpenRailwayMap in blue-green under the route's own track, never drawn
 wider than track. Only the part in the window is asked for, once the map has stood still; the top right corner says when it is loading or the server gives no
 answer (asked again after a minute). They follow the route's imagery offset and latitude / longitude origin.
+
+**OSM map** and **USGS topo** (ticks, kept as Settings > General): the street map and the USGS topo maps under the route's track, the topo maps above the street
+map. **Topo map...** has the scales and years at the middle of the map, Opacity and Offset...; all of it is the same as in the 3D view. The top right corner says
+when a map is loading, when the server gives no answer (asked again after a minute), when there is no topo sheet of that scale here, and when to zoom in.
 
 ### Marks on the tiles in the plan view
 

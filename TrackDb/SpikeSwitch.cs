@@ -27,6 +27,7 @@
 //   2026-12-24 22:42 UTC  User: a dynamic switch is one object. Shape.FileName, MakeFile: each switch has its own shape file, in the temp
 //                         folder until Save puts it in Global\SHAPES (Locate finds it there meanwhile). Switches from before
 //                         (OverlaidFileName) keep their two overlay tracks until they are changed over.
+//   2026-12-29 14:09 UTC  User: switch shapes are stored with the route. Their files go to the route's SHAPES folder and are named from Global\SHAPES (../../ROUTES/route/SHAPES/name.s). BringIntoRoute does the same for switches made before and after the route folder got a new name.
 
 using System;
 using System.Collections.Generic;
@@ -53,12 +54,12 @@ namespace ORE.TrackDb
         {
             public uint Id;
             public uint[] Main, Diverging;
-            /// <summary>The switch's own shape in Global\SHAPES, or OverlaidFileName.</summary>
+            /// <summary>The switch's own shape as seen from Global\SHAPES (../../ROUTES/route/SHAPES/name.s), or OverlaidFileName.</summary>
             public string FileName = OverlaidFileName;
             static string Path(uint[] ids) => ids.Length.ToString(Inv) + " 0 0 0 0 " + string.Join(" ", ids.Select(i => i.ToString(Inv)));
             public string Text() =>
                 "\tTrackShape ( " + Id.ToString(Inv) + "\r\n" +
-                "\t\tFileName ( " + FileName + " )\r\n" +
+                "\t\tFileName ( " + (FileName.IndexOfAny(new[] { ' ', '(', ')' }) >= 0 ? "\"" + FileName + "\"" : FileName) + " )\r\n" +
                 "\t\tNumPaths ( 2 )\r\n" +
                 "\t\tMainRoute ( 0 )\r\n" +
                 "\t\tClearanceDist ( 15.0 )\r\n" +
@@ -95,9 +96,10 @@ namespace ORE.TrackDb
         {
             var r = new SpikeSwitchShapes
             {
-                RoutePath = routePath, ShapesFolder = FindFolder(FindFolder(basePath ?? "", "GLOBAL") ?? "", "SHAPES") ?? Path.Combine(basePath ?? "", "GLOBAL", "SHAPES"),
+                RoutePath = routePath, ShapesFolder = RouteShapes(routePath), GlobalShapes = GlobalShapesOf(basePath),
             };
             lock (Waiting) Waiting.Clear();
+            Open(routePath, basePath);
             var orFolder = FindFolder(routePath, "OpenRails") ?? Path.Combine(routePath, "OpenRails");
             r.FilePath = FindFile(orFolder, "TSECTION.DAT") ?? Path.Combine(orFolder, "TSECTION.DAT");
             if (File.Exists(r.FilePath))
@@ -159,9 +161,64 @@ namespace ORE.TrackDb
             return encoding.GetString(bytes, skip, bytes.Length - skip);
         }
 
-        // ---- the switches' own shape files (Global\SHAPES, where Open Rails looks for track shapes) ----
+        // ---- the switches' own shape files. They lie in the route's SHAPES folder, so that nothing outside the route changes
+        // ---- (user 2026-12-29). Open Rails looks for track shapes in Global\SHAPES, so their name leads from there to the route.
 
-        string RoutePath, ShapesFolder;
+        string RoutePath, ShapesFolder, GlobalShapes;
+
+        static string RouteShapes(string routePath) => FindFolder(routePath ?? "", "SHAPES") ?? Path.Combine(routePath ?? "", "SHAPES");
+        static string GlobalShapesOf(string basePath) => FindFolder(FindFolder(basePath ?? "", "GLOBAL") ?? "", "SHAPES") ?? Path.Combine(basePath ?? "", "GLOBAL", "SHAPES");
+
+        /// <summary>The open route's SHAPES folder and Global\SHAPES, where Locate looks for a switch shape that is not where its name says.</summary>
+        static volatile string[] Places = new string[0];
+
+        /// <summary>Tell Locate which route is open (before its tiles are drawn).</summary>
+        public static void Open(string routePath, string basePath) => Places = new[] { RouteShapes(routePath), GlobalShapesOf(basePath) };
+
+        /// <summary>Is this file name one of ORE's own switch shapes?</summary>
+        public static bool IsSwitchName(string fileName) => fileName != null
+            && System.Text.RegularExpressions.Regex.IsMatch(NameOf(fileName), @"^ORE_.+_Switch\d+\.s$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+        static string NameOf(string fileName) => fileName.Substring(fileName.LastIndexOfAny(new[] { '/', '\\' }) + 1);
+
+        /// <summary>A switch shape's name in the .w files and tsection.dat: the way from Global\SHAPES to the route's SHAPES. With
+        /// forward slashes, because a single \ is an escape sign in these files.</summary>
+        public string NameInRoute(string fileName) => Path.GetRelativePath(GlobalShapes, Path.Combine(ShapesFolder, NameOf(fileName))).Replace('\\', '/');
+
+        /// <summary>After loading: switch shapes named otherwise (they were in Global\SHAPES before, or the route folder has a new
+        /// name). Their tsection.dat names are put right here, their files wait for Save, and the pieces whose .w name has to change
+        /// come back with the new name. tiles = the tiles with switches; tile = the pieces in a tile's .w file, or null.</summary>
+        public List<(PieceKey Key, string FileName)> BringIntoRoute(IEnumerable<(int TileX, int TileZ)> tiles, Func<int, int, List<TrackPiece>> tile, TsectionCatalog catalog)
+        {
+            var result = new List<(PieceKey, string)>();
+            if (Unreadable) return result;
+            // Can the shape be used from the route's folder? A file that is only in Global\SHAPES is copied by the next Save.
+            bool Ready(string fileName)
+            {
+                var name = NameOf(fileName);
+                if (File.Exists(Path.Combine(ShapesFolder, name))) return true;
+                lock (Waiting)
+                {
+                    if (Waiting.ContainsKey(name)) return true;
+                    var global = Path.Combine(GlobalShapes, name);
+                    if (!File.Exists(global)) return false;
+                    Waiting[name] = new WaitingFile { TempPath = global };
+                    return true;
+                }
+            }
+            bool Wrong(string fileName) => IsSwitchName(fileName) && !string.Equals(fileName, NameInRoute(fileName), StringComparison.OrdinalIgnoreCase);
+            foreach (var shape in Shapes.Where(s => Wrong(s.FileName) && Ready(s.FileName)))
+            {
+                shape.FileName = NameInRoute(shape.FileName);
+                Dirty = true;
+                Register(shape, catalog);
+            }
+            foreach (var (x, z) in tiles.Distinct())
+                foreach (var piece in tile(x, z) ?? new List<TrackPiece>())
+                    if (!piece.IsDynamic && piece.ShapeIndex >= FirstId && Wrong(piece.FileName) && Ready(piece.FileName))
+                        result.Add((piece.Key, NameInRoute(piece.FileName)));
+            return result;
+        }
 
         sealed class WaitingFile
         {
@@ -172,22 +229,25 @@ namespace ORE.TrackDb
         /// <summary>Shape files made but not saved yet, by name: they lie in the temp folder until File > Save.</summary>
         static readonly Dictionary<string, WaitingFile> Waiting = new Dictionary<string, WaitingFile>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>Where a shape file can be read now: a switch shape that is not saved yet lies in the temp folder.</summary>
+        /// <summary>Where a shape file can be read now: a switch shape that is not saved yet lies in the temp folder, and one that is not
+        /// where its name says (the route folder was renamed) may be in the open route or in Global\SHAPES.</summary>
         public static string Locate(string path)
         {
             if (string.IsNullOrEmpty(path)) return path;
             lock (Waiting)
-                return Waiting.Count > 0 && Waiting.TryGetValue(Path.GetFileName(path), out var file) ? file.TempPath : path;
+                if (Waiting.Count > 0 && Waiting.TryGetValue(Path.GetFileName(path), out var file)) return file.TempPath;
+            if (!IsSwitchName(path) || File.Exists(path)) return path;
+            return Places.Select(p => Path.Combine(p, NameOf(path))).FirstOrDefault(File.Exists) ?? path;
         }
 
-        /// <summary>The file name for a switch of this route (Global\SHAPES is shared by all routes).</summary>
+        /// <summary>The file name for a switch of this route (with the route's name, so that shapes of merged routes don't clash).</summary>
         string NameFor(uint id)
         {
             var route = Path.GetFileName((RoutePath ?? "").TrimEnd('\\', '/'));
             return "ORE_" + new string(route.Select(c => c < 128 && char.IsLetterOrDigit(c) || c == '-' ? c : '_').ToArray()) + "_Switch" + id.ToString(Inv) + ".s";
         }
 
-        /// <summary>Give a switch its own shape: written to the temp folder now, to Global\SHAPES by Save. gone tells whether
+        /// <summary>Give a switch its own shape: written to the temp folder now, to the route's SHAPES by Save. gone tells whether
         /// the switch is undone at that moment (then its file is not written).</summary>
         public void MakeFile(Shape shape, IList<DynSection> main, IList<DynSection> diverging, SwitchProfile profile, Func<bool> gone, TsectionCatalog catalog)
         {
@@ -198,7 +258,7 @@ namespace ORE.TrackDb
             File.WriteAllText(temp, SwitchShapeFile.Text(main, diverging, profile), Encoding.Unicode);
             File.WriteAllText(temp + "d", SwitchShapeFile.DescriptorText(name, profile), Encoding.Unicode);
             lock (Waiting) Waiting[name] = new WaitingFile { TempPath = temp, Gone = gone };
-            shape.FileName = name;
+            shape.FileName = NameInRoute(name);
             Dirty = true;
             Register(shape, catalog);
         }
@@ -219,6 +279,7 @@ namespace ORE.TrackDb
                 foreach (var extra in new[] { "", "d" })
                 {
                     var target = Path.Combine(ShapesFolder, file.Key + extra);
+                    if (!File.Exists(file.Value.TempPath + extra)) continue;
                     if (File.Exists(target))
                         ORE.Formats.BackupStore.Copy(target, target + DateTime.Now.ToString("yyyyMMdd-HHmm", Inv) + ".bak");
                     File.Copy(file.Value.TempPath + extra, target, true);

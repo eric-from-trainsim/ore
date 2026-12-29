@@ -10,6 +10,7 @@
 //                         It begins at the .trk and goes on from file to file: world and sound files, shapes, textures, tiles,
 //                         environments, sounds, activities, services, paths and consists. A file it does not know the purpose
 //                         of is listed apart, never as unused.
+//   2026-12-29 14:09 UTC  Track shapes in the route's own SHAPES folder (dynamic switches) count as used.
 
 using System;
 using System.Collections.Concurrent;
@@ -330,10 +331,21 @@ namespace ORE.Formats
         /// <summary>Shapes to read: path, name for messages, library.</summary>
         List<(string Path, string By, bool Library)> Waiting = new List<(string, string, bool)>();
 
+        /// <summary>A track shape named from Global\SHAPES that lies in this route's own SHAPES folder (..\..\ROUTES\route\SHAPES\name.s):
+        /// its name there, else null.</summary>
+        string InThisRoute(string name)
+        {
+            if (!name.StartsWith("..", StringComparison.Ordinal)) return null;
+            var full = Full(Base, "GLOBAL\\SHAPES\\" + name); var shapes = Full(Route, "SHAPES");
+            return full != null && shapes != null && full.StartsWith(shapes + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                ? full.Substring(shapes.Length + 1).Replace('/', '\\') : null;
+        }
+
         void Shape(string name, bool global, string by)
         {
             if (string.IsNullOrWhiteSpace(name)) return;
             name = name.Replace('/', '\\').Trim();
+            if (global && InThisRoute(name) is string own) { Shape(own, false, by); return; }
             if (global)
             {
                 if (!Done.Add("global|" + name))

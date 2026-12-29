@@ -81,6 +81,7 @@
 //   2026-12-26 15:54 UTC  User: smoothing of small gaps (trackSmoothJoints, trackSmoothGap).
 //   2026-12-28 17:26 UTC  Check, RebuildAll, RebuildPending and Fix tell their part of the work (WorkProgress).
 //   2026-12-28 17:45 UTC  Check lists a folder with track profiles under a wrong name (ProfileFolder).
+//   2026-12-29 14:09 UTC  Switch shapes from before are brought into the route (SwitchesToRename).
 
 using System;
 using System.Collections.Generic;
@@ -261,6 +262,20 @@ namespace Orts.Viewer3D
                     var set = store.Load(routePath);
                     foreach (var problem in set.Problems)
                         ORE.OreLog.Step("TDB: " + problem);
+                    var renames = new List<(PieceKey Key, string FileName)>();
+                    if (switchShapes != null && switchShapes.Shapes.Count > 0 && set.Tdb != null && !ORE.Formats.RouteAccess.ReadOnly) // EXPERIMENTAL-SPIKESWITCH: switches from before, or a renamed route folder
+                        try
+                        {
+                            renames = switchShapes.BringIntoRoute(
+                                set.Tdb.AllNodes.SelectMany(n => n.Sections).Where(s => s.ShapeIndex >= SpikeSwitchShapes.FirstId).Select(s => (s.Piece.TileX, s.Piece.TileZ)),
+                                (tileX, tileZ) =>
+                                {
+                                    var file = Path.Combine(routePath, "WORLD", TrackPieces.WorldFileName(tileX, tileZ));
+                                    try { return File.Exists(file) ? TrackPieces.Read(file, catalog) : null; }
+                                    catch (Exception error) { ORE.OreLog.Step("Spike switches: could not read " + file + ": " + error.Message); return null; }
+                                }, catalog);
+                        }
+                        catch (Exception error) { ORE.OreLog.Step("Spike switches: shapes not brought into the route: " + error); }
                     lock (Lock)
                     {
                         RoutePath = routePath;
@@ -269,6 +284,7 @@ namespace Orts.Viewer3D
                         SwitchShapes = switchShapes; // EXPERIMENTAL-SPIKESWITCH
                         SwitchOverlays = switchOverlays; // EXPERIMENTAL-SPIKESWITCH
                         Network = set;
+                        SwitchesToRename = renames;
                         var used = new[] { set.Tdb, set.Rdb }.Where(m => m != null).SelectMany(m => m.AllNodes).Where(n => n.Kind == TdbNodeKind.Vector).SelectMany(n => n.Sections).ToList();
                         routeTsection.Reserve(used.Select(s => s.SectionIndex), used.Select(s => s.ShapeIndex).Where(k => k < SpikeSwitchShapes.FirstId)); // EXPERIMENTAL-SPIKESWITCH: FirstId
                         Overlays = overlays;
@@ -367,6 +383,9 @@ namespace Orts.Viewer3D
         /// <summary>Spike switch TrackShapes (route OpenRails\TSECTION.DAT) and their overlays (ORE-spikeswitches.txt).</summary>
         public static SpikeSwitchShapes SwitchShapes { get; private set; } // EXPERIMENTAL-SPIKESWITCH
         public static SpikeSwitchOverlays SwitchOverlays { get; private set; } // EXPERIMENTAL-SPIKESWITCH
+
+        /// <summary>Switch pieces whose .w name has to lead to the route's own SHAPES folder; the editor takes them over once.</summary>
+        public static volatile List<(PieceKey Key, string FileName)> SwitchesToRename;
 
         /// <summary>A new spike switch shape (numbers from 200000) whose paths are these route dynamic sections.</summary>
         public static SpikeSwitchShapes.Shape AddSwitchShape(uint[] mainSections, uint[] divergingSections) // EXPERIMENTAL-SPIKESWITCH

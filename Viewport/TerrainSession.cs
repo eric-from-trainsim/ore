@@ -28,6 +28,7 @@
 //   2026-12-27 19:16 UTC  The files of removed tiles are deleted after the tiles are written, outside the lock, with a progress window for many of them (user:
 //                         the save froze for 98 seconds).
 //   2026-12-29 03:36 UTC  Eraser, PaintShape and PaintUid: taking paint off with the Materials brush, square brush.
+//   2026-12-29 14:26 UTC  Open takes over the route's choice of topo sheets (TopoMaps.Open).
 
 using System;
 using System.Collections.Generic;
@@ -121,6 +122,7 @@ namespace ORE
             Eraser = false;
             ORE.Geo.GridOrigin.Use(routePath);
             ORE.Imagery.ImageryOffset.Load(routePath);
+            ORE.Imagery.TopoMaps.Open(routePath);
             Store = new MstsTerrainStore(routePath);
             try { Materials = MaterialLibrary.Load(routePath); }
             catch (Exception e) { Materials = new MaterialLibrary(); Trace.TraceWarning("ORE terrain: terrainmaterials.dat not read: {0}", e.Message); }

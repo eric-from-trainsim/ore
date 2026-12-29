@@ -26,6 +26,7 @@
 //   2026-12-24 22:42 UTC  User: a dynamic switch is one object. ApplySwitch gives the junction its own shape made from the track profile
 //                         (SwitchShapeFile) and lays no overlay tracks (only for profiles with 3D templates). Right-click Make switch
 //                         one object does it for switches from before. TooCloseToSwitch looks at the switches themselves.
+//   2026-12-29 14:09 UTC  User: switch shapes are stored with the route; RenameSwitches.
 
 using System;
 using System.Collections.Generic;
@@ -290,6 +291,24 @@ namespace Orts.Viewer3D
 
         // ---- one object per switch ----
 
+        /// <summary>UI thread, once after loading: the .w names of switches whose shapes now lie in the route's SHAPES folder. Unsaved
+        /// changes like any other, without an undo step. Returns how many.</summary>
+        public int RenameSwitches(List<(PieceKey Key, string FileName)> list)
+        {
+            var count = 0;
+            lock (Lock)
+                foreach (var (key, fileName) in list)
+                {
+                    var obj = GetTile(key.TileX, key.TileZ).FirstOrDefault(o => !o.Deleted && o.Source is TrackObj && o.Source.UID == (uint)key.UiD);
+                    if (obj == null) continue;
+                    var before = ObjectState.Capture(obj.Source);
+                    obj.Source.FileName = fileName;
+                    Commit(obj, before);
+                    count++;
+                }
+            return count;
+        }
+
         /// <summary>Make the switch's own shape file from a track profile. Null when done, else why it can't be.</summary>
         string GiveOwnShape(SpikeSwitchShapes.Shape shape, IList<DynSection> main, IList<DynSection> diverging, string profileId, Func<bool> gone)
         {
@@ -411,7 +430,7 @@ namespace Orts.Viewer3D
                 Focus = junction;
             }
             Trace.TraceInformation("ORE spike switch: shape {0} (junction {1} {2} UiD {3}) has its own shape file {4}, {5} overlay tracks removed", shape.Id, junction.TileX, junction.TileZ, junction.Source.UID, shape.FileName, overlays.Count);
-            return (true, Title + "it is one object now. Save writes its shape to Global\\SHAPES.");
+            return (true, Title + "it is one object now. Save writes its shape to the route's SHAPES folder.");
         }
 
         /// <summary>UI thread: place a planned switch as one undo step and record the new path.</summary>

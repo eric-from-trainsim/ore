@@ -27,6 +27,7 @@
 //   2026-12-25 01:59 UTC  User: microtex is optional over imagery. Without it the shader names ORE_flat.ace, an even grey.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-27 16:01 UTC  ImageryBuilder.FetchAsync: only gets a tile's images into the cache (download program).
+//   2026-12-29 14:49 UTC  Two tiles that need the same map picture at the same time no longer get in each other's way (a tile of the street map stayed empty).
 
 using System;
 using System.Collections.Generic;
@@ -245,8 +246,9 @@ namespace ORE.Imagery
             var path = CachePath(r);
             if (File.Exists(path))
             {
-                var cached = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-                if (ImageCodec.LooksLikeImage(cached)) { Interlocked.Increment(ref FromCache); return cached; }
+                byte[] cached = null;
+                try { cached = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false); } catch (IOException) { }   // another job is just writing it
+                if (cached != null && ImageCodec.LooksLikeImage(cached)) { Interlocked.Increment(ref FromCache); return cached; }
             }
             Exception last = null;
             for (int attempt = 0; attempt < 3; attempt++)
@@ -267,9 +269,11 @@ namespace ORE.Imagery
                     if (!ImageCodec.LooksLikeImage(bytes))
                         throw new ImageryException($"{service.Name}: the answer is not an image: {Preview(bytes)}", fatal: true);
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
-                    var tmp = path + ".part";
+                    // Tiles side by side share map pictures, and the 3D view and the plan view ask at the same time: each writes a file of its own.
+                    var tmp = path.Substring(0, path.Length - 4) + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".img.part";
                     await File.WriteAllBytesAsync(tmp, bytes, ct).ConfigureAwait(false);
-                    File.Move(tmp, path, true);
+                    try { File.Move(tmp, path, true); }
+                    catch (Exception e) when ((e is IOException || e is UnauthorizedAccessException) && File.Exists(path)) { try { File.Delete(tmp); } catch (IOException) { } }
                     Interlocked.Increment(ref Downloaded);
                     Interlocked.Add(ref BytesDownloaded, bytes.Length);
                     return bytes;

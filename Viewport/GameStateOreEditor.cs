@@ -224,6 +224,9 @@
 //   2026-12-29 03:36 UTC  The message of the brush key names the eraser.
 //   2026-12-29 05:16 UTC  User: Smooth angle on several lines at once (double track) keeps the pieces, also when they are dynamic track.
 //   2026-12-29 06:05 UTC  Smooth and Straighten told "No selection" although they had started; they tell again what they did.
+//   2026-12-29 14:09 UTC  Dynamic switches from before take their shapes from the route's own SHAPES folder (RenameSwitches).
+//   2026-12-29 14:28 UTC  User: View > USGS topo maps and Topo map sheets (scale and year); either they or the OSM overlay cover the ground.
+//   2026-12-29 14:46 UTC  User: topo maps as a layer of their own over the OSM overlay; View > Topo map options with opacity and Offset (TopoOffsetWindow).
 
 using System;
 using System.Collections.Generic;
@@ -273,6 +276,7 @@ namespace Orts.Viewer3D.Processes
             var settings = Game.Settings;
             Program.EditorMode = true;
             ORE.Formats.RouteAccess.Open(Start.RoutePath, Start.ReadOnly);
+            ORE.TrackDb.SpikeSwitchShapes.Open(Start.RoutePath, Path.GetDirectoryName(Path.GetDirectoryName(Start.RoutePath.TrimEnd('\\', '/'))));
             if (!ORE.Formats.RouteAccess.ReadOnly)
             {
                 try { ORE.Geo.GridOrigin.WriteDown(Start.RoutePath); }
@@ -774,6 +778,23 @@ namespace Orts.Viewer3D.Processes
                 if (osmRailways.Checked && ORE.TerrainSession.Store == null)
                     Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Warning, "OpenRailwayMap: the route's terrain is not loaded yet");
             };
+            var topo = new System.Windows.Forms.ToolStripMenuItem("&USGS topo maps") { CheckOnClick = true, ToolTipText = "Scanned USGS topographic maps, 1879 to 2006, over the tiles around the camera, alone or over the OSM overlay (United States; editor only, not saved to the route)" };
+            var topoSheets = new System.Windows.Forms.ToolStripMenuItem("&Topo map options") { ToolTipText = "Scale and year of the USGS topo maps, from the sheets there are at the camera, opacity and offset" };
+            topoSheets.DropDownItems.Add("...");
+            topoSheets.DropDownOpening += (s, e) =>
+            {
+                var c = Viewer.Camera;
+                ORE.TopoMenu.Fill(topoSheets.DropDownItems, ORE.Imagery.ImageryOffset.PlaceOf(c.TileX, c.TileZ, c.Location.X, c.Location.Z), Viewer.Simulator.RoutePath, () => topo.Checked = true, ShowTopoOffset);
+            };
+            topo.CheckedChanged += (s, e) =>
+            {
+                Orts.Viewer3D.OsmOverlay.TopoOpacity = ORE.TopoMenu.OpacitySet;
+                Orts.Viewer3D.OsmOverlay.Topo = topo.Checked;
+                ShowTitle();
+                if (topo.Checked)
+                    Viewer.Simulator.Confirmer?.Message(ORE.TerrainSession.Store == null ? ConfirmLevel.Warning : ConfirmLevel.Information, ORE.TerrainSession.Store == null ? "Topo maps: the route's terrain is not loaded yet"
+                        : "Topo maps: " + ORE.Imagery.TopoMaps.Describe(ORE.Imagery.TopoMaps.Choice) + ". Sheets are fetched the first time they are shown");
+            };
             osm.CheckedChanged += (s, e) =>
             {
                 Orts.Viewer3D.OsmOverlay.Opacity = Math.Max(0, Math.Min(100, ORE.EditorSettings.Current.GetInt("osmOverlayOpacity", 85))) / 100f;
@@ -798,6 +819,8 @@ namespace Orts.Viewer3D.Processes
                     item.Checked = (int)item.Tag == set;
             };
             view.DropDownItems.Add(osmOpacity);
+            view.DropDownItems.Add(topo);
+            view.DropDownItems.Add(topoSheets);
             view.DropDownItems.Add(osmRailways);
             var hideTerrain = new System.Windows.Forms.ToolStripMenuItem("Hide &terrain (show grid)") { CheckOnClick = true };
             hideTerrain.CheckedChanged += (s, e) =>
@@ -1482,7 +1505,7 @@ namespace Orts.Viewer3D.Processes
             };
             try
             {
-                PlanView = new ORE.PlanView(Viewer.EditorSelection, Start.RoutePath, CameraPlace, MoveCameraFromPlan);
+                PlanView = new ORE.PlanView(Viewer.EditorSelection, Start.RoutePath, CameraPlace, MoveCameraFromPlan, ShowTopoOffset);
                 PlanHost = new ORE.EditorLayout.DockHost(PlanView, "Plan view", "Plan", 5, "planViewDockSide") { DefaultFloatSize = new System.Drawing.Size(560, 560) };
             }
             catch (Exception error)
@@ -1991,7 +2014,8 @@ namespace Orts.Viewer3D.Processes
         void ShowTitle()
         {
             Game.Window.Title = ORE.BuildInfo.Title("Other Route Editor") + " - " + Viewer.Simulator.RouteName + (ORE.Formats.RouteAccess.ReadOnly ? "  [read-only" + (ORE.Formats.RouteLock.Holder != null ? ": " + ORE.Formats.RouteLock.Holder.Who + " is editing" : "") + "]" : "")
-                + (Orts.Viewer3D.OsmOverlay.Visible || Orts.Viewer3D.OsmOverlay.Railways ? "  |  Map " + ORE.Imagery.RailwayMap.OsmCredit : "") + (Orts.Viewer3D.OsmOverlay.Railways ? "; " + ORE.Imagery.RailwayMap.Credit : "");
+                + (Orts.Viewer3D.OsmOverlay.Visible || Orts.Viewer3D.OsmOverlay.Railways ? "  |  Map " + ORE.Imagery.RailwayMap.OsmCredit : "") + (Orts.Viewer3D.OsmOverlay.Railways ? "; " + ORE.Imagery.RailwayMap.Credit : "")
+                + (Orts.Viewer3D.OsmOverlay.Topo ? "  |  Map " + ORE.Imagery.TopoMaps.Credit : "");
             if (System.Windows.Forms.Control.FromHandle(Game.Window.Handle) is System.Windows.Forms.Form form) form.Text = Game.Window.Title;
         }
 
@@ -2848,6 +2872,20 @@ namespace Orts.Viewer3D.Processes
             });
         }
 
+        ORE.TopoOffsetWindow TopoOffsetWindow;
+
+        /// <summary>View > Topo map options > Offset, and the plan view's button.</summary>
+        void ShowTopoOffset() => RunGuarded(() =>
+        {
+            if (TopoOffsetWindow == null || TopoOffsetWindow.IsDisposed)
+            {
+                TopoOffsetWindow = new ORE.TopoOffsetWindow(Viewer.Simulator.RoutePath, () => { var c = Viewer.Camera; return ORE.Imagery.ImageryOffset.PlaceOf(c.TileX, c.TileZ, c.Location.X, c.Location.Z); });
+                TopoOffsetWindow.Location = new System.Drawing.Point(GameForm.Left + 24, GameForm.Top + 110);   // at the left, so that the maps are seen
+                TopoOffsetWindow.Show(GameForm);
+            }
+            TopoOffsetWindow.Activate();
+        });
+
         ORE.TileShiftWindow TileShiftWindow;
 
         /// <summary>Tools > Lift and shift tile.</summary>
@@ -3137,6 +3175,16 @@ namespace Orts.Viewer3D.Processes
                 System.Windows.Forms.Application.AddMessageFilter(EscapeHook);
                 System.Windows.Forms.Application.AddMessageFilter(new ORE.WheelGuard());
                 FirstFrame = false;
+            }
+            if (TdbSession.SwitchesToRename is { } switches && Viewer.EditorSelection != null)
+            {
+                TdbSession.SwitchesToRename = null;
+                var renamed = switches.Count > 0 ? Viewer.EditorSelection.RenameSwitches(switches) : 0;
+                if (renamed > 0)
+                {
+                    ORE.OreLog.Step("Dynamic switches: " + renamed + " use shapes in the route's own SHAPES folder now; saved with the next save");
+                    Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, renamed + (renamed == 1 ? " dynamic switch takes its" : " dynamic switches take their") + " shape from the route's own SHAPES folder now. Save to keep it.");
+                }
             }
             if (Viewer.EditorCamera != null && Viewer.EditorCamera.TogglePositionWindowRequested)
             {

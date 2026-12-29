@@ -8,6 +8,7 @@
 //                         draws such an object with AnimatedShape (the animation loops) instead of StaticShape. The
 //                         change goes through ApplyEdit, so it is undoable, redraws the tile and is saved by Ctrl+S.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-29 12:36 UTC  No warning in the log for .gltf / .glb shapes, which are not read as .s files.
 
 using System;
 using System.Collections.Concurrent;
@@ -28,7 +29,7 @@ namespace Orts.Viewer3D
         /// <summary>True when the shape file has an animations block with at least one animation.</summary>
         public static bool ShapeHasAnimations(string shapePath)
         {
-            if (string.IsNullOrEmpty(shapePath) || !File.Exists(shapePath))
+            if (string.IsNullOrEmpty(shapePath) || !File.Exists(shapePath) || GltfTriangles.Is(shapePath))
                 return false;
             return AnimatedShapes.GetOrAdd(shapePath, path =>
             {
