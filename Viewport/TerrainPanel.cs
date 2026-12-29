@@ -26,6 +26,7 @@
 //                         //                         uses the width of the pane. A material's texture is in the tip of its row.
 //   2026-12-29 03:36 UTC  User: Materials has a tick for the eraser and a brush shape, round or square.
 //   2026-12-29 18:18 UTC  User: Materials has a choice for the stroke, freehand or a line between two clicks.
+//   2026-12-29 19:47 UTC  User: Materials has a button that captures the ground inside the brush as a material.
 
 using System;
 using System.Collections.Generic;
@@ -241,9 +242,12 @@ namespace ORE
                 TerrainSession.NotifyChanged();
             };
             MaterialPreview = new TexturePreview(this);
+            var capture = Btn("Capture", "Click this, then click the ground in the 3D view: what the brush covers there becomes a new material to paint with. Map picture, patch texture and paint count, objects and water don't.", Capture);
+            EditorKeys.Follow(capture, () => capture.Text = "Capture" + EditorKeys.Hint("PaintCapture"));
             Row(mats, null, Beside(TerrainToolKind.Materials, MaterialList, MaterialPreview,
                 Btn("Browse...", "Choose a texture in any folder to paint with the brush; a copy goes into the route's TERRTEX folder (with its Snow, Spring and Autumn versions) and it joins the materials in the list", BrowseMaterial),
-                Btn("From Patch", "Make the texture chosen on the Patch tab a material and paint with it", AddMaterial)));
+                Btn("From Patch", "Make the texture chosen on the Patch tab a material and paint with it", AddMaterial),
+                capture));
             EraserBox = new CheckBox { AutoSize = true };
             EditorKeys.Follow(EraserBox, () => EraserBox.Text = "Eraser: take paint off" + EditorKeys.Hint("TerrainEraser"));
             EraserBox.CheckedChanged += (s, e) => { if (filling) return; TerrainSession.Eraser = EraserBox.Checked; TerrainSession.NotifyChanged(); };
@@ -507,6 +511,12 @@ namespace ORE
             if (answer == DialogResult.Cancel) return;
             Action work = () => Selection.TerrainReplaceTexture(answer == DialogResult.Yes ? here : null, texture);
             if (editor != null) editor.RunGuarded(work); else work();
+        }
+
+        void Capture()
+        {
+            if (!TerrainSession.Active) Orts.Viewer3D.Processes.GameStateOreEditor.Current?.ToggleBrush();
+            Selection.ArmCapture();
         }
 
         void AddMaterial()

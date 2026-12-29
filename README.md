@@ -116,6 +116,8 @@ Change history:
 - 2026-12-29 16:54 UTC  Saved LIDAR heights are no longer all kept in memory; placed objects and consists show sooner.
 - 2026-12-29 18:24 UTC  Terrain > Materials: a line tool paints straight lines between two clicks, with handles to adjust them first.
 - 2026-12-29 19:13 UTC  Right-click > Hide object leaves objects out of the 3D view for the session; View > Restore hidden objects.
+- 2026-12-29 19:51 UTC  The ground inside the brush can be captured as a material: Terrain > Materials > Capture, key 0, or right-click > Here > Paint > Pick for painting.
+- 2026-12-29 22:51 UTC  A click on track that is not in the TDB adds it (Settings > Track > Re-add to TDB on TrackObj Select, on by default).
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build

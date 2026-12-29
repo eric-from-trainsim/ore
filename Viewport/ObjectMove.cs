@@ -45,6 +45,7 @@
 //   2026-12-21 23:38 UTC  P6: nudge keys are the key map's NudgeForward / Back / Left / Right / Up / Down commands (EditorKeys).
 //   2026-12-22 18:51 UTC  Rotate mode: NumPad 8 2 4 6 tilt instead of moving (MSTS guide gap G3).
 //   2026-12-24 21:49 UTC  Moves go on across the tile border (TileMove.cs) instead of stopping at it.
+//   2026-12-29 22:46 UTC  User: a click without a drag also adds track that is not in the TDB (ReaddClicked).
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -346,6 +347,7 @@ namespace Orts.Viewer3D
                 try
                 {
                     SelectAt(DownX, DownY, false);
+                    ReaddClicked();
                 }
                 catch (Exception error)
                 {

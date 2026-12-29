@@ -36,6 +36,7 @@
 //                         during a stroke, Ctrl keeps the stroke on a straight line. Orange-red outline while paint is taken off.
 //   2026-12-29 03:49 UTC  Fixed: the brush outline was hidden under tiles with painted materials, because those are drawn later; it is drawn over the ground now.
 //   2026-12-29 18:18 UTC  User: line tool for painted materials (key 9, PaintLineTool.cs).
+//   2026-12-29 19:47 UTC  Capture of the ground inside the brush (MaterialCaptureTool.cs): key 0, or a click the button waits for (white outline).
 
 using System;
 using System.Collections.Generic;
@@ -94,6 +95,7 @@ namespace Orts.Viewer3D
             if (store == null) return false;
             TerrainSession.RetryFailed();
             FollowPaintLine();
+            FollowCapture();
             TerrainViewer.EditorProblem ??= problem => TerrainMessage("The 3D view can't show the last terrain edit, ORE keeps trying. The edit itself is kept. (" + problem + ")", true);
             HandleCutFillKeys();
             if (ORE.EditorKeys.Pressed("BrushToggle")) BrushToggleRequested = true;
@@ -165,6 +167,7 @@ namespace Orts.Viewer3D
                 if (ORE.EditorKeys.Pressed("TerrainCancel")) { lock (Lock) PendingHoles.Clear(); }
             }
 
+            if (HandleCapture()) return true;
             FollowPaintLine();
             if (PaintLineMode)
             {
@@ -799,12 +802,12 @@ namespace Orts.Viewer3D
             {
                 PreparePaintLine(frame, G, Line);
                 // A finished line has its handles, the next click is not a brush.
-                if (TerrainSession.Active && TerrainPointerValid && !(PaintLineMode && PaintLineB != null))
+                if (TerrainSession.Active && TerrainPointerValid && (CaptureArmed || !(PaintLineMode && PaintLineB != null)))
                 {
                     var r = TerrainSession.Tool == TerrainToolKind.Samples || TerrainSession.Tool == TerrainToolKind.Holes ? 2f : TerrainSession.Brush.Radius;
                     var painting = TerrainSession.Tool == TerrainToolKind.Materials;
-                    var color = TerrainSession.Tool == TerrainToolKind.Height && TShift || painting && (Erasing || PaintLineMode && PaintLineA != null && PaintLineErases) ? Color.OrangeRed : Color.Yellow;
-                    var at = painting && PaintLineMode && PaintLineA != null ? PaintLinePoint(PaintLineA.Value) : painting ? MaterialPoint() : (X: TerrainPointerX, Z: TerrainPointerZ);
+                    var color = CaptureArmed ? Color.White : TerrainSession.Tool == TerrainToolKind.Height && TShift || painting && (Erasing || PaintLineMode && PaintLineA != null && PaintLineErases) ? Color.OrangeRed : Color.Yellow;
+                    var at = CaptureArmed ? (X: TerrainPointerX, Z: TerrainPointerZ) : painting && PaintLineMode && PaintLineA != null ? PaintLinePoint(PaintLineA.Value) : painting ? MaterialPoint() : (X: TerrainPointerX, Z: TerrainPointerZ);
                     var square = painting && TerrainSession.PaintShape == PaintBrushShape.Square ? (TerrainToolUndo != null ? StrokeHeading : null) ?? Viewer.EditorCamera?.HeadingDegrees : null;
                     if (square != null)
                     {

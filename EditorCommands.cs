@@ -32,6 +32,7 @@
 //   2026-12-26 20:04 UTC  User: CameraFast and CameraSlow texts.
 //   2026-12-29 03:36 UTC  7 = eraser, 8 = brush round / square (terrain brush).
 //   2026-12-29 18:18 UTC  User: PaintLineToggle (9), the line tool for painted materials.
+//   2026-12-29 19:47 UTC  User: PaintCapture (0), the ground inside the brush becomes a material.
 
 using System;
 using System.Collections.Generic;
@@ -280,6 +281,7 @@ namespace ORE
             new EditorCommand("TerrainEraser", "Terrain", "Terrain", CommandKind.Pressed, "7", "", "Materials: eraser on / off (takes paint off)"),
             new EditorCommand("PaintBrushShape", "Terrain", "Terrain", CommandKind.Pressed, "8", "", "Materials: brush round / square"),
             new EditorCommand("PaintLineToggle", "Terrain", "Terrain", CommandKind.Pressed, "9", "", "Materials: line between two clicks / freehand"),
+            new EditorCommand("PaintCapture", "Terrain", "Terrain", CommandKind.Pressed, "0", "", "Materials: capture the ground inside the brush"),
             new EditorCommand("BrushSmaller", "Terrain", "Terrain", CommandKind.Pressed, "[", "", "Brush smaller"),
             new EditorCommand("BrushLarger", "Terrain", "Terrain", CommandKind.Pressed, "]", "", "Brush larger"),
             new EditorCommand("BrushWeaker", "Terrain", "Terrain", CommandKind.Pressed, "Shift+[", "", "Brush intensity down"),

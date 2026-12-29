@@ -12,6 +12,7 @@
 //                         points to the merged ones. The originals are kept in <route>\ORE-paintmerge.txt.
 //   2026-12-23 11:31 UTC  T1: asks RouteAccess first (read-only route).
 //   2026-12-26 20:49 UTC  Mark can be read by TerrainCover.
+//   2026-12-29 19:46 UTC  Partial, for MaterialCapture.cs.
 
 using System;
 using System.Collections.Concurrent;
@@ -26,7 +27,7 @@ using ORE.Imagery;
 
 namespace ORE.Terrain
 {
-    public sealed class TerrainPaintMerge
+    public sealed partial class TerrainPaintMerge
     {
         public const string FileName = "ORE-paintmerge.txt";
         internal const string Mark = "_paint_";
@@ -36,7 +37,7 @@ namespace ORE.Terrain
         static readonly string[] Seasons = { "", "Snow", "Spring", "Autumn" };
 
         /// <summary>What a patch showed before the merge, and what its merged texture was made from.</summary>
-        sealed class Entry
+        internal sealed class Entry
         {
             /// <summary>Of the texels and texture files used; "-" when the patch is not merged now.</summary>
             public string Hash = "-";

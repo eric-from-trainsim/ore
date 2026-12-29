@@ -82,6 +82,7 @@
 //   2026-12-28 17:26 UTC  Check, RebuildAll, RebuildPending and Fix tell their part of the work (WorkProgress).
 //   2026-12-28 17:45 UTC  Check lists a folder with track profiles under a wrong name (ProfileFolder).
 //   2026-12-29 14:09 UTC  Switch shapes from before are brought into the route (SwitchesToRename).
+//   2026-12-29 22:46 UTC  User: CanReadd / Readd, a clicked track piece that is not in the TDB goes in.
 
 using System;
 using System.Collections.Generic;
@@ -691,6 +692,49 @@ namespace Orts.Viewer3D
                     PendingPieces[piece.Key] = ((piece.IsRoad ? InRdb : InTdb).Contains(piece.Key) ? Pending.Readd : Pending.Include, piece);
                 }
                 Version++;
+            }
+        }
+
+        /// <summary>Is this track that a click may add: not in its database and not waiting to go in? Never waits (3D window's thread).</summary>
+        public static bool CanReadd(EditorObject obj)
+        {
+            if (!Ready || Working || obj?.Source == null || obj.Deleted || !IsTrackPiece(obj.Source) || ORE.Formats.RouteAccess.ReadOnly) return false;
+            if (!System.Threading.Monitor.TryEnter(Lock)) return false;
+            try
+            {
+                var key = new PieceKey(obj.TileX, obj.TileZ, (int)obj.Source.UID);
+                if (KeptOut(key)) return false;
+                return PendingPieces.TryGetValue(key, out var p) ? !Adds(p.State) : !InTdb.Contains(key) && !InRdb.Contains(key);
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(Lock);
+            }
+        }
+
+        /// <summary>User: a clicked track piece that is not in the database goes in (one undo step, as Z). near = the other track pieces
+        /// round it: a piece lying exactly on track that is in stays out, it would only double the line. Null = nothing to say.</summary>
+        public static string Readd(EditorObject obj, IEnumerable<TrackPiece> near, out bool added)
+        {
+            added = false;
+            if (!CanReadd(obj)) return null;
+            lock (Lock)
+            {
+                var piece = PieceOf(obj);
+                if (piece == null || TrackPieces.Layout(piece, Catalog).Problem != null) return null;
+                var db = piece.IsRoad ? "RDB" : "TDB";
+                var there = near.Where(p => p.IsRoad == piece.IsRoad && p.Key != piece.Key
+                    && (PendingPieces.TryGetValue(p.Key, out var state) ? Adds(state.State) : (p.IsRoad ? InRdb : InTdb).Contains(p.Key)));
+                if (TrackOverlays.FindDuplicates(new[] { piece }, there, Catalog, true).Count > 0)
+                    return "Not added to the " + db + ": it lies on other track. Z adds it anyway.";
+                (Pending, TrackPiece)? before = PendingPieces.TryGetValue(piece.Key, out var p0) ? p0 : ((Pending, TrackPiece)?)null;
+                (Pending, TrackPiece)? after = ((piece.IsRoad ? InRdb : InTdb).Contains(piece.Key) ? Pending.Readd : Pending.Include, piece);
+                PendingObjects[piece.Key] = obj;
+                Set(piece.Key, after);
+                Version++;
+                EditHistory.Done(new TdbToggleAction(new List<(PieceKey, (Pending, TrackPiece)?, (Pending, TrackPiece)?)> { (piece.Key, before, after) }));
+                added = true;
+                return "Added to the " + db + " (orange line). Ctrl+Z takes it back.";
             }
         }
 

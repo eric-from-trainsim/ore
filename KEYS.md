@@ -263,6 +263,8 @@ Change history:
 - 2026-12-29 16:54 UTC  Log level debug: lines "scenery" tell how long placed objects and train cars took to show. No new keys.
 - 2026-12-29 18:24 UTC  New key 9: paint a line between two clicks (Materials), with handles; Enter paints it, Escape drops it.
 - 2026-12-29 19:13 UTC  Right-click > Hide object and View > Restore hidden objects.
+- 2026-12-29 19:51 UTC  New key 0: capture the ground inside the brush as a material; also right-click > Here > Paint > Pick for painting.
+- 2026-12-29 22:51 UTC  A click on track that is not in the TDB / RDB adds it (setting Re-add to TDB on TrackObj Select).
 
 ## Starting ORE
 
@@ -670,6 +672,13 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   original. `<route>\ORE-paintmerge.txt` keeps the originals; do not delete it. Unchanged patches are not written again.
   Settings > Terrain: **Merge paint on save** (off = the originals come back when a tile is saved) and **Merged texture size**.
   Paint saved before this version is merged when its tile is saved after any terrain edit.
+- **Capture** (Materials): makes a material of the ground inside the brush. Three ways: the **Capture** button, then a click in the 3D view
+  (white outline, Escape cancels); key **0** for the ground under the pointer; right-click > **Here > Paint > Pick for painting** for the
+  right-clicked place, in every mode (turns the brush on). Size and shape of the brush say how much is taken, up to 128 m radius. The map
+  picture, the patch texture and paint count; objects, water and overlays don't. The texture `captured_001.dds` (next free number) goes into
+  TERRTEX at once, also into Snow, Spring and Autumn when the ground has textures there; Ctrl+S writes the material. It keeps its true size.
+  The capture is mixed over the 128 m that a material covers, so grass, gravel or fields come out even; a single thing such as a road line is
+  repeated all over. Ground painted all over with one material: that material is chosen, nothing new is made.
 - **Paint along**: right-click > **Here > Paint** (in every mode) > **Selected object** (any type; several at once too),
   **Nearest track** or **Nearest road**: the whole TDB or RDB vector closest to the right-clicked point, however far; the
   menu shows its number, length and distance. The first line shows the brush: material, size and type are the ones set
@@ -966,6 +975,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 | 7 | TerrainEraser | Terrain | Materials: eraser on / off (takes paint off) |  |
 | 8 | PaintBrushShape | Terrain | Materials: brush round / square |  |
 | 9 | PaintLineToggle | Terrain | Materials: line between two clicks / freehand |  |
+| 0 | PaintCapture | Terrain | Materials: capture the ground inside the brush |  |
 | [ | BrushSmaller | Terrain | Brush smaller |  |
 | ] | BrushLarger | Terrain | Brush larger |  |
 | Shift+[ | BrushWeaker | Terrain | Brush intensity down |  |

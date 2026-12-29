@@ -95,6 +95,7 @@
 //   2026-12-27 02:34 UTC  OutlineMaterial: the edges of the spike path ribbon, seen through the ground.
 //   2026-12-29 12:36 UTC  .gltf / .glb objects can be selected with the mouse: their triangles are read by GltfTriangles (a tester's report).
 //   2026-12-29 19:07 UTC  Hidden objects (HiddenObjects.cs) are not picked, by click or rectangle.
+//   2026-12-29 22:46 UTC  User: a click on track that is not in the TDB adds it (ReaddClicked, setting trackReaddOnSelect).
 
 using System;
 using System.Collections.Generic;
@@ -540,7 +541,10 @@ namespace Orts.Viewer3D
                     if (Dragging)
                         SelectRectangle(Math.Min(DownX, DragX), Math.Min(DownY, DragY), Math.Max(DownX, DragX), Math.Max(DownY, DragY), shift);
                     else
+                    {
                         SelectAt(DownX, DownY, shift);
+                        ReaddClicked();
+                    }
                 }
                 catch (Exception error)
                 {
@@ -638,6 +642,23 @@ namespace Orts.Viewer3D
             // A right click never steps on to the next object under the pointer: always a fresh pick.
             LastClickX = int.MinValue;
             SelectAt(x, y, false);
+        }
+
+        /// <summary>After a left click that selected something: track that is not in the track database goes in, as with Z
+        /// (Settings > Track > Re-add to TDB on TrackObj Select). Track lying exactly on other track stays out.</summary>
+        void ReaddClicked()
+        {
+            if (!ORE.EditorSettings.Current.GetBool("trackReaddOnSelect", true)) return;
+            EditorObject hit;
+            lock (Lock) hit = Focus;
+            if (hit == null || hit.Deleted || !LastHits.Contains(hit) || !TdbSession.CanReadd(hit)) return;
+            var near = new List<ORE.TrackDb.TrackPiece>();
+            foreach (var obj in ObjectsAround(hit.TileX, hit.TileZ))
+                if (obj != hit && !obj.Deleted && TdbSession.PieceOf(obj) is ORE.TrackDb.TrackPiece piece) near.Add(piece);
+            var message = TdbSession.Readd(hit, near, out var added);
+            if (message == null) return;
+            if (ORE.DebugLog.On) ORE.DebugLog.Write("tdb", "clicked " + hit.Source.UID + " in " + hit.TileX + " " + hit.TileZ + ": " + message);
+            Viewer.Simulator.Confirmer?.Message(added ? Orts.Simulation.ConfirmLevel.Information : Orts.Simulation.ConfirmLevel.Warning, message);
         }
 
         void SelectAt(int x, int y, bool add)

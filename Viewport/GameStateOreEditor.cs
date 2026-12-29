@@ -229,6 +229,7 @@
 //   2026-12-29 14:46 UTC  User: topo maps as a layer of their own over the OSM overlay; View > Topo map options with opacity and Offset (TopoOffsetWindow).
 //   2026-12-29 18:18 UTC  Paint line tool: its icon; Undo drops a line that is not painted yet.
 //   2026-12-29 19:07 UTC  Right-click > Hide object(s): out of the 3D view for this session (HiddenObjects.cs); View > Restore hidden objects.
+//   2026-12-29 19:47 UTC  User: right-click > Here > Paint > Pick for painting makes a material of the ground inside the brush.
 
 using System;
 using System.Collections.Generic;
@@ -1261,6 +1262,10 @@ namespace Orts.Viewer3D.Processes
                 ToolTipText = "One pass of the material brush (material, size, intensity and type from the Terrain tab, Materials); one undo step"
             };
             var paintBrush = new System.Windows.Forms.ToolStripMenuItem { Enabled = false };
+            var paintPick = new System.Windows.Forms.ToolStripMenuItem("&Pick for painting", null, (s, e) => PickForPainting())
+            {
+                ToolTipText = "The ground inside the brush, round the right-clicked place, becomes a material and the brush paints with it"
+            };
             var paintSelected = new System.Windows.Forms.ToolStripMenuItem("&Selected object", null, (s, e) => RunGuarded(() => Viewer.EditorSelection?.PaintAlongSelected()))
             {
                 ToolTipText = "Along every selected object"
@@ -1277,12 +1282,13 @@ namespace Orts.Viewer3D.Processes
             }
             var paintTrack = PaintVectorItem(false);
             var paintRoad = PaintVectorItem(true);
-            paint.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { paintBrush, new System.Windows.Forms.ToolStripSeparator(), paintSelected, paintTrack, paintRoad });
+            paint.DropDownItems.AddRange(new System.Windows.Forms.ToolStripItem[] { paintBrush, paintPick, new System.Windows.Forms.ToolStripSeparator(), paintSelected, paintTrack, paintRoad });
             ObjectMenu.Opening += (s, e) =>
             {
                 var selection = Viewer.EditorSelection;
                 paint.Enabled = selection != null && ORE.TerrainSession.Store != null;
                 if (!paint.Enabled) return;
+                paintPick.Enabled = selection.ContextGround != null;
                 paintBrush.Text = "Brush: " + ORE.Units.Say(ObjectSelection.PaintBrushText()).Replace("&", "&&");
                 var count = selection.PaintableSelection().Count;
                 paintSelected.Text = count > 1 ? count + " &selected objects" : "&Selected object";
@@ -1955,6 +1961,15 @@ namespace Orts.Viewer3D.Processes
                 Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, (hidden == 1 ? "1 object" : hidden + " objects") + " hidden. View > Restore hidden objects");
         }
 
+        /// <summary>Right-click > Here > Paint > Pick for painting: the ground there becomes the material, and the brush is ready.</summary>
+        void PickForPainting()
+        {
+            ORE.TerrainSession.Tool = ORE.TerrainToolKind.Materials;
+            if (!ORE.TerrainSession.Active) ToggleBrush();
+            else ORE.TerrainSession.NotifyChanged();
+            RunGuarded(() => Viewer.EditorSelection?.CaptureAtContext());
+        }
+
         void RestoreHidden()
         {
             var back = Viewer.EditorSelection?.RestoreHidden() ?? 0;
@@ -2544,7 +2559,7 @@ namespace Orts.Viewer3D.Processes
                     TdbReportWindow.ShowReport(GameForm, Viewer, "ORE - track database rebuild (save)", results);
                 var summary = string.Join(Environment.NewLine, results.Select(r => r.Rows.FirstOrDefault(row => !row.IsProblem)?.Text).Where(t => t != null));
                 var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm,
-                    string.Format("{0} piece(s) toggled with Z were rebuilt into the track database:{1}{1}{2}{1}{1}{3}Save the track database now?{1}(No keeps the rebuild unsaved; Edit > Undo takes it back.)",
+                    string.Format("{0} piece(s) put in or taken out were rebuilt into the track database:{1}{1}{2}{1}{1}{3}Save the track database now?{1}(No keeps the rebuild unsaved; Edit > Undo takes it back.)",
                         pending, Environment.NewLine, summary, problems > 0 ? problems + " row(s) to look at are in the report window." + Environment.NewLine + Environment.NewLine : ""),
                     "ORE - save track database", System.Windows.Forms.MessageBoxButtons.YesNo,
                     problems > 0 ? System.Windows.Forms.MessageBoxIcon.Warning : System.Windows.Forms.MessageBoxIcon.Question));
