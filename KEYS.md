@@ -268,6 +268,8 @@ Change history:
 - 2026-12-30 05:00 UTC  Tools > Clean up tsection.dat, Tools > Tile cleanup.
 - 2026-12-30 05:41 UTC  Tile cleanup: removed tiles without terrain have the cross in the plan view too; leaving names the files that wait for a save.
 - 2026-12-30 18:13 UTC  A second click or Alt+F4 within 1.5 s after a pane or window closed does not close ORE. No new keys.
+- 2026-12-30 18:51 UTC  Closing ORE during a Map tab download asks whether ORE-Downloads.exe shall go on. No new keys.
+- 2026-12-30 19:48 UTC  Fixed: an error while typing in the search box of the object list. No new keys.
 
 ## Starting ORE
 
@@ -1019,7 +1021,7 @@ Right-click a tile. Each entry is switched on and off by clicking it; the tick s
 
 You can mark as many tiles as you like and go on working; they are done one after the other, also with the plan view closed. Waiting tiles have a frame, the running one shows how far it is, removed ones are crossed until the save. Each tile is one Ctrl+Z step, and nothing is deleted before Ctrl+S. **Deleted files have no backup**: after the save, undo can bring the terrain back but not the pictures (download them again). Jobs wait while the Height or Map tab is working. Leaving the route asks when tiles are still waiting.
 
-**Downloads after ORE is closed**: when tiles are still waiting, ORE asks as you leave. **Yes** hands them to a small program, `ORE-Downloads.exe`, and ORE closes. Its
+**Downloads after ORE is closed**: when tiles are still waiting, or a download started on the Map tab still runs, ORE asks as you leave. From the Map tab only the pictures go on; the heights stay as they are. **Yes** hands them to a small program, `ORE-Downloads.exe`, and ORE closes. Its
 window shows how many tiles are downloaded; **Hide**, or closing the window, puts it in the notification area (double-click the icon to see it again), **Stop** ends it. A
 tile that fails is tried again after 1, 5, 15, 30 and 60 minutes. The program only downloads: it changes nothing in the route. Open the route in ORE again and
 the tiles are laid, the downloaded ones first, each as one Ctrl+Z step; **Ctrl+S saves them**. You can open the route before the downloads are done: ORE takes over the rest.

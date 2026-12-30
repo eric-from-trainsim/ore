@@ -234,6 +234,7 @@
 //   2026-12-30 05:35 UTC  User: the question on leaving names the files of removed tiles, which go only with a save.
 //   2026-12-30 18:07 UTC  The log tells what closed the window: the close button, Alt+F4, Windows, another program or a menu.
 //   2026-12-30 18:11 UTC  User: a double click on the plan view's close button closed ORE too. A close within 1.5 s after a pane or window closed is left out.
+//   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. Leaving with one running asks the same question as for the plan view's queue; Reopen goes on with it.
 
 using System;
 using System.Collections.Generic;
@@ -588,7 +589,7 @@ namespace Orts.Viewer3D.Processes
                     ORE.OreLog.Step("Viewport: the window is asked to close (" + (Owner.ExitConfirmed ? "by ORE" : asked ?? "by another program, Task Manager or the taskbar") + "), " + UnsavedCount + " unsaved");
                     asked = null;
                 }
-                if (m.Msg == WM_CLOSE && !Owner.ExitConfirmed && (UnsavedCount > 0 || ORE.TileJobs.Count > 0 || Owner.PlanView?.PathTool.Unsaved == true))
+                if (m.Msg == WM_CLOSE && !Owner.ExitConfirmed && (UnsavedCount > 0 || ORE.TileJobs.Count > 0 || Owner.ToolPane?.MapTilesLeft > 0 || Owner.PlanView?.PathTool.Unsaved == true))
                 {
                     Owner.GameForm.BeginInvoke((Action)(() => Owner.RequestExit(ORE.ViewportExit.Quit)));
                     return;
@@ -3169,13 +3170,14 @@ namespace Orts.Viewer3D.Processes
                 if (!leave) return;
             }
             // Reopen: the queue simply goes on in the reopened route.
-            var keepJobs = ORE.TileJobs.Count > 0;
-            var download = ORE.TileJobs.ToDownload;
+            var map = ToolPane?.MapTilesLeft ?? 0;
+            var keepJobs = ORE.TileJobs.Count + map > 0;
+            var download = ORE.TileJobs.ToDownload + map;
             if (keepJobs && action != ORE.ViewportExit.Reopen)
             {
-                var jobs = ORE.TileJobs.Count;
-                var text = (jobs == 1 ? "A tile is" : jobs + " tiles are") + " still in the plan view's queue.\n\n" + (download > 0
-                    ? "Go on downloading after ORE has closed? A small program of its own does that. The tiles are laid on the terrain when you open this route again.\n\nYes = go on downloading\nNo = drop the queue"
+                var jobs = ORE.TileJobs.Count + map;
+                var text = (jobs == 1 ? "A tile is" : jobs + " tiles are") + " still " + (map == 0 ? "in the plan view's queue" : map == jobs ? "to be done by the Map tab's download" : "waiting: " + map + " of the Map tab's download, the others in the plan view's queue") + ".\n\n" + (download > 0
+                    ? "Go on downloading after ORE has closed? A small program of its own does that. The tiles are laid on the terrain when you open this route again.\n\nYes = go on downloading\nNo = " + (map == 0 ? "drop the queue" : "leave them out")
                     : "Keep the queue for the next time you open this route?\n\nYes = keep it\nNo = drop it");
                 var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, text, "ORE", System.Windows.Forms.MessageBoxButtons.YesNoCancel, System.Windows.Forms.MessageBoxIcon.Question));
                 if (answer == System.Windows.Forms.DialogResult.Cancel) return;
@@ -3211,7 +3213,7 @@ namespace Orts.Viewer3D.Processes
             if (keepJobs)
             {
                 string problem = null;
-                try { ORE.TileJobs.KeepForLater(Start.RoutePath); }
+                try { ToolPane?.MapToQueue(); ORE.TileJobs.KeepForLater(Start.RoutePath); }
                 catch (Exception error) { problem = "The queue could not be kept: " + error.Message; }
                 if (problem != null)
                 {

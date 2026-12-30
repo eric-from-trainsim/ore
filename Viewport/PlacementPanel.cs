@@ -48,6 +48,7 @@
 //   2026-12-28 04:44 UTC  User: right-click > Show in the shape viewer, also a double-click on the picture.
 //   2026-12-28 04:57 UTC  The right-click menu of the entries also opens in the big list.
 //   2026-12-29 02:37 UTC  User: entries of forests.dat, class "(forest)": the tree picture beside the list, and a Forest tab with the size and number of trees.
+//   2026-12-30 19:47 UTC  User: error in the search box of the object list. The number of rows is set by VirtualRows.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -911,8 +912,7 @@ namespace ORE
             var cls = ClassFilter.SelectedIndex > 0 ? ClassFilter.SelectedItem as string : null;
             Shown = lib == null ? new List<LibraryEntry>()
                 : lib.Search(Search.Text, cls, PlaceableOnly.Checked).ToList();
-            LibraryList.VirtualListSize = Shown.Count;
-            LibraryList.Invalidate();
+            VirtualRows.Show(LibraryList, Shown.Count);
         }
 
         /// <summary>Lists that change from outside (every 300 ms, only when something changed).</summary>

@@ -13,6 +13,7 @@
 //   2026-12-25 22:01 UTC  ReloadMapServices: map services imported on the Settings page.
 //   2026-12-27 04:37 UTC  HeightChoice, ImageryChoice and Working for the tile jobs of the plan view.
 //   2026-12-27 20:12 UTC  FollowTile: the choice Tile under the pointer names the tile.
+//   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. MapTilesLeft, MapToQueue.
 
 using System;
 using System.Collections.Generic;
@@ -110,6 +111,12 @@ namespace ORE
         /// <summary>What the Height and Map pages are set to (they are made when they were not shown yet).</summary>
         public HeightChoice HeightChoice() => PageOf<ImportHeightsPanel>(ToolPage.Height)?.Choice();
         public ImageryChoice ImageryChoice() => PageOf<MapImageryPanel>(ToolPage.Map)?.Choice();
+
+        MapImageryPanel MapPanel => pages[(int)ToolPage.Map].Controls.OfType<MapImageryPanel>().FirstOrDefault();
+        /// <summary>Tiles a running Map tab download still has to do.</summary>
+        public int MapTilesLeft => MapPanel?.TilesLeft ?? 0;
+        /// <summary>Ends the Map tab download and puts its other tiles in the queue.</summary>
+        public void MapToQueue() => MapPanel?.ToQueue();
 
         /// <summary>One of the two is downloading or importing.</summary>
         public bool Working => pages[(int)ToolPage.Height].Controls.OfType<ImportHeightsPanel>().Any(p => p.Working) || pages[(int)ToolPage.Map].Controls.OfType<MapImageryPanel>().Any(p => p.Working);

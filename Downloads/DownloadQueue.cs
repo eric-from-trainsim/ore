@@ -8,6 +8,7 @@
 //                         closes and takes it back when the route is opened; in between the download program (ORE-Downloads.exe)
 //                         gets the files and marks the tiles. It never writes in the route.
 //                         The program runs from a copy of its own in UserData\Downloads\Program, so ORE's files are not in use.
+//   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. Overwrite: tiles from the Map tab may be made again (HeightSource is empty for them).
 
 using System;
 using System.Collections.Generic;
@@ -36,7 +37,7 @@ namespace ORE.Downloads
         public int Size, Zoom;
         public ImageryFormat Format;
         public string CacheRoot;
-        public bool KeepPainted, Microtex;
+        public bool KeepPainted, Microtex, Overwrite;
 
         public ImageryService Service()
         {

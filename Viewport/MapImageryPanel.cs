@@ -31,6 +31,7 @@
 //   2026-12-27 20:11 UTC  User: Area starts with the tile under the pointer (Settings > Imagery > Default area).
 //   2026-12-27 20:12 UTC  The tile under the pointer is named beside the choice.
 //   2026-12-28 22:00 UTC  The offset is not saved while another ORE edits the route.
+//   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. What is left of a job goes to the queue on leaving (ToQueue); start, end and hand-over are in the log. No tile is laid during the save or the questions on leaving.
 
 using System;
 using System.Collections.Generic;
@@ -65,6 +66,12 @@ namespace ORE
         ImageryJob job;
         MstsTerrainStore.Snapshot jobUndo;
         int jobLaid;
+        /// <summary>The settings of the running job, and its tiles that are laid.</summary>
+        ImageryChoice jobChoice;
+        readonly HashSet<(int X, int Z)> jobHandled = new HashSet<(int X, int Z)>();
+        /// <summary>Tiles that came in during the save or the questions on leaving; laid after it.</summary>
+        readonly List<Action> jobLate = new List<Action>();
+        readonly System.Windows.Forms.Timer lateTimer = new System.Windows.Forms.Timer { Interval = 300 };
         bool filling;
 
         public MapImageryPanel(Func<(int X, int Z)> hereTile, Func<(int X, int Z)> startTile, Action<string, bool> message)
@@ -171,7 +178,8 @@ namespace ORE
             Controls.Add(report); Controls.Add(bottom); Controls.Add(buttons); Controls.Add(tex); Controls.Add(top);
             ToolTabs.FitToWidth(this, top, 45, report);
             // The job goes on when another page is shown or the pane is closed; it ends with the editor.
-            Disposed += (s, e) => job?.Cancel();
+            Disposed += (s, e) => { job?.Cancel(); lateTimer.Dispose(); };
+            lateTimer.Tick += (s, e) => { if (!TileJobs.Hold) { lateTimer.Stop(); LayLate(); } };
             FillServices(set.GetString("imagerySource", "USGS NAIP"));
             UpdateButtons();
         }
@@ -440,6 +448,32 @@ namespace ORE
 
         public bool Working => job != null;
 
+        /// <summary>Tiles the running job still has to do; those without a picture are not tried again.</summary>
+        List<(int X, int Z)> Left() => job == null ? new List<(int X, int Z)>() : job.Tiles.Where(t => !jobHandled.Contains(t) && !job.FailedTiles.ContainsKey(t)).ToList();
+        public int TilesLeft => Left().Count;
+
+        /// <summary>ORE closes or reopens the route: the job ends and the rest of its tiles joins the plan view's queue.</summary>
+        public void ToQueue()
+        {
+            if (job == null) return;
+            var left = Left();
+            var choice = jobChoice;
+            job.Cancel();
+            jobLate.Clear();
+            FinishJob();
+            TileJobs.AddImagery(left, choice);
+            OreLog.Step("Map imagery: " + left.Count + " tiles go to the queue");
+        }
+
+        void Late(Action what) { jobLate.Add(what); lateTimer.Start(); }
+
+        void LayLate()
+        {
+            var late = jobLate.ToList();
+            jobLate.Clear();
+            foreach (var what in late) what();
+        }
+
         // ------------------------------------------------------------------ check, start, use source
 
         void Check()
@@ -500,16 +534,36 @@ namespace ORE
             int size = int.Parse((string)cbSize.SelectedItem, CultureInfo.InvariantCulture);
             if (!FlatDetailReady()) return;
             job = new ImageryJob(service, TerrainSession.RoutePath, tiles, Safe(startTile), size, Format, CacheRoot, (int)numZoom.Value) { Overwrite = chkOverwrite.Checked };
+            var running = job;
             jobUndo = new MstsTerrainStore.Snapshot(store);
             jobLaid = 0;
+            jobHandled.Clear(); jobLate.Clear();
+            jobChoice = new ImageryChoice { Service = service, Size = size, Zoom = (int)numZoom.Value, Format = Format, CacheRoot = CacheRoot, KeepPainted = chkKeepPainted.Checked, Microtex = chkMicrotex.Checked, Overwrite = chkOverwrite.Checked };
             bool keepPainted = chkKeepPainted.Checked, microtex = chkMicrotex.Checked;
             report.Clear();
             Log($"{service.Name}: {job.Tiles.Count} tile(s), {size} px {Format.ToString().ToLowerInvariant()}, cache {job.CacheFolder}");
+            OreLog.Step($"Map imagery: started, {job.Tiles.Count} tiles, {service.Name}, {size} px");
+            if (job.Tiles.Count > 1)
+            {
+                Log("ORE need not stay open for this: when you close it, it asks whether ORE-Downloads.exe shall go on.");
+                message?.Invoke(job.Tiles.Count + " tiles: you can close ORE meanwhile, the download program can go on", false);
+            }
             job.Message += Log;
             job.Progress += (done, total, part) => { try { BeginInvoke((Action)(() => { progress.Value = Math.Max(0, Math.Min(1000, (int)((done + part) * 1000.0 / Math.Max(1, total)))); status.Text = $"Tile {Math.Min(total, done + 1)} of {total}"; })); } catch { } };
-            job.TileReady += (x, z, name, result) => { try { BeginInvoke((Action)(() => LayOnTile(x, z, name, keepPainted, microtex, result != null))); } catch { } };
+            job.TileReady += (x, z, name, result) => { try { BeginInvoke((Action)(() => LayIt(x, z, name, result != null))); } catch { } };
             UpdateButtons();
-            var running = job;
+            void LayIt(int x, int z, string name, bool made)
+            {
+                if (job != running) return;
+                if (TileJobs.Hold) { Late(() => LayIt(x, z, name, made)); return; }
+                LayOnTile(x, z, name, keepPainted, microtex, made);
+                jobHandled.Add((x, z));
+            }
+            void End()
+            {
+                if (job != running) return;
+                if (TileJobs.Hold) Late(End); else FinishJob();
+            }
             running.RunAsync().ContinueWith(t =>
             {
                 try
@@ -517,7 +571,7 @@ namespace ORE
                     BeginInvoke((Action)(() =>
                     {
                         if (t.Exception != null) Log("Job failed: " + t.Exception.GetBaseException().Message);
-                        FinishJob();
+                        End();
                     }));
                 }
                 catch { }
@@ -561,6 +615,7 @@ namespace ORE
                 TerrainSession.Done(undo, "map imagery (" + jobLaid + " tiles)");
                 message?.Invoke($"Map imagery laid on {jobLaid} tile(s); Ctrl+S saves the .t files, Ctrl+Z undoes it", false);
             }
+            OreLog.Step("Map imagery: ended, " + jobLaid + " tiles laid");
             job = null;
             btnPause.Text = "Pause";
             progress.Value = 0;

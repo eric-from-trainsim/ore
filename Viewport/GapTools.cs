@@ -16,6 +16,7 @@
 //   2026-12-28 17:45 UTC  Check route objects lists a folder with track profiles under a wrong name (ProfileFolder).
 //   2026-12-28 23:29 UTC  User: Track follows terrain; Smooth angle keeps fixed track pieces (ProfileRun).
 //   2026-12-29 05:16 UTC  User: Smooth angle and Track follows terrain with several lines and double-track pieces; Set grade: one end for each side.
+//   2026-12-30 19:47 UTC  The list of objects sets its number of rows by VirtualRows (same error possible as in the object list).
 
 using System;
 using System.Collections.Generic;
@@ -682,8 +683,7 @@ namespace Orts.Viewer3D
             var all = Filter(Objects, Words.Text, Kinds.SelectedIndex > 0 ? (string)Kinds.SelectedItem : null).ToList();
             List.SelectedIndices.Clear();
             Shown = all.Take(MostRows).ToList();
-            List.VirtualListSize = Shown.Count;
-            List.Invalidate();
+            VirtualRows.Show(List, Shown.Count);
             Status.Text = all.Count + " of " + Objects.Count + " objects" + (all.Count > MostRows ? " (first " + MostRows + " listed)" : "");
         }
 

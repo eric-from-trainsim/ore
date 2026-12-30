@@ -17,6 +17,7 @@
 //                         queue is held, so ORE and the download program never work on the same tile. Heights come through TileFetch.
 //   2026-12-29 16:49 UTC  User: placed objects show late. The work on a tile runs at a lower priority than the 3D view.
 //   2026-12-30 04:48 UTC  User: Tile cleanup takes many tiles out at once, as one undo step (RemoveTiles).
+//   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. Kind Imagery (pictures only) and AddImagery: what is left of it joins the queue when ORE closes.
 
 using System;
 using System.Collections.Generic;
@@ -33,7 +34,7 @@ using TerrainTile = ORE.Terrain.TerrainTile;
 
 namespace ORE
 {
-    public enum TileJobKind { Download, ClearImagery, Remove, Blend }
+    public enum TileJobKind { Download, ClearImagery, Remove, Blend, Imagery }
 
     /// <summary>What the Height tab is set to, taken when a tile is queued.</summary>
     public sealed class HeightChoice
@@ -54,6 +55,8 @@ namespace ORE
         public ImageryFormat Format;
         public string CacheRoot;
         public bool KeepPainted, Microtex;
+        /// <summary>Makes the picture again although it was made with these settings (Map tab).</summary>
+        public bool Overwrite;
         public string Problem;
     }
 
@@ -80,7 +83,7 @@ namespace ORE
         internal HashSet<(int, int)> Joined = new HashSet<(int, int)>();
         internal readonly List<string> Notes = new List<string>();
 
-        public string Name => Kind == TileJobKind.Download ? "Heights and imagery" : Kind == TileJobKind.ClearImagery ? "Clear imagery" : Kind == TileJobKind.Remove ? "Remove tile" : "Blend edges";
+        public string Name => Kind == TileJobKind.Download ? "Heights and imagery" : Kind == TileJobKind.ClearImagery ? "Clear imagery" : Kind == TileJobKind.Remove ? "Remove tile" : Kind == TileJobKind.Imagery ? "Imagery" : "Blend edges";
         public string State => Problem != null ? Name + ": " + Problem : Running ? Name + ": " + Step + (Progress > 0.004f ? " " + (int)(Progress * 100) + " %" : "") : Name + ": waiting";
     }
 
@@ -134,7 +137,8 @@ namespace ORE
         static string fromBefore;
 
         /// <summary>Tiles whose files still have to be downloaded.</summary>
-        public static int ToDownload { get { lock (Lock) return List.Count(j => j.Problem == null && j.Kind == TileJobKind.Download); } }
+        public static int ToDownload { get { lock (Lock) return List.Count(j => j.Problem == null && Fetches(j.Kind)); } }
+        static bool Fetches(TileJobKind kind) => kind == TileJobKind.Download || kind == TileJobKind.Imagery;
 
         /// <summary>Writes the waiting tiles down and empties the queue.</summary>
         public static void KeepForLater(string routePath)
@@ -144,12 +148,13 @@ namespace ORE
             int SettingsOf(HeightChoice heights, ImageryChoice imagery)
             {
                 if (known.TryGetValue((heights, imagery), out var at)) return at;
-                var s = new QueuedSettings { HeightSource = heights.Source, Downloads = heights.Downloads, LidarMetres = heights.LidarMetres, Options = heights.Options };
+                // Tiles from the Map tab get pictures only.
+                var s = heights == null ? new QueuedSettings() : new QueuedSettings { HeightSource = heights.Source, Downloads = heights.Downloads, LidarMetres = heights.LidarMetres, Options = heights.Options };
                 if (imagery != null)
                 {
                     var service = imagery.Service;
                     s.ServiceName = service.Name; s.ServiceUrl = service.Url; s.ServiceZoomOffset = service.ZoomOffset; s.ServiceSizeLimit = service.SizeLimit; s.ServiceTrim = service.Trim;
-                    s.Size = imagery.Size; s.Zoom = imagery.Zoom; s.Format = imagery.Format; s.KeepPainted = imagery.KeepPainted; s.Microtex = imagery.Microtex;
+                    s.Size = imagery.Size; s.Zoom = imagery.Zoom; s.Format = imagery.Format; s.KeepPainted = imagery.KeepPainted; s.Microtex = imagery.Microtex; s.Overwrite = imagery.Overwrite;
                     s.CacheRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(imagery.CacheRoot) ? ImageryJob.DefaultCacheRoot : imagery.CacheRoot);
                 }
                 queue.Settings.Add(s);
@@ -159,7 +164,7 @@ namespace ORE
             {
                 // Blending the edges of a tile needs only what is in the route; it is asked for again when a tile drops out.
                 foreach (var job in List.Where(j => j.Problem == null && j.Kind != TileJobKind.Blend))
-                    queue.Tiles.Add(new QueuedTile { X = job.X, Z = job.Z, Kind = job.Kind.ToString(), Settings = job.Kind == TileJobKind.Download ? SettingsOf(job.Heights, job.Imagery) : -1 });
+                    queue.Tiles.Add(new QueuedTile { X = job.X, Z = job.Z, Kind = job.Kind.ToString(), Settings = Fetches(job.Kind) ? SettingsOf(job.Heights, job.Imagery) : -1 });
                 foreach (var d in DoneHeights)
                     queue.Laid.Add(new LaidTile { X = d.Key.Item1, Z = d.Key.Item2, Settings = SettingsOf(d.Value.Choice, null), Mark = d.Value.Mark, Joined = d.Value.Joined.Select(t => new[] { t.Item1, t.Item2 }).ToList() });
             }
@@ -177,7 +182,7 @@ namespace ORE
             catch (Exception error) { OreLog.Write("Tile jobs: the list from before: " + error.Message); return; }
             if (queue == null || queue.Tiles.Count == 0) return;
             var heights = queue.Settings.Select(s => new HeightChoice { Source = s.HeightSource, Downloads = s.Downloads, LidarMetres = s.LidarMetres, Options = s.Options }).ToList();
-            var imagery = queue.Settings.Select(s => s.ServiceName == null ? null : new ImageryChoice { Service = s.Service(), Size = s.Size, Zoom = s.Zoom, Format = s.Format, CacheRoot = s.CacheRoot, KeepPainted = s.KeepPainted, Microtex = s.Microtex }).ToList();
+            var imagery = queue.Settings.Select(s => s.ServiceName == null ? null : new ImageryChoice { Service = s.Service(), Size = s.Size, Zoom = s.Zoom, Format = s.Format, CacheRoot = s.CacheRoot, KeepPainted = s.KeepPainted, Microtex = s.Microtex, Overwrite = s.Overwrite }).ToList();
             lock (Lock)
                 foreach (var d in queue.Laid)
                     DoneHeights[(d.X, d.Z)] = new DoneTile { Choice = heights[d.Settings], Mark = d.Mark, Joined = new HashSet<(int, int)>(d.Joined.Select(t => (t[0], t[1]))) };
@@ -227,6 +232,16 @@ namespace ORE
             {
                 if (Of(x, z) is TileJob there) Drop(there);
                 Add(new TileJob { X = x, Z = z, Kind = kind, Heights = heights, Imagery = imagery });
+            }
+        }
+
+        /// <summary>The rest of a Map tab download joins the queue: pictures only, the heights stay. A tile that is in the queue already keeps its job.</summary>
+        public static void AddImagery(IEnumerable<(int X, int Z)> tiles, ImageryChoice imagery)
+        {
+            foreach (var (x, z) in tiles)
+            {
+                if (Of(x, z) is TileJob there) { if (there.Problem == null) continue; Drop(there); }
+                Add(new TileJob { X = x, Z = z, Kind = TileJobKind.Imagery, Imagery = imagery });
             }
         }
 
@@ -360,6 +375,7 @@ namespace ORE
                 if (job.Kind == TileJobKind.Remove) lock (TerrainSession.Lock) store.Tile(job.X, job.Z)?.LoadMaterials(out _);   // for undo after the save
                 return;
             }
+            if (job.Kind == TileJobKind.Imagery) { PrepareImagery(job); return; }
             PrepareHeights(job, store);
             if (job.Kind == TileJobKind.Download) PrepareImagery(job);
         }
@@ -431,7 +447,7 @@ namespace ORE
         {
             var choice = job.Imagery;
             job.Step = "imagery, " + choice.Service.Name;
-            var run = new ImageryJob(choice.Service, TerrainSession.RoutePath, new[] { (job.X, job.Z) }, (job.X, job.Z), choice.Size, choice.Format, choice.CacheRoot, choice.Zoom);
+            var run = new ImageryJob(choice.Service, TerrainSession.RoutePath, new[] { (job.X, job.Z) }, (job.X, job.Z), choice.Size, choice.Format, choice.CacheRoot, choice.Zoom) { Overwrite = choice.Overwrite };
             string said = null;
             run.Message += text => { if (run.Failed > 0 && said == null) said = text; };
             run.Progress += (done, total, part) => job.Progress = (float)part;
@@ -449,7 +465,8 @@ namespace ORE
         {
             switch (job.Kind)
             {
-                case TileJobKind.Download: return Lay(job);
+                case TileJobKind.Download:
+                case TileJobKind.Imagery: return Lay(job);
                 case TileJobKind.Blend: return Blend(job);
                 case TileJobKind.ClearImagery: return ClearImagery(job);
                 default: return Remove(job);
@@ -467,6 +484,7 @@ namespace ORE
             {
                 if (job.Plan != null) heights = HeightImport.Apply(store, undo, job.Plan) > 0;
                 var tile = store.Tile(job.X, job.Z);
+                if (job.Texture != null && tile == null && job.Kind == TileJobKind.Imagery) return "no terrain tile; texture kept in TERRTEX only";   // as on the Map tab
                 if (job.Texture != null && tile == null) job.Notes.Add("no terrain to lay the imagery on; it is kept in TERRTEX");
                 else if (job.Texture != null)
                 {
@@ -488,7 +506,7 @@ namespace ORE
                 else if (job.TextureMade) TerrainSession.Refresh(new[] { (job.X, job.Z) });
             }
             if (heights) lock (Lock) DoneHeights[(job.X, job.Z)] = new DoneTile { Choice = job.Heights, Joined = job.Joined, Mark = MarkOf(job.X, job.Z) };
-            else BlendRound(job.X, job.Z);
+            else if (job.Kind == TileJobKind.Download) BlendRound(job.X, job.Z);
             var bare = heights ? 100.0 * job.Plan.Tiles[0].NoData / (job.Plan.Tiles[0].Count * (double)job.Plan.Tiles[0].Count) : 0;
             return what == null ? null : what + " laid" + (bare >= 0.5 ? ", " + bare.ToString("0") + " % of the heights kept (no data there)" : "");
         }

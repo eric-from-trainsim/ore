@@ -28,6 +28,7 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-27 16:01 UTC  ImageryBuilder.FetchAsync: only gets a tile's images into the cache (download program).
 //   2026-12-29 14:49 UTC  Two tiles that need the same map picture at the same time no longer get in each other's way (a tile of the street map stayed empty).
+//   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. FailedTiles tells which tiles a job has tried in vain.
 
 using System;
 using System.Collections.Generic;
@@ -743,6 +744,8 @@ namespace ORE.Imagery
         public event Action<int, int, double> Progress;                    // done, total, part of current tile
 
         public int Done, Skipped, Failed;
+        /// <summary>Tiles that were tried and got no picture.</summary>
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<(int X, int Z), bool> FailedTiles = new System.Collections.Concurrent.ConcurrentDictionary<(int X, int Z), bool>();
         public volatile bool Paused;
         readonly CancellationTokenSource cancel = new CancellationTokenSource();
         public bool Cancelled => cancel.IsCancellationRequested;
@@ -811,6 +814,7 @@ namespace ORE.Imagery
                     if (result.MissingFraction > 0.999)
                     {
                         Failed++;
+                        FailedTiles[(tx, tz)] = true;
                         Message?.Invoke($"{TerrainTile.NameOf(tx, tz)} ({tx} {tz}): {Service.Name} has no imagery here.");
                     }
                     else
@@ -834,6 +838,7 @@ namespace ORE.Imagery
                 catch (Exception e)
                 {
                     Failed++;
+                    FailedTiles[(tx, tz)] = true;
                     Message?.Invoke($"{tx} {tz}: {e.Message}");
                 }
                 Progress?.Invoke(k + 1, Tiles.Count, 0);
