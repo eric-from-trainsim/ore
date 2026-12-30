@@ -36,6 +36,7 @@
 //   2026-12-22 20:15 UTC  Tip: the platform value also takes the number of passengers.
 //   2026-12-23 11:34 UTC  T6 (user): lengths follow Settings > General > Use imperial units (Units, UnitBox).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
 
 using System;
 using System.Collections.Generic;
@@ -143,7 +144,7 @@ namespace ORE
 
             FormClosing += (s, e) =>
             {
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); EditorLayout.WindowClosed(); }
             };
             VisibleChanged += (s, e) => { if (!Visible) ClearHighlights(); };
             KeyPreview = true;

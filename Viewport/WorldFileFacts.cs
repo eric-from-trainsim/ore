@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-30 04:48 UTC  Created. What the clean-up of tsection.dat and of tiles has to know about each .w file: how many objects it has, whether
 //                         there is track, and every section and shape number written in it.
+//   2026-12-30 05:50 UTC  OfTile: a .w file without a tile's name is no tile.
 
 using System;
 using System.Collections.Generic;
@@ -23,6 +24,8 @@ namespace ORE
     {
         public string Path;
         public int X, Z;
+        /// <summary>The name is that of a tile. False for templates and copies (blank.w): they are read, but belong to no tile.</summary>
+        public bool OfTile;
         public long Size;
         public int Objects;
         public bool Track, Road;
@@ -51,7 +54,7 @@ namespace ORE
             var bytes = File.ReadAllBytes(path);
             if (!WorldFileWriter.TryDecode(bytes, out var text, out _, out var why)) throw new InvalidDataException(why);
             var facts = new WorldFileFacts { Path = path, Size = bytes.Length };
-            TrackPieces.TileOf(path, out facts.X, out facts.Z);
+            facts.OfTile = TrackPieces.TileOf(path, out facts.X, out facts.Z) && System.IO.Path.GetFileName(path).Equals(TrackPieces.WorldFileName(facts.X, facts.Z), StringComparison.OrdinalIgnoreCase);
             var world = WorldFileWriter.Children(text, 0, text.Length).FirstOrDefault(b => b.Name.Equals("Tr_Worldfile", StringComparison.OrdinalIgnoreCase));
             if (world == null) throw new InvalidDataException("no Tr_Worldfile in it");
             if (world.Close >= text.Length || text[world.Close] != ')') throw new InvalidDataException("the file ends too early");

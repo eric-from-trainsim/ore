@@ -8,6 +8,7 @@
 //                         height and flag buffers; tiles that are being edited are taken from memory.
 //   2026-12-27 04:36 UTC  TakeLoaded: tiles taken out of the route lose their color.
 //   2026-12-27 17:52 UTC  User: the year of a tile's map texture in the plan view. PicturesOf: the dates of the texture files a tile shows.
+//   2026-12-30 05:39 UTC  Fixed: after the undo of a removal, tiles that were not in memory had no color in the plan view until the route was opened again.
 
 using System;
 using System.Collections.Concurrent;
@@ -144,6 +145,9 @@ namespace ORE.Terrain
             }
         }
 
+        /// <summary>What removed tiles showed, for their undo. Used by TakeLoaded alone.</summary>
+        readonly Dictionary<(int, int), (GroundCover Cover, (DateTime, DateTime)? Pictures)> taken = new Dictionary<(int, int), (GroundCover, (DateTime, DateTime)?)>();
+
         /// <summary>Tiles being edited: what is in memory counts. gate is held while one tile is looked at.</summary>
         public void TakeLoaded(IEnumerable<TerrainTile> loaded, object gate)
         {
@@ -158,8 +162,15 @@ namespace ORE.Terrain
                 if (!tile.IsNew) onDisk[(tile.TileX, tile.TileZ)] = 1;
                 Set(tile.TileX, tile.TileZ, cover, Span(maps.Select(DateOf).Where(d => d != null).Select(d => d.Value)));
             }
-            foreach (var gone in TileFileList.RemovedTiles)
-                if (!seen.Contains(gone) && tiles.TryRemove(gone, out _)) { dates.TryRemove(gone, out _); version++; }
+            var removed = new HashSet<(int, int)>(TileFileList.RemovedTiles);
+            foreach (var gone in removed)
+                if (!seen.Contains(gone) && tiles.TryRemove(gone, out var was)) { taken[gone] = (was, dates.TryRemove(gone, out var date) ? date : ((DateTime, DateTime)?)null); version++; }
+            // Undo brought them back. One that is not in memory has the ground it had before.
+            foreach (var back in taken.Keys.Where(k => !removed.Contains(k)).ToList())
+            {
+                if (!seen.Contains(back)) Set(back.Item1, back.Item2, taken[back].Cover, taken[back].Pictures);
+                taken.Remove(back);
+            }
             // A new tile that was taken back again.
             foreach (var key in tiles.Keys.Where(k => !seen.Contains(k) && !onDisk.ContainsKey(k)).ToList())
                 if (tiles.TryRemove(key, out _)) { dates.TryRemove(key, out _); version++; }

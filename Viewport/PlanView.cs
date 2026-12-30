@@ -36,6 +36,8 @@
 //   2026-12-29 14:28 UTC  User: USGS historical topo maps (tick USGS topo, kept as planViewTopo; Sheets = scale and year). They lie under everything else.
 //   2026-12-29 14:46 UTC  User: OSM as a key below the topo maps: tick OSM map (planViewStreets). The topo maps have their own opacity and offset (button Topo map...).
 //   2026-12-30 04:51 UTC  User: tiles found by Tools > Tile cleanup are marked: too far from track, or near track and not in the quadtree.
+//   2026-12-30 05:31 UTC  Fixed (user): tiles whose empty .w file was removed by Tools > Tile cleanup stayed pale green until the route was opened again.
+//                         They have the cross of a removed tile until the save, also when they had no terrain.
 
 using System;
 using System.Collections.Generic;
@@ -205,9 +207,8 @@ namespace ORE
             }
             var waiting = ORE.Terrain.TileFileList.WaitingTiles;
             using (var cross = new Pen(Color.FromArgb(150, 150, 40, 120), 1.5f))
-                foreach (var (x, z) in ORE.Terrain.TileFileList.RemovedTiles)
+                foreach (var (x, z) in ORE.Terrain.TileFileList.RemovedTiles.Where(waiting.Contains).Union(ORE.Terrain.TileFileList.WaitingWorlds))
                 {
-                    if (!waiting.Contains((x, z))) continue;
                     var r = Place(x, z);
                     g.DrawLine(cross, r.Left, r.Top, r.Right, r.Bottom); g.DrawLine(cross, r.Left, r.Bottom, r.Right, r.Top);
                 }
@@ -544,11 +545,16 @@ namespace ORE
             base.Dispose(disposing);
         }
 
+        int filesSeen = -1;
+
+        /// <summary>The tiles with a .w file, as the folder is now; one that goes at the next save counts as gone, so its shade does not stay behind.</summary>
         void ReadWorldTiles()
         {
+            filesSeen = ORE.Terrain.TileFileList.Changes;
             try
             {
                 if (!Directory.Exists(worldFolder)) return;
+                worldTiles.Clear();
                 foreach (var file in Directory.EnumerateFiles(worldFolder, "w*.w"))
                 {
                     var name = Path.GetFileNameWithoutExtension(file);
@@ -558,6 +564,8 @@ namespace ORE
                 }
             }
             catch (Exception error) { OreLog.Write("Plan view: world folder not read: " + error.Message); }
+            worldTiles.ExceptWith(ORE.Terrain.TileFileList.WaitingWorlds);
+            worldTiles.UnionWith(WorldEdits.Snapshot().Keys);
         }
 
         (double East, double North) ToWorld(Point p) => (centreE + (p.X - canvas.Width / 2.0) / scale, centreN - (p.Y - canvas.Height / 2.0) / scale);
@@ -588,6 +596,8 @@ namespace ORE
             ReadCover();
             ReadRailways();
             ReadMaps();
+            var filesChanged = filesSeen != ORE.Terrain.TileFileList.Changes;
+            if (filesChanged) ReadWorldTiles();
             var worldVersion = WorldEdits.Version;
             if (worldVersion != footprintWorldVersion)
             {
@@ -597,7 +607,7 @@ namespace ORE
             }
             // Drawn again only when something to be seen has changed: a whole large route takes a while.
             var camera = cameraPlace();
-            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw() && drawnJobs == TileJobs.Version && drawnShifts == ORE.TrackDb.TileShiftStore.Version && drawnTags == ORE.Terrain.TileTags.Version && !TileJobs.All.Any(j => j.Running)) return;
+            if (!filesChanged && worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw() && drawnJobs == TileJobs.Version && drawnShifts == ORE.TrackDb.TileShiftStore.Version && drawnTags == ORE.Terrain.TileTags.Version && !TileJobs.All.Any(j => j.Running)) return;
             drawnJobs = TileJobs.Version;
             drawnShifts = ORE.TrackDb.TileShiftStore.Version;
             drawnTags = ORE.Terrain.TileTags.Version;

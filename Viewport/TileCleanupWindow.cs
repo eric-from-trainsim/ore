@@ -5,6 +5,7 @@
 // Change history:
 //   2026-12-30 04:51 UTC  Created. User: Tools > Tile cleanup. Tiles too far from track (terrain, TERRTEX pictures, empty .w files) to remove, tiles near
 //                         track that are not in the quadtree, and empty .w files near track. What is found is marked in the plan view.
+//   2026-12-30 05:31 UTC  A removal is noted in the log.
 
 using System;
 using System.Collections.Generic;
@@ -290,6 +291,7 @@ namespace ORE
                 + "The next save deletes the files for good, without backups. Until then Ctrl+Z takes it back.";
             if (Modal(() => MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2)) != DialogResult.Yes) return;
             TileJobs.RemoveTiles(tiles.Where(t => t.Terrain.Count > 0).Select(t => (t.X, t.Z)).ToList(), files, "tile cleanup, " + TileCount(tiles.Count));
+            OreLog.Step("Tile cleanup: " + tiles.Count + " tiles taken out, " + files.Count + " files go at the next save");
             Judge();
             Say(TileCount(tiles.Count) + " taken out. Save (Ctrl+S) deletes " + N(files.Count) + " files; Ctrl+Z takes it back until then.");
         }
@@ -301,6 +303,7 @@ namespace ORE
             if (tiles.Count == 0) return;
             if (Modal(() => MessageBox.Show(this, "Delete " + N(tiles.Count) + " empty .w files near track?\r\n\r\nThe terrain stays. The next save deletes the files, without backups. Until then Ctrl+Z takes it back.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question)) != DialogResult.Yes) return;
             TileJobs.RemoveTiles(new List<(int X, int Z)>(), tiles.Select(t => new LeavingFile { Path = t.World.Path, TileX = t.X, TileZ = t.Z }).ToList(), "delete " + N(tiles.Count) + " empty .w files");
+            OreLog.Step("Tile cleanup: " + tiles.Count + " empty .w files near track go at the next save");
             Judge();
             Say(N(tiles.Count) + " empty .w files go at the next save (Ctrl+S); Ctrl+Z takes it back until then.");
         }

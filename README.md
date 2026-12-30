@@ -120,6 +120,8 @@ Change history:
 - 2026-12-29 22:51 UTC  A click on track that is not in the TDB adds it (Settings > Track > Re-add to TDB on TrackObj Select, on by default).
 - 2026-12-29 23:55 UTC  ORE closes at once after long editing and frees the route for the next start; the shape viewer's filter no longer fails in a scrolled list.
 - 2026-12-30 05:00 UTC  Tools > Clean up tsection.dat, Tools > Tile cleanup.
+- 2026-12-30 05:41 UTC  Plan view: every removed tile has a cross until the save, and its color is right after the undo and the save.
+- 2026-12-30 18:13 UTC  Fixed: a double click on a pane's close button could close ORE.
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build

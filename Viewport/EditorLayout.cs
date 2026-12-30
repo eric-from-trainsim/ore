@@ -27,6 +27,7 @@
 //   2026-12-27 18:09 UTC  After a choice from a list in a docked pane the keys go back to the 3D view (user: arrow keys changed 2048 to 4096).
 //   2026-12-27 18:10 UTC  The same when a button is disabled by its own click (Start): the focus no longer jumps to the next list.
 //   2026-12-27 20:12 UTC  LastViewPoint: where the pointer was last over the 3D view, for tools started with a button in a pane.
+//   2026-12-30 18:11 UTC  Fixed (user): a second click on a pane's close button reached ORE's own close button below it and closed ORE (WindowClosed, CloseWasForPane).
 
 using System;
 using System.Collections.Generic;
@@ -213,6 +214,19 @@ namespace ORE
             catch { }
             TakeFocusBack();
         }
+
+        const int ExtraClickMs = 1500;
+        static int paneClosed = Environment.TickCount - 60000;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern int GetMessageTime();
+
+        /// <summary>A pane, tool window or question over the 3D window has just gone.</summary>
+        public static void WindowClosed() => paneClosed = Environment.TickCount;
+
+        /// <summary>The close the 3D window is asked for now was meant for a window that lay over it: a second click on its close button,
+        /// or a second Alt+F4. The time of the click counts, also when it is only looked at later.</summary>
+        public static bool CloseWasForPane => unchecked(GetMessageTime() - paneClosed) < ExtraClickMs;
 
         public static void TakeFocusBack()
         {
@@ -471,6 +485,7 @@ namespace ORE
                 if (!Visible) return;
                 Visible = false;
                 CloseFloating();
+                WindowClosed();
                 Arrange();
                 TakeFocusBack();
                 VisibleChanged?.Invoke(false);

@@ -231,6 +231,9 @@
 //   2026-12-29 19:07 UTC  Right-click > Hide object(s): out of the 3D view for this session (HiddenObjects.cs); View > Restore hidden objects.
 //   2026-12-29 19:47 UTC  User: right-click > Here > Paint > Pick for painting makes a material of the ground inside the brush.
 //   2026-12-30 04:51 UTC  User: Tools > Clean up tsection.dat and Tools > Tile cleanup.
+//   2026-12-30 05:35 UTC  User: the question on leaving names the files of removed tiles, which go only with a save.
+//   2026-12-30 18:07 UTC  The log tells what closed the window: the close button, Alt+F4, Windows, another program or a menu.
+//   2026-12-30 18:11 UTC  User: a double click on the plan view's close button closed ORE too. A close within 1.5 s after a pane or window closed is left out.
 
 using System;
 using System.Collections.Generic;
@@ -557,8 +560,10 @@ namespace Orts.Viewer3D.Processes
         /// <summary>Catches the window's close (X button, Alt+F4) before MonoGame sees it, to ask about unsaved changes.</summary>
         class CloseInterceptor : System.Windows.Forms.NativeWindow
         {
-            const int WM_CLOSE = 0x0010;
+            const int WM_CLOSE = 0x0010, WM_SYSCOMMAND = 0x0112, SC_CLOSE = 0xF060, WM_QUERYENDSESSION = 0x0011;
             readonly GameStateOreEditor Owner;
+            /// <summary>What asked for the close, for the log.</summary>
+            string asked;
 
             public CloseInterceptor(GameStateOreEditor owner, IntPtr handle)
             {
@@ -568,6 +573,21 @@ namespace Orts.Viewer3D.Processes
 
             protected override void WndProc(ref System.Windows.Forms.Message m)
             {
+                if (m.Msg == WM_SYSCOMMAND && ((int)(long)m.WParam & 0xFFF0) == SC_CLOSE && !Owner.ExitConfirmed && ORE.EditorLayout.CloseWasForPane)
+                {
+                    ORE.OreLog.Step("Viewport: a close right after a pane or window closed is left out");
+                    Owner.Tell("ORE stays open. Close it again to leave", false);
+                    return;
+                }
+                if (m.Msg == WM_SYSCOMMAND && ((int)(long)m.WParam & 0xFFF0) == SC_CLOSE)
+                    asked = (long)m.LParam == 0 ? "Alt+F4, the taskbar or a window manager" : "the mouse: close button or window menu";
+                else if (m.Msg == WM_QUERYENDSESSION)
+                    asked = "Windows is shutting down or signing out";
+                else if (m.Msg == WM_CLOSE)
+                {
+                    ORE.OreLog.Step("Viewport: the window is asked to close (" + (Owner.ExitConfirmed ? "by ORE" : asked ?? "by another program, Task Manager or the taskbar") + "), " + UnsavedCount + " unsaved");
+                    asked = null;
+                }
                 if (m.Msg == WM_CLOSE && !Owner.ExitConfirmed && (UnsavedCount > 0 || ORE.TileJobs.Count > 0 || Owner.PlanView?.PathTool.Unsaved == true))
                 {
                     Owner.GameForm.BeginInvoke((Action)(() => Owner.RequestExit(ORE.ViewportExit.Quit)));
@@ -3109,6 +3129,7 @@ namespace Orts.Viewer3D.Processes
             }
             finally
             {
+                ORE.EditorLayout.WindowClosed();
                 if (ORE.DebugLog.On) ORE.DebugLog.Write("dialog", caller + ", " + clock.ElapsedMilliseconds + " ms");
                 for (var i = 0; i < tokens.Length; i++)
                 {
@@ -3131,8 +3152,16 @@ namespace Orts.Viewer3D.Processes
             finally { if (!ExitConfirmed) ORE.TileJobs.Hold = false; }
         }
 
+        /// <summary>Removed tiles are gone from the view, but their files go only with a save: said when the route is left.</summary>
+        static string LeavingNote(string what)
+        {
+            var files = ORE.Terrain.TileFileList.Waiting;
+            return files == 0 ? "" : "\n\n" + what + " " + files.ToString("N0") + (files == 1 ? " file" : " files") + " of removed or cleared tiles.";
+        }
+
         void Leave(ORE.ViewportExit action)
         {
+            ORE.OreLog.Step("Viewport: leaving asked for (" + action + ")");
             if (PlanView?.PathTool.Unsaved == true)
             {
                 var leave = false;
@@ -3164,14 +3193,14 @@ namespace Orts.Viewer3D.Processes
                 }
                 else if (action == ORE.ViewportExit.Reopen)
                 {
-                    var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, string.Format("Reopen the route and abandon {0} unsaved change(s)?", count), "ORE",
+                    var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, string.Format("Reopen the route and abandon {0} unsaved change(s)?", count) + LeavingNote("Without a save ORE does not delete"), "ORE",
                         System.Windows.Forms.MessageBoxButtons.OKCancel, System.Windows.Forms.MessageBoxIcon.Warning, System.Windows.Forms.MessageBoxDefaultButton.Button2));
                     if (answer != System.Windows.Forms.DialogResult.OK)
                         return;
                 }
                 else
                 {
-                    var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, string.Format("Save {0} unsaved change(s) first?", count), "ORE",
+                    var answer = AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, string.Format("Save {0} unsaved change(s) first?", count) + LeavingNote("The save deletes"), "ORE",
                         System.Windows.Forms.MessageBoxButtons.YesNoCancel, System.Windows.Forms.MessageBoxIcon.Question));
                     if (answer == System.Windows.Forms.DialogResult.Cancel)
                         return;

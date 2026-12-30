@@ -11,6 +11,7 @@
 //   2026-12-27 19:16 UTC  Delete() works on several files at a time, tells how far it is and no longer keeps the list locked meanwhile (user: the save
 //                         froze). A file written again since is kept. WaitingTiles for the plan view.
 //   2026-12-30 04:48 UTC  User: tile cleanup. Empty .w files can leave with a tile (IsWorld); long lists are added and taken back without searching them each time.
+//   2026-12-30 05:31 UTC  Changes and WaitingWorlds: the plan view follows .w files that leave the route.
 
 using System;
 using System.Collections.Generic;
@@ -144,6 +145,12 @@ namespace ORE.Terrain
         public static List<(int X, int Z)> RemovedTiles { get { lock (Lock) return Removed.ToList(); } }
         public static void SetRemoved(int tileX, int tileZ, bool removed) { lock (Lock) { if (removed) Removed.Add((tileX, tileZ)); else Removed.Remove((tileX, tileZ)); } }
 
+        /// <summary>Counts every change of the list of waiting files, the save's too.</summary>
+        public static int Changes => Volatile.Read(ref changes);
+        static int changes;
+        /// <summary>Tiles whose .w file goes at the next save.</summary>
+        public static HashSet<(int X, int Z)> WaitingWorlds { get { lock (Lock) return new HashSet<(int X, int Z)>(List.Where(f => f.IsWorld).Select(f => (f.TileX, f.TileZ))); } }
+
         public static int Waiting { get { lock (Lock) return List.Count; } }
         public static bool IsWaiting(int tileX, int tileZ) { lock (Lock) return List.Any(f => f.TileX == tileX && f.TileZ == tileZ); }
         public static List<string> WaitingFiles { get { lock (Lock) return List.Select(f => f.Path).ToList(); } }
@@ -156,6 +163,7 @@ namespace ORE.Terrain
                 foreach (var f in files)
                     if (there.Add(f.Path)) { f.Gone = false; List.Add(f); }
             }
+            Interlocked.Increment(ref changes);
         }
 
         /// <summary>Undo: the files stay. Returns how many of them a save has deleted already.</summary>
@@ -166,6 +174,7 @@ namespace ORE.Terrain
                 var back = new HashSet<LeavingFile>(files);
                 var waited = new HashSet<LeavingFile>(List.Where(back.Contains));
                 List.RemoveAll(waited.Contains);
+                Interlocked.Increment(ref changes);
                 return back.Count(f => !waited.Contains(f) && f.Gone && !File.Exists(f.Path));
             }
         }
@@ -210,6 +219,7 @@ namespace ORE.Terrain
                 progress?.Invoke(Interlocked.Increment(ref looked));
             });
             lock (Lock) List.RemoveAll(done.Contains);
+            Interlocked.Increment(ref changes);
             return (gone, problems);
         }
     }

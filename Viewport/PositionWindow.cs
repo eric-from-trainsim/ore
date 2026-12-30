@@ -42,6 +42,7 @@
 //                         Tile = the tile the camera is over, always up to date; the pointer's tile has its own row (Ptr tile). Esc and Jump
 //                         give the keys back to the 3D view.
 //   2026-12-27 19:29 UTC  User: a box to type a tile to jump to (To tile), under Go to.
+//   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
 
 using System;
 using System.Collections.Generic;
@@ -397,6 +398,7 @@ namespace ORE
             {
                 e.Cancel = true;
                 if (Host != null) Host.Hide(); else Hide();
+                EditorLayout.WindowClosed();
                 return;
             }
             RefreshTimer.Stop();

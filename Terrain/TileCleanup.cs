@@ -6,6 +6,7 @@
 //   2026-12-30 04:49 UTC  Created. User: clean up tiles that are not within 5000 m (a setting, 3000 m or more) of a tile with track, with their TERRTEX
 //                         pictures and empty .w files, and mark tiles within that distance that are not in the quadtree.
 //                         Read collects the facts once, Judge sorts them for a distance. TileTags = what the plan view marks.
+//   2026-12-30 05:50 UTC  Fixed: an empty .w file whose name is not that of a tile (blank.w) was taken for tile 0 0 and removed with the far tiles.
 
 using System;
 using System.Collections.Generic;
@@ -101,8 +102,10 @@ namespace ORE.Terrain
             var unread = new List<string>();
             foreach (var w in WorldFileFacts.ReadRoute(routePath, catalog.IsRoadShape, unread))
             {
-                if (w.Track) r.TrackTiles.Add((w.X, w.Z));
-                if (w.Road) r.RoadTiles.Add((w.X, w.Z));
+                if (w.OfTile && w.Track) r.TrackTiles.Add((w.X, w.Z));
+                if (w.OfTile && w.Road) r.RoadTiles.Add((w.X, w.Z));
+                // A template (blank.w) or a copy with a longer name is not the file of a tile: it always stays.
+                if (!w.OfTile) continue;
                 // An addition for Open Rails counts with the file it belongs to.
                 var tile = At(w.X, w.Z);
                 if (tile.World == null) tile.World = w;

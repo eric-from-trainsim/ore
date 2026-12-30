@@ -266,6 +266,8 @@ Change history:
 - 2026-12-29 19:51 UTC  New key 0: capture the ground inside the brush as a material; also right-click > Here > Paint > Pick for painting.
 - 2026-12-29 22:51 UTC  A click on track that is not in the TDB / RDB adds it (setting Re-add to TDB on TrackObj Select).
 - 2026-12-30 05:00 UTC  Tools > Clean up tsection.dat, Tools > Tile cleanup.
+- 2026-12-30 05:41 UTC  Tile cleanup: removed tiles without terrain have the cross in the plan view too; leaving names the files that wait for a save.
+- 2026-12-30 18:13 UTC  A second click or Alt+F4 within 1.5 s after a pane or window closed does not close ORE. No new keys.
 
 ## Starting ORE
 
@@ -1288,8 +1290,11 @@ Looks for tiles by their distance to the nearest tile with track (of the TDB or 
   it has no object. All start ticked. **Remove ticked tiles...** takes them out as one Undo step; Ctrl+S deletes the files, without
   backups, and updates the quadtree. A .w file with objects stays; **Untick tiles with objects** keeps their ground. A picture that
   another tile shows stays. Tiles of 4 km and the distant mountains (LO_TILES) are not touched.
+- Removed tiles have a cross in the plan view until the save. When you leave the route without saving, ORE tells how many files of
+  removed tiles the save would delete; answer No and the tiles are back the next time.
 - **Not in the quadtree**: tiles within the distance that the TD folder does not list. **Add ticked to the quadtree** is for those that
   have terrain, **Download heights and imagery...** for those without.
+- A .w file whose name is not that of a tile (blank.w, a copy) is never listed or removed.
 - **Empty .w files near track**: nothing is ticked at first. A tile that has track in the database may have lost its objects.
 - **Mark in the plan view**: purple = too far from track, orange = near track without terrain, green = near track with terrain, but not
   in the quadtree. The marks stay until the tick is taken off or the route is closed.

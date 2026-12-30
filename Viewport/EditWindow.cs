@@ -56,6 +56,7 @@
 //   2026-12-26 02:17 UTC  The note of a locked road: Del removes its RDB line too.
 //   2026-12-26 23:04 UTC  Undo after a save brings the old value of a table row back into the .w file.
 //   2026-12-27 13:41 UTC  User: grades as 1 in X, shown and typed.
+//   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
 
 using System;
 using System.Collections.Generic;
@@ -361,6 +362,7 @@ namespace ORE
             {
                 e.Cancel = true;
                 HidePane();
+                EditorLayout.WindowClosed();
                 return;
             }
             RefreshTimer.Stop();

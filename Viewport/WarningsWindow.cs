@@ -11,6 +11,7 @@
 //   2026-12-16 02:02 UTC  Showing it again while open no longer throws.
 //   2026-12-17 04:55 UTC  Esc clears the selection (user) and returns to the 3D window.
 //   2026-12-23 19:00 UTC  The title shows the key mapped now.
+//   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
 
 using System;
 using System.Collections.Generic;
@@ -152,6 +153,7 @@ namespace ORE
             {
                 e.Cancel = true;
                 Hide();
+                EditorLayout.WindowClosed();
                 return;
             }
             RefreshTimer.Stop();

@@ -26,6 +26,7 @@
 //   2026-12-16 23:27 UTC  Sound sources (.ws): number in the .ws file instead of a UiD; .sms files and where they were found.
 //   2026-12-16 23:30 UTC  Sound regions: track type (ttype.dat label and sounds), direction, and each track item with the
 //                         clicked one marked.
+//   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
 
 using System;
 using System.Collections;
@@ -352,6 +353,7 @@ namespace ORE
             {
                 e.Cancel = true;
                 Hide();
+                EditorLayout.WindowClosed();
                 return;
             }
             RefreshTimer.Stop();
