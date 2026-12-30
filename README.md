@@ -1,8 +1,11 @@
-# ORE build 139
+# ORE build 140
 
-**ORE-139.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-140.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 138:
+New since build 139:
+- Fixed: an error while typing in the search box of the object list. The same kind of error is ruled out in Find object and in the shape viewer.
+
+New in build 139:
 - Closing ORE while a download from the Map tab is running now asks whether to go on. The small program ORE-Downloads.exe then gets the rest of the pictures, and ORE lays them when the route is opened again. Before, the rest was dropped without a question.
 - File > Reopen goes on with such a download.
 
@@ -23,15 +26,11 @@ New in build 136:
 - Capture the ground inside the brush as a material (Terrain > Materials > Capture, key 0), or right-click the ground: Here > Paint > Pick for painting.
 - A click on track or road that is not in the track database adds it. Ctrl+Z takes that back. Switch: Settings > Track > Re-add to TDB on TrackObj Select.
 
-New in build 135:
-- A line tool for painted materials (Terrain > Materials, key 9): click both ends, adjust with handles, then paint. Works with Solid, Airbrush and the eraser.
-- Right-click > Hide object leaves objects out of the 3D view until the route is closed; View > Restore hidden objects brings them back. The route is not changed.
-
 **Install:** unzip into a new folder, not into the Open Rails folder, and run ORE.exe. It needs Windows 64-bit and the .NET 6 Desktop Runtime.
 **Update:** close ORE, then unzip over the old folder. Your settings are in the UserData folder; leave it as it is.
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The main branch has the source of build 138 (commit 2c7579f); the source of build 139 will follow there; licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The main branch has the source of build 140 (commit 0fdc6de); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
-SHA256 of ORE-139.zip: 2d95c31fe87670b2aaef56ccc8b903562f88de2be839ebe04050a5296386ac7a
+SHA256 of ORE-140.zip: f4a41b17b4c66235bb6dabcc294cab925f44969175a638e42749acee5a0dda2e
