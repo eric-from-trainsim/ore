@@ -272,6 +272,7 @@ Change history:
 - 2026-12-30 19:48 UTC  Fixed: an error while typing in the search box of the object list. No new keys.
 - 2026-12-30 20:50 UTC  Check TDB: a double-click on a row also shows the piece in yellow. No new keys.
 - 2026-12-30 21:05 UTC  Edit window (F2): StaticDetailLevel is any whole number, for track, dynamic track and forests too. No new keys.
+- 2026-12-30 21:08 UTC  A changed StaticDetailLevel also moves the object under the Tr_Watermark of that level at the save; copies keep the level of their source.
 
 ## Starting ORE
 
@@ -1375,9 +1376,11 @@ None of these has a key; they are menu items.
   (-12308 14105 250 -430; "tile" in front for small numbers), then Enter or Jump.
 - **Edit window (F2)**, table under the boxes: shadow, terrain object, collision and detail level of an object; width and
   height of a transfer; platform side; warning time, distance and other values of a level crossing; type, speed and
-  rate of a pickup. Collision of a static object: None, Switched off, Immovable or Buffer. Shadow type, terrain object,
-  detail level and collision have no effect in Open Rails; they are for MSTS. StaticDetailLevel takes any whole number, below 0 too,
+  rate of a pickup. Collision of a static object: None, Switched off, Immovable or Buffer. Shadow type, terrain object
+  and collision have no effect in Open Rails; they are for MSTS. StaticDetailLevel takes any whole number, below 0 too,
   and can be changed for track, dynamic track and forests as well, also while the track is in the TDB / RDB.
+  A save puts the object under a `Tr_Watermark` of that level, which Open Rails reads: it draws the object when World object density is at least
+  the level (else it is not drawn, in ORE too), and track at level 2 or 3 has no overhead wire.
 
 ## What you see
 

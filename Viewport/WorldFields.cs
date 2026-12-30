@@ -88,7 +88,7 @@ namespace Orts.Viewer3D
             var rows = new List<FieldRow>();
             if (w == null || w is SoundSourceObj || w is SoundRegionObj) return rows;
             void Num(string label, string block, int index, string help) => rows.Add(new FieldRow { Label = label, Block = block, Index = index, Help = help });
-            void DetailLevel() => Num("StaticDetailLevel", "StaticDetailLevel", 0, "Any whole number. MSTS shows the object from this scenery detail setting up, 0 = always. Open Rails reads detail from the .w file's Tr_Watermark lines instead");
+            void DetailLevel() => Num("StaticDetailLevel", "StaticDetailLevel", 0, "Any whole number. The object is shown when the scenery detail (Open Rails: World object density) is at least this, 0 = always. 2 or 3 on track = no overhead wire. Save also puts the object under a Tr_Watermark of this level, which is what Open Rails reads");
             if (w is TrackObj || w is DyntrackObj) { DetailLevel(); return rows; }
             void Choice(string label, string block, uint mask, bool hex, string help, params (string, uint)[] choices) =>
                 rows.Add(new FieldRow { Label = label, Block = block, Mask = mask, Hex = hex, Help = help, Choices = choices });

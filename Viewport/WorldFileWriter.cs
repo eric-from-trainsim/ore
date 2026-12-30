@@ -32,6 +32,7 @@
 //   2026-12-27 14:16 UTC  The blocks of deleted objects are kept for undo after the save.
 //   2026-12-27 18:19 UTC  User: packed and binary .w files are read as text (WorldBinary) and saved as text; they were refused, and their highest UiD was read as 0.
 //   2026-12-27 21:01 UTC  TryDecode is used by TileShiftScan too.
+//   2026-12-30 21:08 UTC  User: an object whose detail level changed goes under a Tr_Watermark of that level, a copy under the level of its source.
 
 using System;
 using System.Collections.Generic;
@@ -146,8 +147,11 @@ namespace Orts.Viewer3D
             var found = new HashSet<uint>();
             var gone = new HashSet<uint>();
             var takenOut = new List<(uint Uid, string Block)>();
+            var level = 0;
+            string Mark(int value) => "Tr_Watermark ( " + value.ToString(Inv) + " )";
             foreach (var obj in Children(text, world.Open + 1, world.Close))
             {
+                if (obj.Name.Equals("Tr_Watermark", StringComparison.OrdinalIgnoreCase)) int.TryParse(Values(text, obj).FirstOrDefault(), NumberStyles.Integer, Inv, out level);
                 var fields = Children(text, obj.Open + 1, obj.Close);
                 var uidBlock = fields.FirstOrDefault(f => f.Name.Equals("UiD", StringComparison.OrdinalIgnoreCase));
                 if (uidBlock == null || !uint.TryParse(Values(text, uidBlock).FirstOrDefault(), NumberStyles.Integer, Inv, out var uid))
@@ -175,8 +179,18 @@ namespace Orts.Viewer3D
                     replacements.Add((start, end, ""));
                     written++;
                 }
-                else if (PatchObject(text, obj, fields, edit, replacements))
-                    written++;
+                else
+                {
+                    var changed = PatchObject(text, obj, fields, edit, replacements);
+                    if (edit.DetailLevel != level)
+                    {
+                        // Its own level, then back to the level of the objects after it (WorldFileCleaner puts equal levels together).
+                        replacements.Add((obj.Start, obj.Start, Mark(edit.DetailLevel) + NewLineAndIndent(text, obj.Start)));
+                        replacements.Add((obj.Close + 1, obj.Close + 1, NewLineAndIndent(text, obj.Start) + Mark(level)));
+                        changed = true;
+                    }
+                    if (changed) written++;
+                }
             }
             // Pasted objects: new blocks before the closing bracket of Tr_Worldfile.
             var newBlocks = new StringBuilder();
@@ -195,7 +209,9 @@ namespace Orts.Viewer3D
                     found.Remove(entry.Key);
                     continue;
                 }
+                if (edit.DetailLevel != 0) newBlocks.Append('\t').Append(Mark(edit.DetailLevel)).Append(lineBreak);
                 newBlocks.Append('\t').Append(block).Append(lineBreak);
+                if (edit.DetailLevel != 0) newBlocks.Append('\t').Append(Mark(0)).Append(lineBreak);
                 written++;
             }
             if (newBlocks.Length > 0)

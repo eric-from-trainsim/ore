@@ -98,6 +98,7 @@
 //   2026-12-29 22:46 UTC  User: a click on track that is not in the TDB adds it (ReaddClicked, setting trackReaddOnSelect).
 //   2026-12-30 20:50 UTC  User: a finding of Check TDB is shown in yellow (FoundHighlight.cs).
 //   2026-12-30 21:05 UTC  ApplyFields: other .w fields of an object, track in the TDB / RDB too.
+//   2026-12-30 21:08 UTC  User: a changed StaticDetailLevel is the detail level in Open Rails too (SetFields).
 
 using System;
 using System.Collections.Generic;
@@ -1287,7 +1288,7 @@ namespace Orts.Viewer3D
                 }
                 if (forest != null && w is ForestObj forestObj)
                     forest.ApplyTo(forestObj);
-                if (fields != null) WorldFields.Set(w, fields);
+                if (fields != null) SetFields(w, fields);
                 after = ObjectState.Capture(w);
                 if (after.SameAs(before))
                     return;
@@ -1307,6 +1308,17 @@ namespace Orts.Viewer3D
             if (Vector3.DistanceSquared(oldPosition, position) > 1e-6f) CrossTileBorders(new[] { obj });
         }
 
+        /// <summary>The edited fields; a changed StaticDetailLevel is the level in Open Rails too (Save moves the object to that Tr_Watermark).</summary>
+        static void SetFields(WorldObject w, Dictionary<string, string> fields)
+        {
+            const string name = "StaticDetailLevel";
+            string old = null;
+            WorldFields.Of(w)?.TryGetValue(name, out old);
+            WorldFields.Set(w, fields);
+            if (fields.TryGetValue(name, out var now) && now != old && int.TryParse(now, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var level))
+                w.StaticDetailLevel = level;
+        }
+
         /// <summary>Change only the other .w fields (WorldFields) of an object, on the UI thread. Nothing moves, so track in the TDB / RDB may too.</summary>
         public void ApplyFields(EditorObject obj, Dictionary<string, string> fields)
         {
@@ -1315,7 +1327,7 @@ namespace Orts.Viewer3D
             lock (Lock)
             {
                 before = ObjectState.Capture(obj.Source);
-                WorldFields.Set(obj.Source, fields);
+                SetFields(obj.Source, fields);
                 after = ObjectState.Capture(obj.Source);
                 if (after.SameAs(before)) return;
                 Commit(obj, before);

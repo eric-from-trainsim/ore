@@ -42,6 +42,8 @@ namespace Orts.Viewer3D
         public bool RotationChanged;
         public float QA, QB, QC, QD;
         public uint StaticFlags;
+        /// <summary>Save puts the object under a Tr_Watermark of this level.</summary>
+        public int DetailLevel;
         /// <summary>The object is deleted: Save removes its block from the .w file.</summary>
         public bool Deleted;
         /// <summary>Car spawner values (CarSpawnerObj only).</summary>
@@ -210,6 +212,7 @@ namespace Orts.Viewer3D
             {
                 FileName = source.FileName,
                 StaticFlags = source.StaticFlags,
+                DetailLevel = source.StaticDetailLevel,
                 Fields = WorldFields.Of(source),
                 Deleted = deleted,
             };
@@ -342,6 +345,7 @@ namespace Orts.Viewer3D
             WorldFields.Set(target, edit.Fields);
             target.FileName = edit.FileName;
             target.StaticFlags = edit.StaticFlags;
+            target.StaticDetailLevel = edit.DetailLevel;
             if (target.Position == null)
                 target.Position = new STFPositionItem(new TWorldPosition(edit.X, edit.Y, edit.Z));
             else

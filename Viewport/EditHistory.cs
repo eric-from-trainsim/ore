@@ -33,6 +33,8 @@ namespace Orts.Viewer3D
     {
         public string FileName;
         public uint StaticFlags;
+        /// <summary>The detail level Open Rails uses: the Tr_Watermark the object is under.</summary>
+        public int DetailLevel;
         public float X, Y, Z;
         /// <summary>The object's original 3 x 3 matrix (kept as it was read), or null.</summary>
         public Matrix3x3 Matrix;
@@ -54,7 +56,7 @@ namespace Orts.Viewer3D
 
         public static ObjectState Capture(WorldObject w)
         {
-            var state = new ObjectState { FileName = w.FileName, StaticFlags = w.StaticFlags, Matrix = w.Matrix3x3, Fields = WorldFields.Of(w) };
+            var state = new ObjectState { FileName = w.FileName, StaticFlags = w.StaticFlags, DetailLevel = w.StaticDetailLevel, Matrix = w.Matrix3x3, Fields = WorldFields.Of(w) };
             if (w is SignalObj signal)
             {
                 state.SignalSubObj = signal.SignalSubObj;
@@ -91,6 +93,7 @@ namespace Orts.Viewer3D
             WorldFields.Set(w, Fields);
             w.FileName = FileName;
             w.StaticFlags = StaticFlags;
+            w.StaticDetailLevel = DetailLevel;
             if (w.Position != null)
             {
                 w.Position.X = X;
@@ -116,7 +119,7 @@ namespace Orts.Viewer3D
 
         public bool SameAs(ObjectState other)
         {
-            return other != null && Deleted == other.Deleted && string.Equals(FileName, other.FileName, System.StringComparison.Ordinal) && StaticFlags == other.StaticFlags
+            return other != null && Deleted == other.Deleted && string.Equals(FileName, other.FileName, System.StringComparison.Ordinal) && StaticFlags == other.StaticFlags && DetailLevel == other.DetailLevel
                 && X == other.X && Y == other.Y && Z == other.Z
                 && ReferenceEquals(Matrix, other.Matrix) && HasQDirection == other.HasQDirection
                 && (!HasQDirection || (QA == other.QA && QB == other.QB && QC == other.QC && QD == other.QD))
