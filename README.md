@@ -1,8 +1,15 @@
-# ORE build 140
+# ORE build 141
 
-**ORE-140.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-141.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 139:
+New since build 140:
+- Edit window (F2): StaticDetailLevel can be typed as any whole number, for every object of the .w file. Track that is in the track database can be changed too.
+- A saved .w file has its objects grouped by StaticDetailLevel, one `Tr_Watermark` a level, with everything above 10 under 10. Open Rails reads the `Tr_Watermark`: track with a StaticDetailLevel of 2 or 3 has no overhead wire. The setting Delete Tr watermarks is gone.
+- Copies of an object keep its detail level.
+- Tools > Check TDB: a double-click on a row also shows the piece in yellow.
+- The user guide is still the one of build 140.
+
+New in build 140:
 - Fixed: an error while typing in the search box of the object list. The same kind of error is ruled out in Find object and in the shape viewer.
 
 New in build 139:
