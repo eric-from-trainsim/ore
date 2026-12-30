@@ -8,6 +8,7 @@
 //                         the block's own text: name -> values. They travel with ObjectState / WorldObjectEdit, so Undo
 //                         and Save treat them like the other values. FieldRows says which rows the F2 window shows.
 //   2026-12-26 23:04 UTC  User: collision of a static object as a choice (none, switched off, immovable, buffer).
+//   2026-12-30 21:05 UTC  User: StaticDetailLevel is any whole number, below 0 too, also for track, dynamic track and forests.
 
 using System;
 using System.Collections.Generic;
@@ -85,8 +86,10 @@ namespace Orts.Viewer3D
         public static List<FieldRow> For(WorldObject w, ICollection<string> blocks)
         {
             var rows = new List<FieldRow>();
-            if (w == null || w is TrackObj || w is DyntrackObj || w is SoundSourceObj || w is SoundRegionObj) return rows;
+            if (w == null || w is SoundSourceObj || w is SoundRegionObj) return rows;
             void Num(string label, string block, int index, string help) => rows.Add(new FieldRow { Label = label, Block = block, Index = index, Help = help });
+            void DetailLevel() => Num("StaticDetailLevel", "StaticDetailLevel", 0, "Any whole number. MSTS shows the object from this scenery detail setting up, 0 = always. Open Rails reads detail from the .w file's Tr_Watermark lines instead");
+            if (w is TrackObj || w is DyntrackObj) { DetailLevel(); return rows; }
             void Choice(string label, string block, uint mask, bool hex, string help, params (string, uint)[] choices) =>
                 rows.Add(new FieldRow { Label = label, Block = block, Mask = mask, Hex = hex, Help = help, Choices = choices });
             if (!(w is ForestObj) && !(w is TransferObj) && !(w is PlatformObj) && !(w is SidingObj) && !(w is CarSpawnerObj))
@@ -122,7 +125,7 @@ namespace Orts.Viewer3D
                     Num("Fill rate (kg/s)", "PickupCapacity", 1, "How fast it fills (0 = Open Rails' own rate)");
                     break;
             }
-            if (!(w is ForestObj)) Num("Detail level", "StaticDetailLevel", 0, "MSTS shows the object from this scenery detail setting up, 0 = always. Open Rails reads detail from the .w file's Tr_Watermark lines instead");
+            DetailLevel();
             if (w is StaticObj && blocks.Any(b => b.Equals(WorldFileWriter.CollisionField, StringComparison.OrdinalIgnoreCase)))
                 Choice("Collision", WorldFileWriter.CollisionField, 3, true, "What happens in MSTS when a train hits the object: nothing, it stands firm, or it works as a buffer. Open Rails does not use it",
                     ("None", 0), ("Switched off", 1), ("Immovable", 2), ("Buffer", 3));
@@ -158,13 +161,23 @@ namespace Orts.Viewer3D
                 if (parts.Count == 0) parts.Add(text); else parts[0] = text;
                 return string.Join(" ", parts);
             }
+            if (Block == "StaticDetailLevel")
+            {
+                // A 32-bit number in the .w format; as an int, so large ones are not rounded.
+                if (!int.TryParse(shown, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var level))
+                {
+                    problem = Label + ": a whole number (" + int.MinValue.ToString(CultureInfo.InvariantCulture) + " to " + int.MaxValue.ToString(CultureInfo.InvariantCulture) + ")";
+                    return null;
+                }
+                return level.ToString(CultureInfo.InvariantCulture);
+            }
             if (!float.TryParse(shown, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) || float.IsNaN(number) || float.IsInfinity(number) || number < 0)
             {
                 problem = Label + ": a number, 0 or more";
                 return null;
             }
             if ((Block == "Width" || Block == "Height") && number <= 0) { problem = Label + " must be more than 0"; return null; }
-            var whole = Block == "PickupType" || Block == "StaticDetailLevel" || Block == "CollideFlags" || Block == "CrashProbability";
+            var whole = Block == "PickupType" || Block == "CollideFlags" || Block == "CrashProbability";
             if (whole && number != Math.Floor(number)) { problem = Label + ": a whole number"; return null; }
             var need = Block == "LevelCrTiming" ? 3 : Block == "LevelCrParameters" || Block == "SpeedRange" || Block == "PickupCapacity" || Block == "PickupType" ? 2 : 1;
             while (parts.Count < need) parts.Add("0");

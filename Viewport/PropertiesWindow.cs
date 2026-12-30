@@ -27,6 +27,7 @@
 //   2026-12-16 23:30 UTC  Sound regions: track type (ttype.dat label and sounds), direction, and each track item with the
 //                         clicked one marked.
 //   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
+//   2026-12-30 21:05 UTC  The detail level Open Rails uses is named for what it is (Tr_Watermark); an edited StaticDetailLevel has its own line.
 
 using System;
 using System.Collections;
@@ -451,7 +452,8 @@ namespace ORE
             }
             Add(g, "Heading", HeadingDegrees(obj).ToString("F1", Inv) + "°");
             Add(g, "StaticFlags", w.StaticFlags.ToString("X8", Inv) + FlagNames(w.StaticFlags));
-            Add(g, "StaticDetailLevel", w.StaticDetailLevel.ToString(Inv));
+            if (WorldFields.Of(w)?.TryGetValue("StaticDetailLevel", out var level) == true) Add(g, "StaticDetailLevel", level);
+            Add(g, "Detail level (Tr_Watermark)", w.StaticDetailLevel.ToString(Inv));
             Add(g, "VDbId", w.VDbId.ToString(Inv));
 
             // Everything else Open Rails read for this kind of object.

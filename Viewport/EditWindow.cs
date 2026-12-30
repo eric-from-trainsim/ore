@@ -57,6 +57,7 @@
 //   2026-12-26 23:04 UTC  Undo after a save brings the old value of a table row back into the .w file.
 //   2026-12-27 13:41 UTC  User: grades as 1 in X, shown and typed.
 //   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
+//   2026-12-30 21:05 UTC  User: StaticDetailLevel can be changed for every object of the .w file, track in the TDB / RDB too.
 
 using System;
 using System.Collections.Generic;
@@ -664,8 +665,8 @@ namespace ORE
                 EditStatus.Text = "In the RDB, so locked (Z takes it out to move it). Del deletes the road and its line in the RDB";
             else if (obj.IsTrackLocked)
                 EditStatus.Text = obj.Source is SoundRegionObj ? "Sound regions can't be changed yet (they need track database changes)"
-                    : obj.Source is TrackObj ? "In the TDB, so locked: only the moving table rows can be changed (Z takes it out to move it)"
-                    : "In the TDB, so locked (Z takes it out to move it)";
+                    : obj.Source is TrackObj ? "In the TDB, so locked: only the moving table rows and StaticDetailLevel can be changed (Z takes it out to move it)"
+                    : "In the TDB, so locked: only StaticDetailLevel can be changed (Z takes it out to move it)";
             else if (obj.Source is TrackObj || obj.Source is DyntrackObj)
                 EditStatus.Text = "Out of the TDB: position and rotation can be changed (moving table rows apply while it is in the TDB)";
             EditFileName.Text = w.FileName ?? "";
@@ -1029,7 +1030,7 @@ namespace ORE
             FieldsGrid.Rows.Clear();
             FieldTexts = null;
             var w = obj?.Source;
-            if (w != null && !obj.Deleted && !obj.IsTrackLocked)
+            if (w != null && !obj.Deleted && !obj.IsSound)
             {
                 try
                 {
@@ -1062,6 +1063,7 @@ namespace ORE
             }
             var any = FieldsGrid.Rows.Count > 0;
             FieldsLabel.Visible = FieldsGrid.Visible = any;
+            if (any) ApplyButton.Enabled = true; // locked track has this table only
             if (any) FieldsGrid.Height = FieldsGrid.ColumnHeadersHeight + FieldsGrid.Rows.Cast<DataGridViewRow>().Sum(r => r.Height) + 4;
         }
 
@@ -1162,6 +1164,19 @@ namespace ORE
             return false;
         }
 
+        /// <summary>The property table of track in the TDB / RDB (StaticDetailLevel, which the databases do not hold). False = a wrong value.</summary>
+        bool ApplyLockedFields(EditorObject obj, out bool changed)
+        {
+            changed = false;
+            var flags = obj.Source.StaticFlags;
+            if (!ReadFields(obj.Source, ref flags, out var fields)) return false;
+            if (fields == null) return true;
+            changed = true;
+            Viewer.EditorSelection.ApplyFields(obj, fields);
+            EditStatus.Text = "Applied - Ctrl+S saves";
+            return true;
+        }
+
         void ApplyEdit()
         {
             var obj = EditTarget;
@@ -1175,12 +1190,17 @@ namespace ORE
             }
             if (obj.Source is TrackObj track && obj.IsTrackLocked)
             {
-                // In the TDB: only the moving table rows can change.
-                ApplyTableEdit(obj, track);
+                // In the TDB: only the moving table rows and StaticDetailLevel can change.
+                if (!ApplyLockedFields(obj, out var changed)) return;
+                if (!changed || TableKind.SelectedIndex > 0 || TurntableEdits.Find(obj.WorldFileName, (int)track.UID) != null)
+                    ApplyTableEdit(obj, track);
                 return;
             }
             if (obj.IsTrackLocked)
+            {
+                ApplyLockedFields(obj, out _);
                 return;
+            }
             // P3: changed dynamic track sections replace the Dyntrack (other boxes are not applied with it).
             string gridProblem = null;
             var gridText = obj.Source is DyntrackObj ? GridSectionsText(out gridProblem) : null;

@@ -97,6 +97,7 @@
 //   2026-12-29 19:07 UTC  Hidden objects (HiddenObjects.cs) are not picked, by click or rectangle.
 //   2026-12-29 22:46 UTC  User: a click on track that is not in the TDB adds it (ReaddClicked, setting trackReaddOnSelect).
 //   2026-12-30 20:50 UTC  User: a finding of Check TDB is shown in yellow (FoundHighlight.cs).
+//   2026-12-30 21:05 UTC  ApplyFields: other .w fields of an object, track in the TDB / RDB too.
 
 using System;
 using System.Collections.Generic;
@@ -1304,6 +1305,22 @@ namespace Orts.Viewer3D
                 }
             }
             if (Vector3.DistanceSquared(oldPosition, position) > 1e-6f) CrossTileBorders(new[] { obj });
+        }
+
+        /// <summary>Change only the other .w fields (WorldFields) of an object, on the UI thread. Nothing moves, so track in the TDB / RDB may too.</summary>
+        public void ApplyFields(EditorObject obj, Dictionary<string, string> fields)
+        {
+            if (obj?.Source == null || obj.IsSound || obj.Deleted) return;
+            ObjectState before, after;
+            lock (Lock)
+            {
+                before = ObjectState.Capture(obj.Source);
+                WorldFields.Set(obj.Source, fields);
+                after = ObjectState.Capture(obj.Source);
+                if (after.SameAs(before)) return;
+                Commit(obj, before);
+            }
+            EditHistory.Done(new ObjectEditAction(this, obj, before, after));
         }
 
         /// <summary>Wheel notches waiting to be applied on the UI thread (120 per notch).</summary>
