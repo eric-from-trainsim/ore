@@ -1,8 +1,12 @@
-# ORE build 138
+# ORE build 139
 
-**ORE-138.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-139.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 137:
+New since build 138:
+- Closing ORE while a download from the Map tab is running now asks whether to go on. The small program ORE-Downloads.exe then gets the rest of the pictures, and ORE lays them when the route is opened again. Before, the rest was dropped without a question.
+- File > Reopen goes on with such a download.
+
+New in build 138:
 - Fixed: a double click on the close button of a floating pane could close ORE too, when ORE's own close button lay below it.
 - Fixed: Tools > Tile cleanup removed `WORLD\blank.w`, an empty template. Files without the name of a tile now stay.
 - The plan view crosses out every removed tile until the save, also tiles that only had an empty .w file, and its colors are right after an undo and after the save.
@@ -23,17 +27,11 @@ New in build 135:
 - A line tool for painted materials (Terrain > Materials, key 9): click both ends, adjust with handles, then paint. Works with Solid, Airbrush and the eraser.
 - Right-click > Hide object leaves objects out of the 3D view until the route is closed; View > Restore hidden objects brings them back. The route is not changed.
 
-New in build 134:
-- Fixed: with many saved LIDAR heights ORE could take 10 GB of memory and more, and placed objects showed late. Heights are now read only when they are needed.
-- Placed objects show before waiting terrain tiles, and the cars of a placed consist show one after another.
-- Tile downloads in the United States no longer ask the Canadian heights service.
-- The user guide comes with the program as a PDF.
-
 **Install:** unzip into a new folder, not into the Open Rails folder, and run ORE.exe. It needs Windows 64-bit and the .NET 6 Desktop Runtime.
 **Update:** close ORE, then unzip over the old folder. Your settings are in the UserData folder; leave it as it is.
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The main branch has the source of build 138 (commit 2c7579f); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The main branch has the source of build 138 (commit 2c7579f); the source of build 139 will follow there; licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
-SHA256 of ORE-138.zip: 5ba357ffade6ac3cfee866d6d35a4c7ea47fdc41c34c086a1ea262a90caca213
+SHA256 of ORE-139.zip: 2d95c31fe87670b2aaef56ccc8b903562f88de2be839ebe04050a5296386ac7a
