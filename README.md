@@ -1,8 +1,15 @@
-# ORE build 137
+# ORE build 138
 
-**ORE-137.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-138.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 136:
+New since build 137:
+- Fixed: a double click on the close button of a floating pane could close ORE too, when ORE's own close button lay below it.
+- Fixed: Tools > Tile cleanup removed `WORLD\blank.w`, an empty template. Files without the name of a tile now stay.
+- The plan view crosses out every removed tile until the save, also tiles that only had an empty .w file, and its colors are right after an undo and after the save.
+- When you leave without saving, ORE tells how many files of removed tiles the save would delete.
+- The guide shows how to cut a hole for a tunnel.
+
+New in build 137:
 - Tools > Clean up tsection.dat: takes out track sections and paths that neither the track databases nor the .w files use any more.
 - Tools > Tile cleanup: finds tiles too far from track (terrain, TERRTEX pictures and empty .w files) to remove, and tiles near track that are not in the quadtree. The plan view marks them. The distance is a setting, 3000 m or more. Removed files are deleted at the save, without backups.
 - ORE should close within seconds after long editing, and the route is free for the next start.
@@ -27,6 +34,6 @@ New in build 134:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The main branch has the source of build 137 (commit 07c27e5); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The main branch has the source of build 138 (commit 2c7579f); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
-SHA256 of ORE-137.zip: 1760a127ed73051a8e1616a284c92ea68bbaa9868d4519a110d51a0fccc636d6
+SHA256 of ORE-138.zip: 5ba357ffade6ac3cfee866d6d35a4c7ea47fdc41c34c086a1ea262a90caca213
