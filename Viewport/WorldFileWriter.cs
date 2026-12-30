@@ -148,7 +148,7 @@ namespace Orts.Viewer3D
             var gone = new HashSet<uint>();
             var takenOut = new List<(uint Uid, string Block)>();
             var level = 0;
-            string Mark(int value) => "Tr_Watermark ( " + value.ToString(Inv) + " )";
+            string Mark(int value) => "Tr_Watermark ( " + Math.Min(value, WorldFileCleaner.TopLevel).ToString(Inv) + " )";
             foreach (var obj in Children(text, world.Open + 1, world.Close))
             {
                 if (obj.Name.Equals("Tr_Watermark", StringComparison.OrdinalIgnoreCase)) int.TryParse(Values(text, obj).FirstOrDefault(), NumberStyles.Integer, Inv, out level);
@@ -184,7 +184,7 @@ namespace Orts.Viewer3D
                     var changed = PatchObject(text, obj, fields, edit, replacements);
                     if (edit.DetailLevel != level)
                     {
-                        // Its own level, then back to the level of the objects after it (WorldFileCleaner puts equal levels together).
+                        // Its own level, then back to the level of the objects after it (WorldFileCleaner groups them).
                         replacements.Add((obj.Start, obj.Start, Mark(edit.DetailLevel) + NewLineAndIndent(text, obj.Start)));
                         replacements.Add((obj.Close + 1, obj.Close + 1, NewLineAndIndent(text, obj.Start) + Mark(level)));
                         changed = true;

@@ -71,7 +71,6 @@ namespace ORE
             new Rule { From = "logFileMax", To = "logKeepCount", Min = 1 },
             new Rule { From = "logFileDays", To = "logKeepDays", Min = 1 },
             new Rule { From = "writeEnabled", To = "writeEnabled" },
-            new Rule { From = "deleteTrWatermarks", To = "deleteTrWatermarks" },
             new Rule { From = "deleteViewDbSpheres", To = "deleteViewDbSpheres" },
             new Rule { From = "legacySupport", To = "legacySupport" },
             new Rule { From = "sortTileObjects", To = "sortTileObjects" },

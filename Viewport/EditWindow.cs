@@ -1084,6 +1084,7 @@ namespace ORE
                 if (changed == null) { EditStatus.Text = problem; return false; }
                 if (isFlags) { flags = uint.Parse(changed, NumberStyles.HexNumber, Inv); continue; }
                 texts[row.Block] = changed;
+                if (values == null && row.Block == "StaticDetailLevel") values = w.StaticDetailLevel.ToString(Inv); // none in the file: Undo gives it the level it was under
                 // The value as it was goes into the state before the change, so an Undo after a save writes it back.
                 if (values != null && WorldFields.Of(w)?.ContainsKey(row.Block) != true) WorldFields.Set(w, WorldFields.With(WorldFields.Of(w), row.Block, values));
                 fields = WorldFields.With(fields ?? WorldFields.Of(w), row.Block, changed);

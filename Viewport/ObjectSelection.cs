@@ -1316,7 +1316,7 @@ namespace Orts.Viewer3D
             WorldFields.Of(w)?.TryGetValue(name, out old);
             WorldFields.Set(w, fields);
             if (fields.TryGetValue(name, out var now) && now != old && int.TryParse(now, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var level))
-                w.StaticDetailLevel = level;
+                w.StaticDetailLevel = Math.Min(level, WorldFileCleaner.TopLevel);
         }
 
         /// <summary>Change only the other .w fields (WorldFields) of an object, on the UI thread. Nothing moves, so track in the TDB / RDB may too.</summary>

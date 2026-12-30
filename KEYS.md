@@ -273,6 +273,7 @@ Change history:
 - 2026-12-30 20:50 UTC  Check TDB: a double-click on a row also shows the piece in yellow. No new keys.
 - 2026-12-30 21:05 UTC  Edit window (F2): StaticDetailLevel is any whole number, for track, dynamic track and forests too. No new keys.
 - 2026-12-30 21:08 UTC  A changed StaticDetailLevel also moves the object under the Tr_Watermark of that level at the save; copies keep the level of their source.
+- 2026-12-30 21:19 UTC  A saved .w file has its objects grouped by StaticDetailLevel, one Tr_Watermark a level, all above 10 under 10. Setting Delete Tr watermarks removed.
 
 ## Starting ORE
 
@@ -1362,7 +1363,7 @@ None of these has a key; they are menu items.
   not track or objects with items), season and night textures a shape's .sd asks for that are missing, and tiles with
   more than 1,500 objects. The plan view shows the count in each tile, red above 1,500.
   Objects more than 100 m below the ground are listed too (Settings > Route Files > deepObjectDepth, 0 = off); track in tunnels is left out.
-- **.w clean-up on save** (Settings > Route Files): MSTS view spheres, detail level marks without effect, objects in order. Only files being saved.
+- **.w clean-up on save** (Settings > Route Files): MSTS view spheres out, objects grouped by StaticDetailLevel (one `Tr_Watermark` a level, all above 10 under 10) and in order. Only files being saved.
 - **File > Import objects from another route...**: tick objects; ORE lists new, equal, different and missing files, then
   copies shapes, .sd, textures of all seasons and the .ref entries. Different files of this route stay unless you tick
   replace (each keeps a .bak). Not signals, speed posts or track. Written at once; Undo does not take it back.
@@ -1379,7 +1380,8 @@ None of these has a key; they are menu items.
   rate of a pickup. Collision of a static object: None, Switched off, Immovable or Buffer. Shadow type, terrain object
   and collision have no effect in Open Rails; they are for MSTS. StaticDetailLevel takes any whole number, below 0 too,
   and can be changed for track, dynamic track and forests as well, also while the track is in the TDB / RDB.
-  A save puts the object under a `Tr_Watermark` of that level, which Open Rails reads: it draws the object when World object density is at least
+  A save groups all objects of the .w file by it, one `Tr_Watermark` a level, with everything above 10 under 10 (StaticDetailLevel itself stays
+  as typed). Open Rails reads the `Tr_Watermark`: it draws the object when World object density is at least
   the level (else it is not drawn, in ORE too), and track at level 2 or 3 has no overhead wire.
 
 ## What you see
@@ -1457,7 +1459,7 @@ items / active minutes (0 = off).
 
 | In settings.txt | ORE setting |
 |---|---|
-| numRecentItems, useImperial, writeEnabled, deleteTrWatermarks, deleteViewDbSpheres, legacySupport, sortTileObjects, useQuadTree, defaultMoveStep, maxAutoPlacement, snapableRadius, snapableOnlyRot, geoPath, cameraSpeedStd, mouseSpeed, wireLineHeight, selectedColor, selectedWidth | the setting of the same name |
+| numRecentItems, useImperial, writeEnabled, deleteViewDbSpheres, legacySupport, sortTileObjects, useQuadTree, defaultMoveStep, maxAutoPlacement, snapableRadius, snapableOnlyRot, geoPath, cameraSpeedStd, mouseSpeed, wireLineHeight, selectedColor, selectedWidth | the setting of the same name |
 | logFileMax, logFileDays | Logs to keep, Delete logs older than |
 | debugOutput, extendedDebug | Log level: debug when one is on, else normal |
 | deepUnderground (-100) | Deep object depth (100) |

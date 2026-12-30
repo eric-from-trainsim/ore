@@ -7,6 +7,8 @@
 //                         watermarks, Delete ViewDbSpheres, Legacy support, Sort tile objects. No object changes its
 //                         detail level: Open Rails reads that from the Tr_Watermark before it (World object density, HideWire).
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-30 21:18 UTC  User: objects are always grouped under one Tr_Watermark a level, by their StaticDetailLevel; above 10 goes under 10.
+//                         An object without StaticDetailLevel keeps the level it has.
 
 using System;
 using System.Collections.Generic;
@@ -21,20 +23,16 @@ namespace Orts.Viewer3D
     {
         public sealed class Options
         {
-            /// <summary>Drop Tr_Watermark blocks that change nothing.</summary>
-            public bool Watermarks;
             /// <summary>Drop VDbIdCount, ViewDbSphere and VDbId.</summary>
             public bool Spheres;
-            /// <summary>Order the objects by detail level, then kind, one Tr_Watermark a level.</summary>
+            /// <summary>Order the objects of a level by kind.</summary>
             public bool Sort;
-            public bool Any => Watermarks || Spheres || Sort;
 
             public static Options FromSettings()
             {
                 var s = ORE.EditorSettings.Current;
                 return new Options
                 {
-                    Watermarks = s.GetBool("deleteTrWatermarks", true),
                     Spheres = s.GetBool("deleteViewDbSpheres", true) && !s.GetBool("legacySupport", false),
                     Sort = s.GetBool("sortTileObjects", true),
                 };
@@ -55,12 +53,21 @@ namespace Orts.Viewer3D
         {
             public string Name, Text;
             public int Level;
-            /// <summary>A Tr_Watermark that stays as it is.</summary>
-            public bool Mark;
             public bool Object;
         }
 
         static bool Is(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>The highest Tr_Watermark written: all higher detail levels go under it.</summary>
+        public const int TopLevel = 10;
+
+        /// <summary>The Tr_Watermark for an object: its StaticDetailLevel (without one, the level it is under now), at most TopLevel.</summary>
+        static int LevelOf(string text, WorldFileWriter.Block b, int under)
+        {
+            var field = WorldFileWriter.Children(text, b.Open + 1, b.Close).FirstOrDefault(f => Is(f.Name, "StaticDetailLevel"));
+            if (field != null && int.TryParse(text.Substring(field.Open + 1, field.Close - field.Open - 1).Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var own)) under = own;
+            return Math.Min(under, TopLevel);
+        }
 
         static bool HasUid(string text, WorldFileWriter.Block b) => WorldFileWriter.Children(text, b.Open + 1, b.Close).Any(f => Is(f.Name, "UiD"));
 
@@ -68,7 +75,7 @@ namespace Orts.Viewer3D
         public static string Clean(string text, Options options, out string note)
         {
             note = null;
-            if (options == null || !options.Any) return text;
+            if (options == null) return text;
             var world = WorldFileWriter.Children(text, 0, text.Length).FirstOrDefault(b => Is(b.Name, "Tr_Worldfile"));
             if (world == null) return text;
             var blocks = WorldFileWriter.Children(text, world.Open + 1, world.Close);
@@ -81,7 +88,7 @@ namespace Orts.Viewer3D
             }
             if (!string.IsNullOrWhiteSpace(text.Substring(at, world.Close - at))) return text;
 
-            int spheres = 0, ids = 0, marks = 0, level = 0;
+            int spheres = 0, ids = 0, marks = 0, level = 0, regrouped = 0;
             var items = new List<Item>();
             foreach (var b in blocks)
             {
@@ -93,16 +100,16 @@ namespace Orts.Viewer3D
                 {
                     marks++;
                     int.TryParse(text.Substring(b.Open + 1, b.Close - b.Open - 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out level);
-                    if (!options.Watermarks && !options.Sort) items.Add(new Item { Name = b.Name, Text = text.Substring(b.Start, b.Close + 1 - b.Start), Level = level, Mark = true });
                     continue;
                 }
                 var isObject = HasUid(text, b);
-                items.Add(new Item { Name = b.Name, Text = isObject && options.Spheres ? WithoutIds(text, b, ref ids) : text.Substring(b.Start, b.Close + 1 - b.Start), Level = level, Object = isObject });
+                var to = isObject ? LevelOf(text, b, level) : 0;
+                if (isObject && to != level) regrouped++;
+                items.Add(new Item { Name = b.Name, Text = isObject && options.Spheres ? WithoutIds(text, b, ref ids) : text.Substring(b.Start, b.Close + 1 - b.Start), Level = to, Object = isObject });
             }
 
-            var ordered = items;
-            if (options.Sort) // stable: objects of one level and kind keep their order
-                ordered = items.OrderBy(i => i.Object ? 1 : 0).ThenBy(i => i.Object ? i.Level : 0).ThenBy(i => i.Object && Rank.TryGetValue(i.Name, out var rank) ? rank : 0).ToList();
+            // Stable: objects of one level (and kind) keep their order.
+            var ordered = items.OrderBy(i => i.Object ? 1 : 0).ThenBy(i => i.Object ? i.Level : 0).ThenBy(i => options.Sort && i.Object && Rank.TryGetValue(i.Name, out var rank) ? rank : 0).ToList();
             var moved = 0;
             for (var i = 0; i < items.Count; i++) if (!ReferenceEquals(items[i], ordered[i])) moved++;
 
@@ -113,8 +120,7 @@ namespace Orts.Viewer3D
             level = 0;
             foreach (var item in ordered)
             {
-                if (item.Mark) { level = item.Level; written++; }
-                else if (item.Object && item.Level != level)
+                if (item.Object && item.Level != level)
                 {
                     level = item.Level;
                     written++;
@@ -123,15 +129,16 @@ namespace Orts.Viewer3D
                 output.Append('\t').Append(item.Text).Append(lineBreak);
             }
             output.Append(text, world.Close, text.Length - world.Close);
-            if (spheres + ids + moved == 0 && written == marks) return text;
+            if (spheres + ids + moved + regrouped == 0 && written == marks) return text;
 
             var result = output.ToString();
             if (!SameObjects(text, result)) { note = "not cleaned: the objects would not have stayed the same"; return text; }
             var parts = new List<string>();
             if (spheres > 0) parts.Add(spheres + " ViewDbSphere / VDbIdCount block(s) removed");
             if (ids > 0) parts.Add(ids + " VDbId value(s) removed");
+            if (regrouped > 0) parts.Add(regrouped + " object(s) put under another Tr_Watermark");
             if (written < marks) parts.Add((marks - written) + " Tr_Watermark(s) without effect removed");
-            if (moved > 0) parts.Add("objects ordered by detail level and kind");
+            if (moved > 0) parts.Add(options.Sort ? "objects ordered by detail level and kind" : "objects ordered by detail level");
             note = string.Join(", ", parts);
             return result;
         }
@@ -153,10 +160,10 @@ namespace Orts.Viewer3D
             return block;
         }
 
-        /// <summary>Each object with its detail level as Open Rails reads it, VDbId left out: the same before and after?</summary>
+        /// <summary>Each object, VDbId left out: the same before and after, and under the Tr_Watermark it should have?</summary>
         static bool SameObjects(string before, string after)
         {
-            List<string> Read(string text)
+            List<string> Read(string text, bool wanted)
             {
                 var list = new List<string>();
                 var world = WorldFileWriter.Children(text, 0, text.Length).First(b => Is(b.Name, "Tr_Worldfile"));
@@ -164,12 +171,12 @@ namespace Orts.Viewer3D
                 foreach (var b in WorldFileWriter.Children(text, world.Open + 1, world.Close))
                 {
                     if (Is(b.Name, "Tr_Watermark")) int.TryParse(text.Substring(b.Open + 1, b.Close - b.Open - 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out level);
-                    else if (HasUid(text, b)) list.Add(level + "|" + WithoutIds(text, b, ref none));
+                    else if (HasUid(text, b)) list.Add((wanted ? LevelOf(text, b, level) : level) + "|" + WithoutIds(text, b, ref none));
                 }
                 list.Sort(StringComparer.Ordinal);
                 return list;
             }
-            return Read(before).SequenceEqual(Read(after), StringComparer.Ordinal);
+            return Read(before, true).SequenceEqual(Read(after, false), StringComparer.Ordinal);
         }
     }
 }
