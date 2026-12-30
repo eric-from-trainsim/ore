@@ -14,6 +14,7 @@
 //   2026-12-28 06:41 UTC  Started by itself without a content folder, GLOBAL is looked for above the shown file.
 //   2026-12-28 12:40 UTC  User: a Browse... button for the folder instead of the list of places; overhead wire with its height; several files start in one place.
 //   2026-12-29 00:34 UTC  User: Convert to PNG in the Parts list.
+//   2026-12-29 23:51 UTC  Filtering a list that is scrolled down no longer fails (user's log, build 128).
 
 using System;
 using System.Collections.Generic;
@@ -402,6 +403,8 @@ namespace ORE
             }
             List.SelectedIndices.Clear();
             Listed = All.Where(Fits).ToList();
+            // Scrolled down, a shorter list made Windows Forms ask for a row that is gone (NullReferenceException in set_TopItem).
+            if (List.IsHandleCreated && List.VirtualListSize > 0 && Listed.Count < List.VirtualListSize) List.EnsureVisible(0);
             List.VirtualListSize = Listed.Count;
             List.Invalidate();
         }

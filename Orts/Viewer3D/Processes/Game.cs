@@ -199,6 +199,7 @@ namespace Orts.Viewer3D.Processes
         {
             State.Dispose();
             States.Pop();
+            if (Program.EditorMode) ORE.OreLog.Step("Viewport: closing"); // ORE: with the time, to see how long closing takes
             Trace.TraceInformation("Game.PopState()  {0}", String.Join(" | ", States.Select(s => s.GetType().Name).ToArray()));
         }
 

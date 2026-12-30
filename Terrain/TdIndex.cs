@@ -15,6 +15,7 @@
 //                         require it: Keep / Sync put it in step with the .t files (2 and 4 km tiles). Compressed files are read,
 //                         a damaged .td is filled again.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
+//   2026-12-30 04:51 UTC  Tiles(): what the tree lists, for Tile cleanup.
 
 using System;
 using System.Collections.Generic;
@@ -216,6 +217,9 @@ namespace ORE.Terrain
                 if (!listed.Contains(t)) { Mark(t.X, t.Z, t.Level); added++; }
             return (added, removed);
         }
+
+        /// <summary>The 2 km (level 1) and 4 km (level 2) tiles in the tree.</summary>
+        public IEnumerable<(int X, int Z, int Level)> Tiles() => Blocks.Values.SelectMany(b => b.Root.Tiles());
 
         static string ReadText(string path)
         {

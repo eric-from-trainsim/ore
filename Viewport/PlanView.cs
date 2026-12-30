@@ -35,6 +35,7 @@
 //   2026-12-27 20:22 UTC  Objects placed on a tile that has no .w file yet are shown and can be selected before the save.
 //   2026-12-29 14:28 UTC  User: USGS historical topo maps (tick USGS topo, kept as planViewTopo; Sheets = scale and year). They lie under everything else.
 //   2026-12-29 14:46 UTC  User: OSM as a key below the topo maps: tick OSM map (planViewStreets). The topo maps have their own opacity and offset (button Topo map...).
+//   2026-12-30 04:51 UTC  User: tiles found by Tools > Tile cleanup are marked: too far from track, or near track and not in the quadtree.
 
 using System;
 using System.Collections.Generic;
@@ -226,17 +227,39 @@ namespace ORE
                 }
         }
 
+        static readonly Color FarColor = Color.FromArgb(150, 40, 120), NoTerrainColor = Color.FromArgb(205, 60, 0), NotListedColor = Color.FromArgb(0, 130, 130);
+
+        /// <summary>What Tools > Tile cleanup found: hatched and framed.</summary>
+        void DrawTags(Graphics g)
+        {
+            foreach (var (tiles, color, style) in new[] { (ORE.Terrain.TileTags.Far, FarColor, HatchStyle.WideUpwardDiagonal), (ORE.Terrain.TileTags.NoTerrain, NoTerrainColor, HatchStyle.WideDownwardDiagonal), (ORE.Terrain.TileTags.NotListed, NotListedColor, HatchStyle.DiagonalCross) })
+            {
+                if (tiles.Count == 0) continue;
+                using (var fill = new HatchBrush(style, Color.FromArgb(95, color), Color.Transparent))
+                using (var plain = new SolidBrush(Color.FromArgb(80, color)))
+                using (var pen = new Pen(Color.FromArgb(190, color)))
+                    foreach (var (x, z) in tiles)
+                    {
+                        var a = ToScreen(x * 2048.0 - 1024, z * 2048.0 + 1024); var b = ToScreen(x * 2048.0 + 1024, z * 2048.0 - 1024);
+                        if (b.X < 0 || b.Y < 0 || a.X > canvas.Width || a.Y > canvas.Height || ORE.Terrain.TileFileList.IsRemoved(x, z)) continue;
+                        // Hatching can't be seen on small tiles.
+                        g.FillRectangle(b.X - a.X < 14 ? plain : (Brush)fill, a.X, a.Y, b.X - a.X, b.Y - a.Y);
+                        if (b.X - a.X >= 6) g.DrawRectangle(pen, a.X, a.Y, b.X - a.X, b.Y - a.Y);
+                    }
+            }
+        }
+
         /// <summary>Where the pointer is on the map (metres east and north), null when it is elsewhere.</summary>
         internal static (double East, double North)? PointerPlace { get; private set; }
 
-        int drawnJobs = -1, drawnShifts = -1;
+        int drawnJobs = -1, drawnShifts = -1, drawnTags = -1;
 
         // ------------------------------------------------------------------ year of the map texture, shifted tiles
 
         /// <summary>For the line under the map: the texture's date and how far the tile was moved.</summary>
         string TileNotes(int x, int z)
         {
-            var text = "";
+            var text = ORE.Terrain.TileTags.Far.Contains((x, z)) ? "   too far from track" : ORE.Terrain.TileTags.NoTerrain.Contains((x, z)) || ORE.Terrain.TileTags.NotListed.Contains((x, z)) ? "   not in the quadtree" : "";
             if (cover.PicturesOf(x, z) is (DateTime First, DateTime Last) d)
                 text += "   texture " + d.First.ToString("yyyy-MM-dd") + (d.First.Date == d.Last.Date ? "" : " to " + d.Last.ToString("yyyy-MM-dd"));
             if (ORE.TrackDb.TileShiftStore.Tiles.TryGetValue((x, z), out var by))
@@ -574,9 +597,10 @@ namespace ORE
             }
             // Drawn again only when something to be seen has changed: a whole large route takes a while.
             var camera = cameraPlace();
-            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw() && drawnJobs == TileJobs.Version && drawnShifts == ORE.TrackDb.TileShiftStore.Version && !TileJobs.All.Any(j => j.Running)) return;
+            if (worldVersion == drawnWorldVersion && selection.Version == lastSelectionVersion && Equals(camera, lastCamera) && !CoverToDraw() && drawnJobs == TileJobs.Version && drawnShifts == ORE.TrackDb.TileShiftStore.Version && drawnTags == ORE.Terrain.TileTags.Version && !TileJobs.All.Any(j => j.Running)) return;
             drawnJobs = TileJobs.Version;
             drawnShifts = ORE.TrackDb.TileShiftStore.Version;
+            drawnTags = ORE.Terrain.TileTags.Version;
             drawnWorldVersion = worldVersion;
             lastSelectionVersion = selection.Version;
             lastCamera = camera;
@@ -1030,6 +1054,7 @@ namespace ORE
             if (showStreets.Checked) streets.Draw(g, ToScreen, scale, canvas.Size);
             if (showTopo.Checked) topo.Draw(g, ToScreen, scale, canvas.Size);
             OsmTool.Draw(g, ToScreen, scale, west, south, east, north, true); // EXPERIMENTAL-OSM
+            DrawTags(g);
             DrawTileJobs(g);
             DrawMarked(g);
             DrawTileNotes(g, west, south, east, north);
@@ -1118,7 +1143,7 @@ namespace ORE
             if (showRailways.Checked) railwaysDrawn = RailwayState;
             var left = TileJobs.Count;
             var shifts = ORE.TrackDb.TileShiftStore.Tiles.Count;
-            if (cover.Any || showRailways.Checked || showStreets.Checked || showTopo.Checked || left > 0 || shifts > 0 || OsmTool.File != null)
+            if (cover.Any || showRailways.Checked || showStreets.Checked || showTopo.Checked || left > 0 || shifts > 0 || ORE.Terrain.TileTags.Any || OsmTool.File != null)
                 using (var legend = new Font("Segoe UI", 7.5f))
                 using (var edge = new Pen(Color.FromArgb(150, 150, 140)))
                 {
@@ -1129,6 +1154,8 @@ namespace ORE
                     if (showStreets.Checked) rows.Add((Color.FromArgb(242, 239, 233), streets.State));
                     if (showTopo.Checked) rows.Add((Color.FromArgb(170, 110, 60), topo.State));
                     rows.AddRange(OsmTool.Legend); // EXPERIMENTAL-OSM
+                    foreach (var (tiles, color, text) in new[] { (ORE.Terrain.TileTags.Far, FarColor, "Too far from track"), (ORE.Terrain.TileTags.NoTerrain, NoTerrainColor, "Near track, no terrain, not in the quadtree"), (ORE.Terrain.TileTags.NotListed, NotListedColor, "Near track, not in the quadtree") })
+                        if (tiles.Count > 0) rows.Add((color, text + " (" + tiles.Count + ")"));
                     if (left > 0) rows.Add((JobColor(new TileJob()), left + (left == 1 ? " tile job" : " tile jobs")));
                     // Over a map the words need a ground of their own.
                     if (showTopo.Checked || showStreets.Checked)

@@ -10,6 +10,7 @@
 //   2026-12-27 14:03 UTC  A save with many cleared or removed tiles stood still for minutes: the pictures still in use are looked up once (UsedPictures), not for every file.
 //   2026-12-27 19:16 UTC  Delete() works on several files at a time, tells how far it is and no longer keeps the list locked meanwhile (user: the save
 //                         froze). A file written again since is kept. WaitingTiles for the plan view.
+//   2026-12-30 04:48 UTC  User: tile cleanup. Empty .w files can leave with a tile (IsWorld); long lists are added and taken back without searching them each time.
 
 using System;
 using System.Collections.Generic;
@@ -121,7 +122,9 @@ namespace ORE.Terrain
         public int TileX, TileZ;
         /// <summary>The save has deleted it.</summary>
         public bool Gone;
-        public bool IsPicture => !string.Equals(System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(Path)), "TILES", StringComparison.OrdinalIgnoreCase);
+        /// <summary>An empty .w file (Tile cleanup).</summary>
+        public bool IsWorld => string.Equals(System.IO.Path.GetExtension(Path), ".w", StringComparison.OrdinalIgnoreCase);
+        public bool IsPicture => !IsWorld && !string.Equals(System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(Path)), "TILES", StringComparison.OrdinalIgnoreCase);
     }
 
     public static class TileFileList
@@ -148,8 +151,11 @@ namespace ORE.Terrain
         public static void Add(IEnumerable<LeavingFile> files)
         {
             lock (Lock)
+            {
+                var there = new HashSet<string>(List.Select(x => x.Path), StringComparer.OrdinalIgnoreCase);
                 foreach (var f in files)
-                    if (!List.Any(x => string.Equals(x.Path, f.Path, StringComparison.OrdinalIgnoreCase))) { f.Gone = false; List.Add(f); }
+                    if (there.Add(f.Path)) { f.Gone = false; List.Add(f); }
+            }
         }
 
         /// <summary>Undo: the files stay. Returns how many of them a save has deleted already.</summary>
@@ -157,9 +163,10 @@ namespace ORE.Terrain
         {
             lock (Lock)
             {
-                var gone = 0;
-                foreach (var f in files) if (!List.Remove(f) && f.Gone && !File.Exists(f.Path)) gone++;
-                return gone;
+                var back = new HashSet<LeavingFile>(files);
+                var waited = new HashSet<LeavingFile>(List.Where(back.Contains));
+                List.RemoveAll(waited.Contains);
+                return back.Count(f => !waited.Contains(f) && f.Gone && !File.Exists(f.Path));
             }
         }
 

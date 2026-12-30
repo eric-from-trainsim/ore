@@ -265,6 +265,7 @@ Change history:
 - 2026-12-29 19:13 UTC  Right-click > Hide object and View > Restore hidden objects.
 - 2026-12-29 19:51 UTC  New key 0: capture the ground inside the brush as a material; also right-click > Here > Paint > Pick for painting.
 - 2026-12-29 22:51 UTC  A click on track that is not in the TDB / RDB adds it (setting Re-add to TDB on TrackObj Select).
+- 2026-12-30 05:00 UTC  Tools > Clean up tsection.dat, Tools > Tile cleanup.
 
 ## Starting ORE
 
@@ -1204,7 +1205,7 @@ the Properties header says how many objects are under it. Dynamic track is selec
 
 ### Order of the Tools and right-click menus
 
-- **Tools**: Find object, Shape viewer | checks (TDB, route objects, turntables, round-trip, unused and missing files) | track (Rebuild TDB, Set grade) | Spike path,
+- **Tools**: Find object, Shape viewer | checks (TDB, route objects, turntables, round-trip, unused and missing files, tsection.dat, tile cleanup) | track (Rebuild TDB, Set grade) | Spike path,
   Smooth curve, Smooth angle, Track follows terrain, Straighten track | placing (signals, gantries, consist) | the tile (Lift and shift, Create, Terrain grid, Repair
   drop-outs, Restore all triangles) | Cut and fill, Terrain to track, Import heights, Map imagery | Settings.
 - **Right-click**: Properties and Track items | switch, signal aspect, level crossing | **Track** (select the node, next piece, elevation
@@ -1266,6 +1267,34 @@ Save first; nothing is changed by the look.
 - **Missing**: files the route asks for that are not there, with the files that ask for them. They are written to the log too.
 - Double-click a shape to see it in the shape viewer, another file to see it in its folder. **Save list...** writes both lists as text.
 - When a file of the route can't be read, a line in bold says so: files that only it uses are then listed as not used.
+
+### Tools > Clean up tsection.dat...
+
+Every edit of a spike path or a smoothed curve makes new track sections in the route's tsection.dat, and the old ones stay behind. This
+command takes out sections and paths that nothing uses. Save first.
+
+- Kept is what the TDB, the RDB, any .w file or a track shape in the route's OpenRails\TSECTION.DAT uses, with the mirror of each curve
+  and all sections of a path in use. Numbers below 40000 are left alone.
+- When one .w file can't be read, nothing is changed and the file is named.
+- One Undo step; Ctrl+S writes the file, .bak first. If a later Undo brings back track that needs a section, the section comes back too.
+
+### Tools > Tile cleanup...
+
+Looks for tiles by their distance to the nearest tile with track (of the TDB or a .w file). Save first; nothing is changed by the look.
+
+- **Keep tiles this near to a tile with track**: 5000 m at first, 3000 m or more, measured between the edges of the tiles. The lists
+  follow at once. **Roads count as track** also keeps the tiles around far roads. Both are kept as settings (Settings > Terrain).
+- **Too far from track**: terrain files in TILES, the pictures made for the tile in TERRTEX (and its season folders) and the .w file if
+  it has no object. All start ticked. **Remove ticked tiles...** takes them out as one Undo step; Ctrl+S deletes the files, without
+  backups, and updates the quadtree. A .w file with objects stays; **Untick tiles with objects** keeps their ground. A picture that
+  another tile shows stays. Tiles of 4 km and the distant mountains (LO_TILES) are not touched.
+- **Not in the quadtree**: tiles within the distance that the TD folder does not list. **Add ticked to the quadtree** is for those that
+  have terrain, **Download heights and imagery...** for those without.
+- **Empty .w files near track**: nothing is ticked at first. A tile that has track in the database may have lost its objects.
+- **Mark in the plan view**: purple = too far from track, orange = near track without terrain, green = near track with terrain, but not
+  in the quadtree. The marks stay until the tick is taken off or the route is closed.
+- Double-click a tile to go there. Click the head of the first column to tick or untick all.
+- Around a .w file that can't be read, nothing is listed as too far.
 
 ### Tools > Lift and shift tile...
 

@@ -37,6 +37,8 @@
 //   2026-12-27 02:59 UTC  Split: breaks. A spike path starts a new dynamic track at each spike: with the same grade on both sides one piece took both gaps and,
 //                         tilted as a whole, came out up to some centimetres beside the height of the next spike.
 //   2026-12-27 02:50 UTC  Split cuts a long section that touches three tiles instead of refusing the path (Straighten track, spike paths).
+//   2026-12-30 04:48 UTC  User: sections and paths that neither the databases nor the .w files use can be taken out of the route's tsection.dat:
+//                         RemoveUnused, PutBack (undo) and RestoreUsed (before a save, when undo has brought back track that needs them).
 
 using System;
 using System.Collections.Generic;
@@ -161,8 +163,8 @@ namespace ORE.TrackDb
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
         public const string Header = "SIMISA@@@@@@@@@@JINX0T0t______";
 
-        sealed class Section { public uint Id; public DynSection Value; public string Raw; }
-        sealed class PathEntry { public uint Id; public List<uint> Sections; public string Raw; }
+        internal sealed class Section { public uint Id; public DynSection Value; public string Raw; }
+        internal sealed class PathEntry { public uint Id; public List<uint> Sections; public string Raw; }
 
         readonly List<Section> Sections = new List<Section>();
         readonly Dictionary<uint, Section> SectionById = new Dictionary<uint, Section>();
@@ -308,6 +310,76 @@ namespace ORE.TrackDb
             Sections.Sort((a, b) => a.Id.CompareTo(b.Id));
             Paths.Sort((a, b) => a.Id.CompareTo(b.Id));
             return AddedSections - before;
+        }
+
+        // ---------------------------------------------------------------- clean-up
+
+        /// <summary>What a clean-up took out, for undo.</summary>
+        public sealed class Removal
+        {
+            internal readonly List<Section> Sections = new List<Section>();
+            internal readonly List<PathEntry> Paths = new List<PathEntry>();
+            public int SectionCount => Sections.Count;
+            public int PathCount => Paths.Count;
+        }
+
+        readonly Removal Out = new Removal();
+
+        bool IsMirror(Section a, Section b) => a.Value.Curve && b.Value.Curve && (a.Id == b.Id + 1 || b.Id == a.Id + 1) && b.Value.SameAs(DynSection.Arc(-a.Value.A, a.Value.R));
+
+        /// <summary>The entries nothing uses. A path in use keeps all its sections, a curve keeps its mirror (track that runs backwards uses it).
+        /// Numbers of the global tsection.dat's range are left alone.</summary>
+        public Removal FindUnused(ISet<uint> sectionsInUse, ISet<uint> pathsInUse)
+        {
+            var unused = new Removal();
+            unused.Paths.AddRange(Paths.Where(p => p.Id >= FirstDynamicNumber && !pathsInUse.Contains(p.Id)));
+            var gone = new HashSet<PathEntry>(unused.Paths);
+            var keep = new HashSet<uint>(sectionsInUse);
+            foreach (var p in Paths) if (!gone.Contains(p)) keep.UnionWith(p.Sections);
+            bool MirrorOfUsed(Section s) => new[] { s.Id - 1, s.Id + 1 }.Any(id => keep.Contains(id) && SectionById.TryGetValue(id, out var other) && IsMirror(other, s));
+            unused.Sections.AddRange(Sections.Where(s => s.Id >= FirstDynamicNumber && !keep.Contains(s.Id) && !MirrorOfUsed(s)));
+            return unused;
+        }
+
+        /// <summary>Takes them out. New sections and paths still get numbers above them until the route is opened again.</summary>
+        public void Remove(Removal unused)
+        {
+            var sections = new HashSet<Section>(unused.Sections); var paths = new HashSet<PathEntry>(unused.Paths);
+            Out.Sections.AddRange(Sections.Where(sections.Contains)); Out.Paths.AddRange(Paths.Where(paths.Contains));
+            Sections.RemoveAll(sections.Contains); Paths.RemoveAll(paths.Contains);
+            foreach (var s in sections) if (SectionById.TryGetValue(s.Id, out var there) && there == s) SectionById.Remove(s.Id);
+            Dirty = true;
+        }
+
+        /// <summary>Undo of Remove.</summary>
+        public void PutBack(Removal unused)
+        {
+            var sections = new HashSet<Section>(unused.Sections); var paths = new HashSet<PathEntry>(unused.Paths);
+            Bring(Out.Sections.Where(sections.Contains).ToList(), Out.Paths.Where(paths.Contains).ToList());
+        }
+
+        void Bring(List<Section> sections, List<PathEntry> paths)
+        {
+            if (sections.Count == 0 && paths.Count == 0) return;
+            foreach (var s in sections) { Out.Sections.Remove(s); if (!SectionById.ContainsKey(s.Id)) { Sections.Add(s); SectionById[s.Id] = s; } }
+            foreach (var p in paths) { Out.Paths.Remove(p); if (!Paths.Any(x => x.Id == p.Id)) Paths.Add(p); }
+            var a = Sections.OrderBy(s => s.Id).ToList(); Sections.Clear(); Sections.AddRange(a);
+            var b = Paths.OrderBy(p => p.Id).ToList(); Paths.Clear(); Paths.AddRange(b);
+            Dirty = true;
+        }
+
+        public bool AnyOut => Out.Sections.Count > 0 || Out.Paths.Count > 0;
+
+        /// <summary>Entries that were taken out and are used again (undo of older edits) come back. Returns how many.</summary>
+        public int RestoreUsed(ISet<uint> sectionsInUse, ISet<uint> pathsInUse)
+        {
+            var paths = Out.Paths.Where(p => pathsInUse.Contains(p.Id)).ToList();
+            var keep = new HashSet<uint>(sectionsInUse);
+            foreach (var p in paths) keep.UnionWith(p.Sections);
+            var sections = Out.Sections.Where(s => keep.Contains(s.Id)).ToList();
+            sections.AddRange(Out.Sections.Where(s => !keep.Contains(s.Id) && sections.Any(u => IsMirror(u, s))).ToList());
+            Bring(sections, paths);
+            return sections.Count + paths.Count;
         }
 
         /// <summary>Dynamic track numbers start here; lower ones are the global tsection.dat's own.</summary>

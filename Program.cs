@@ -19,6 +19,7 @@
 //   2026-12-27 16:01 UTC  ORE-Downloads.exe starts the same library and gets the download program (DownloadProgram).
 //   2026-12-28 06:36 UTC  ORE-ShapeViewer.exe starts the same library and gets the shape viewer alone (ShapeViewerProgram).
 //   2026-12-28 21:59 UTC  Editing lock: asked for at Reopen, given back when the 3D window closes.
+//   2026-12-29 23:51 UTC  Ends with Environment.Exit, so a loading thread can't keep ORE alive after its window closed.
 
 using System;
 using System.Diagnostics;
@@ -68,6 +69,9 @@ namespace ORE
             }
             OreLog.Step("Main: exit");
             ProgramFolders.RemoveIfEmpty(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ORE - Other Route Editor"));
+            Trace.Flush();
+            // A thread that still loads scenery must not keep the program alive.
+            Environment.Exit(0);
         }
 
         static void Run(string[] args)

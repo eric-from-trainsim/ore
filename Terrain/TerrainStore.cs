@@ -14,6 +14,7 @@
 //   2026-12-22 21:19 UTC  Save merges the material paint into the terrain textures (TerrainPaintMerge).
 //   2026-12-23 18:42 UTC  User: the quad tree follows the tile files on every save when Settings > Use quad tree is ticked.
 //   2026-12-27 14:03 UTC  User: undo data on disk instead of in memory. A snapshot keeps the tiles through UndoStore.
+//   2026-12-30 04:48 UTC  LookAgain: a tile that was taken out unread is read again when it is asked for (undo of Tile cleanup).
 
 using System;
 using System.Collections.Generic;
@@ -119,6 +120,12 @@ namespace ORE.Terrain
         {
             lock (Tiles) { Tiles.Remove((tileX, tileZ)); Missing.Add((tileX, tileZ)); }
         }
+
+        /// <summary>The tile's files are there again: it is read when it is asked for.</summary>
+        public void LookAgain(int tileX, int tileZ) { lock (Tiles) Missing.Remove((tileX, tileZ)); }
+
+        /// <summary>The tile when it is in memory already; nothing is read.</summary>
+        public TerrainTile Loaded(int tileX, int tileZ) { lock (Tiles) return Tiles.TryGetValue((tileX, tileZ), out var t) ? t : null; }
 
         /// <summary>Sample height with ORTS's edge rule: past the last row / column the neighbour tile is read.</summary>
         public float? SampleHeight(TerrainTile tile, int sx, int sz)

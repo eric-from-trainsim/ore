@@ -8,6 +8,7 @@
 //   2026-12-21 16:42 UTC  ORE P5 terrain: EditorTileFolder (edited tiles load from ORE's live copy folder until saved) and
 //                         EditorReload (loader thread: drop and reload edited tiles so the terrain follows the brush).
 //   2026-12-27 14:02 UTC  EditorTileFiles: the live copy of a tile is never read while it is being written.
+//   2026-12-30 04:49 UTC  EditorReload: of many edited tiles (Tile cleanup) only those in memory or near the camera are read.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
@@ -125,13 +126,14 @@ namespace Orts.Viewer3D
 
         /// <summary>ORE editor (loader thread): forget these 1 x 1 tiles and load them again (from the live copy when edited).</summary>
         [CallOnThread("Loader")]
-        public void EditorReload(ICollection<(int X, int Z)> tiles)
+        public void EditorReload(ICollection<(int X, int Z)> tiles, int cameraX, int cameraZ)
         {
             var list = new List<Tile>(Tiles.List);
+            var here = new HashSet<(int X, int Z)>(list.Where(t => t.Size == 1).Select(t => (t.TileX, t.TileZ)));
             list.RemoveAll(t => t.Size == 1 && tiles.Contains((t.TileX, t.TileZ)));
             Tiles = new TileList(list);
             foreach (var (x, z) in tiles)
-                Load(x, z, false);
+                if (here.Contains((x, z)) || Math.Abs(x - cameraX) <= 16 && Math.Abs(z - cameraZ) <= 16) Load(x, z, false);
         }
 
         /// <summary>

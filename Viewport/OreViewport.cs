@@ -12,6 +12,7 @@
 
 //   2026-12-20 15:02 UTC  Loading splash (OreSplash) shown while the route loads; closed on the first frame or when the window closes.
 //   2026-12-23 22:36 UTC  User: libraries in a subfolder; program files are looked for there (ProgramFolders).
+//   2026-12-29 23:51 UTC  Closing: the graphics are left to Windows (user's log: ORE took 107 s to close and kept the route locked).
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -52,12 +53,12 @@ namespace ORE
             OreLog.Step("Viewport: creating the 3D window");
             try
             {
-                using (var game = new Game(settings))
-                {
-                    game.PushState(new GameStateOreEditorLoading(start));
-                    OreLog.Step("Viewport: running");
-                    game.Run();
-                }
+                // Never disposed: after hours of editing that frees hundreds of thousands of graphics buffers one by one, each looked up
+                // in a list, and kept the route locked for minutes. ORE ends right after this, and Windows frees them at once.
+                var game = new Game(settings);
+                game.PushState(new GameStateOreEditorLoading(start));
+                OreLog.Step("Viewport: running");
+                game.Run();
             }
             finally
             {

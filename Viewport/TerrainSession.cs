@@ -30,6 +30,7 @@
 //   2026-12-29 03:36 UTC  Eraser, PaintShape and PaintUid: taking paint off with the Materials brush, square brush.
 //   2026-12-29 14:26 UTC  Open takes over the route's choice of topo sheets (TopoMaps.Open).
 //   2026-12-29 18:18 UTC  User: PaintLine (the line tool); a line that is not painted yet counts as unsaved and is painted before the save.
+//   2026-12-30 04:48 UTC  An empty .w file waiting to be deleted stays when it has got objects.
 
 using System;
 using System.Collections.Generic;
@@ -136,6 +137,7 @@ namespace ORE
             catch (Exception e) { Materials = new MaterialLibrary(); Trace.TraceWarning("ORE terrain: terrainmaterials.dat not read: {0}", e.Message); }
             LoadDefaults();
             TileFileList.Reset();
+            TileTags.Set(null);
             Store.Merge.Library = () => Materials;
             try { if (Directory.Exists(LiveFolder)) Directory.Delete(LiveFolder, true); } catch (Exception) { }
             lock (Live) { Failed.Clear(); told = false; }
@@ -267,6 +269,21 @@ namespace ORE
                     if (tell) TerrainViewer.EditorProblem?.Invoke(e.Message);
                     Trace.TraceWarning("ORE terrain: live copy of {0} failed: {1}", TerrainTile.NameOf(x, z), e.Message);
                 }
+            }
+        }
+
+        /// <summary>Many tiles were taken out of the route, or came back (Tile cleanup).</summary>
+        public static void RefreshGone(ICollection<(int X, int Z)> tiles)
+        {
+            var loaded = tiles.Where(t => Store?.Loaded(t.X, t.Z) != null).ToList();
+            Refresh(loaded);
+            foreach (var t in tiles.Except(loaded))
+            {
+                lock (Live) { if (TileFileList.IsRemoved(t.X, t.Z)) Live.Add(t); else Live.Remove(t); }
+                var name = TerrainTile.NameOf(t.X, t.Z);
+                lock (TileManager.EditorTileFiles)
+                    if (File.Exists(Path.Combine(LiveFolder, name + ".t"))) foreach (var f in Directory.GetFiles(LiveFolder, name + "*")) File.Delete(f);
+                TerrainViewer.EditorRefresh.Enqueue(t);
             }
         }
 
@@ -407,6 +424,7 @@ namespace ORE
         /// <summary>A file on its way out that the route shows again: the tile is back, or a patch has the picture.</summary>
         static bool InUse(LeavingFile file, HashSet<string> pictures)
         {
+            if (file.IsWorld) return WorldEdits.Snapshot().TryGetValue((file.TileX, file.TileZ), out var edits) && edits.Count > 0 || !WorldFileFacts.IsEmpty(file.Path);
             var name = Path.GetFileNameWithoutExtension(file.Path);
             if (!file.IsPicture)
             {

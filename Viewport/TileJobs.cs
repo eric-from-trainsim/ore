@@ -16,6 +16,7 @@
 //                         TakeBack gets them when the route is opened, the downloaded ones first. While a tile is worked on, the route's
 //                         queue is held, so ORE and the download program never work on the same tile. Heights come through TileFetch.
 //   2026-12-29 16:49 UTC  User: placed objects show late. The work on a tile runs at a lower priority than the 3D view.
+//   2026-12-30 04:48 UTC  User: Tile cleanup takes many tiles out at once, as one undo step (RemoveTiles).
 
 using System;
 using System.Collections.Generic;
@@ -526,7 +527,7 @@ namespace ORE
             return steps == 0 ? "no imagery to clear" : "imagery cleared; " + files.Count + (files.Count == 1 ? " picture file goes" : " picture files go") + " at the save";
         }
 
-        static void Out(LeavingAction action)
+        static void Out<T>(T action) where T : IEditAction
         {
             action.Redo();
             EditHistory.Done(action);
@@ -544,6 +545,56 @@ namespace ORE
             Out(new LeavingAction(text, Leaving(job, files), (job.X, job.Z, tile)));
             lock (Lock) DoneHeights.Remove((job.X, job.Z));
             return "terrain and pictures taken out of the route; " + files.Count + (files.Count == 1 ? " file goes" : " files go") + " at the save, the .w stays";
+        }
+
+        /// <summary>Takes these tiles and files out of the route at once (Tile cleanup): one undo step until the save, which deletes the files for good.
+        /// tiles = the ones whose terrain goes.</summary>
+        public static void RemoveTiles(ICollection<(int X, int Z)> tiles, List<LeavingFile> files, string text)
+        {
+            foreach (var (x, z) in tiles) if (Of(x, z) is TileJob job) Drop(job);
+            Out(new ManyLeaving(text, files, tiles.Select(t => (t.X, t.Z, TerrainSession.Store.Loaded(t.X, t.Z))).ToList()));
+            lock (Lock) foreach (var (x, z) in tiles) DoneHeights.Remove((x, z));
+        }
+
+        sealed class ManyLeaving : IEditAction
+        {
+            readonly List<LeavingFile> files;
+            /// <summary>Tile = as it was in memory, null when it had not been read.</summary>
+            readonly List<(int X, int Z, TerrainTile Tile)> tiles;
+            public string Description { get; }
+            public ManyLeaving(string description, List<LeavingFile> files, List<(int, int, TerrainTile)> tiles) { Description = description; this.files = files; this.tiles = tiles; }
+
+            public void Redo()
+            {
+                TileFileList.Add(files.Where(f => File.Exists(f.Path)));
+                foreach (var t in tiles) TileFileList.SetRemoved(t.X, t.Z, true);
+                lock (TerrainSession.Lock) foreach (var t in tiles) TerrainSession.Store.Remove(t.X, t.Z);
+                After(tiles.Select(t => (t.X, t.Z)).ToList());
+            }
+
+            public void Undo()
+            {
+                TileFileList.TakeBack(files);
+                // What a save has deleted can't come back.
+                var lost = new HashSet<(int, int)>(files.Where(f => !f.IsPicture && !f.IsWorld && f.Gone && !File.Exists(f.Path)).Select(f => (f.TileX, f.TileZ)));
+                var back = tiles.Where(t => !lost.Contains((t.X, t.Z))).ToList();
+                foreach (var t in back) TileFileList.SetRemoved(t.X, t.Z, false);
+                lock (TerrainSession.Lock)
+                    foreach (var t in back)
+                        if (t.Tile != null) TerrainSession.Store.AddNew(t.Tile); else TerrainSession.Store.LookAgain(t.X, t.Z);
+                foreach (var f in files.Where(f => f.IsPicture && !f.Gone)) TerrainViewer.EditorTextures.Enqueue(Path.GetFileNameWithoutExtension(f.Path));
+                After(back.Select(t => (t.X, t.Z)).ToList());
+                var gone = files.Count(f => f.Gone && !File.Exists(f.Path));
+                if (gone > 0) Tell(gone + (gone == 1 ? " file was" : " files were") + " deleted at the save and can't come back", true);
+            }
+
+            static void After(List<(int X, int Z)> changed)
+            {
+                TerrainSession.Edits++;
+                // Only tiles near the camera have something to draw again; the others are read when they come into view.
+                TerrainSession.RefreshGone(changed);
+                TileJobs.Version++;
+            }
         }
 
         /// <summary>Files on their way out of the route, and the terrain tile they belong to (null: only files).</summary>

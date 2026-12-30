@@ -230,6 +230,7 @@
 //   2026-12-29 18:18 UTC  Paint line tool: its icon; Undo drops a line that is not painted yet.
 //   2026-12-29 19:07 UTC  Right-click > Hide object(s): out of the 3D view for this session (HiddenObjects.cs); View > Restore hidden objects.
 //   2026-12-29 19:47 UTC  User: right-click > Here > Paint > Pick for painting makes a material of the ground inside the brush.
+//   2026-12-30 04:51 UTC  User: Tools > Clean up tsection.dat and Tools > Tile cleanup.
 
 using System;
 using System.Collections.Generic;
@@ -990,7 +991,15 @@ namespace Orts.Viewer3D.Processes
             {
                 ToolTipText = "Files of the route that nothing uses (backups, shapes, textures, terrain, sounds, services) to move or delete, and files the route asks for that are missing"
             };
-            Group(checkTdb, CheckObjectsItem(), turntables, roundTrip, unusedFiles);
+            var tsection = new System.Windows.Forms.ToolStripMenuItem("Clean up tse&ction.dat...", null, (s, e) => CleanTsection())
+            {
+                ToolTipText = "Takes sections and paths out of the route's tsection.dat that no track of the TDB, the RDB or the .w files uses (one undo step, written at the save)"
+            };
+            var tileCleanup = new System.Windows.Forms.ToolStripMenuItem("Tile clean&up...", null, (s, e) => ShowTileCleanup())
+            {
+                ToolTipText = "Lists tiles too far from track to remove (terrain, TERRTEX pictures, empty .w files), and tiles near track that are not in the quadtree; both are marked in the plan view"
+            };
+            Group(checkTdb, CheckObjectsItem(), turntables, roundTrip, unusedFiles, tsection, tileCleanup);
             Group(rebuild, trackEdits.Grade);
             SpikeMenuItems.Add(spike);
             Group(spike, trackEdits.SmoothCurve, trackEdits.SmoothAngle, trackEdits.FollowTerrain, trackEdits.Straighten); // spike path and dynamic track together
@@ -2414,6 +2423,7 @@ namespace Orts.Viewer3D.Processes
                 var (backups, done) = ORE.Terrain.TdIndex.Keep(Start.RoutePath);
                 foreach (var backup in backups) ORE.OreLog.Step("Save: backup " + backup);
                 if (done != null) ORE.OreLog.Step("Save: quad tree (TD) " + done);
+                ORE.Terrain.TileTags.AfterSave(Start.RoutePath);
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
@@ -2928,6 +2938,69 @@ namespace Orts.Viewer3D.Processes
                 }
                 RouteCleanupWindow.Activate();
             });
+        }
+
+        string SavedFirst(string what) => UnsavedCount > 0 ? "Save first (Ctrl+S): " + what + " reads the files on disk, and " + UnsavedCount + " changes are not in them yet."
+            : ORE.TileJobs.Count > 0 ? "Tiles are still in the plan view's queue. Wait until it is empty, save, then try again." : TdbSession.Working ? "The track database is being rebuilt or checked; wait until it has finished." : null;
+
+        ORE.TileCleanupWindow TileCleanupWindow;
+
+        /// <summary>Tools > Tile cleanup.</summary>
+        void ShowTileCleanup()
+        {
+            if (!TdbReadyFor("Tile cleanup")) return;
+            RunGuarded(() =>
+            {
+                if (TileCleanupWindow == null || TileCleanupWindow.IsDisposed)
+                {
+                    TileCleanupWindow = new ORE.TileCleanupWindow(Start.RoutePath, () => SavedFirst("the look"), show => AskModal(show, "ShowTileCleanup"),
+                        () => ORE.Terrain.TileCleanup.Read(Start.RoutePath, TdbSession.Tdb, TdbSession.Rdb, TdbSession.Catalog, TdbSession.Lock), (x, z) => MoveCameraFromPlan(x, z, 0, 0));
+                    TileCleanupWindow.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+                    TileCleanupWindow.Location = new System.Drawing.Point(GameForm.Left + 24, GameForm.Top + 110);   // at the left, so that the plan view is seen
+                    TileCleanupWindow.Show(GameForm);
+                }
+                TileCleanupWindow.Activate();
+            });
+        }
+
+        /// <summary>Tools > Clean up tsection.dat: what no track uses any more goes out of the route's file.</summary>
+        void CleanTsection()
+        {
+            const string title = "ORE - clean up tsection.dat";
+            void Tell(string text, System.Windows.Forms.MessageBoxIcon icon = System.Windows.Forms.MessageBoxIcon.Information) =>
+                AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, text, title, System.Windows.Forms.MessageBoxButtons.OK, icon));
+            if (!TdbReadyFor("Clean up tsection.dat") || ReadOnlyStop()) return;
+            if (SavedFirst("the clean-up") is string why) { Tell(why); return; }
+            var sections = TdbSession.DynamicSections;
+            if (sections == null || sections.SectionCount + sections.PathCount == 0) { Tell("The route's tsection.dat has no sections or paths of its own."); return; }
+            var offline = ORE.WorldFileFacts.FilesOf(Start.RoutePath, true).Where(f => ORE.OnlineFiles.IsOnlineOnly(new FileInfo(f))).ToList();
+            if (offline.Count > 20 && AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, offline.Count + " .w files of the route are only online. All of them have to be downloaded to be read, which can take long." + Environment.NewLine + Environment.NewLine + "Go on?",
+                title, System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Question)) != System.Windows.Forms.DialogResult.Yes) return;
+            var unread = new List<string>();
+            ORE.TrackDb.RouteTsection.Removal unused = null;
+            string problem = null;
+            Exception failure = null;
+            RunGuarded(() =>
+            {
+                try { TdbProgressWindow.Run(GameForm, title, () => { var world = ORE.WorldFileFacts.ReadRoute(Start.RoutePath, id => false, unread); if (unread.Count == 0) unused = TdbSession.FindUnusedSections(world, out problem); }); }
+                catch (Exception error) { failure = error; }
+            });
+            if (failure != null) { Trace.TraceWarning("ORE tsection.dat clean-up: {0}", failure); problem = failure.Message; }
+            if (unread.Count > 0)
+            {
+                foreach (var text in unread) Trace.TraceWarning("ORE tsection.dat clean-up: could not read {0}", text);
+                RunGuarded(() => ReportWindow.Show(GameForm, title, "Nothing was changed. These .w files could not be read, and track in them may use any section:" + Environment.NewLine + Environment.NewLine + string.Join(Environment.NewLine, unread), System.Windows.Forms.MessageBoxIcon.Warning));
+                return;
+            }
+            if (problem != null) { Tell("Nothing was changed: " + problem, System.Windows.Forms.MessageBoxIcon.Warning); return; }
+            var had = sections.SectionCount.ToString("N0") + " sections and " + sections.PathCount.ToString("N0") + " paths";
+            if (unused.SectionCount + unused.PathCount == 0) { Tell("The route's tsection.dat has " + had + ". All of them are in use."); return; }
+            if (AskModal(() => System.Windows.Forms.MessageBox.Show(GameForm, "The route's tsection.dat has " + had + "." + Environment.NewLine + Environment.NewLine
+                + "Not used by the TDB, the RDB or any .w file: " + unused.SectionCount.ToString("N0") + " sections and " + unused.PathCount.ToString("N0") + " paths." + Environment.NewLine + Environment.NewLine
+                + "Take them out? The file is written at the next save, with a backup of the old one. Ctrl+Z takes it back.", title, System.Windows.Forms.MessageBoxButtons.YesNo, System.Windows.Forms.MessageBoxIcon.Question)) != System.Windows.Forms.DialogResult.Yes) return;
+            TdbSession.RemoveSections(unused);
+            ORE.OreLog.Step("Route TSECTION.DAT: " + unused.SectionCount + " unused sections and " + unused.PathCount + " unused paths taken out of " + had);
+            Viewer.Simulator.Confirmer?.Message(ConfirmLevel.Information, unused.SectionCount + " sections and " + unused.PathCount + " paths taken out of tsection.dat; Ctrl+S writes it");
         }
 
         ORE.TopoOffsetWindow TopoOffsetWindow;

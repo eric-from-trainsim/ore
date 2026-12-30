@@ -83,6 +83,7 @@
 //   2026-12-28 17:45 UTC  Check lists a folder with track profiles under a wrong name (ProfileFolder).
 //   2026-12-29 14:09 UTC  Switch shapes from before are brought into the route (SwitchesToRename).
 //   2026-12-29 22:46 UTC  User: CanReadd / Readd, a clicked track piece that is not in the TDB goes in.
+//   2026-12-30 04:48 UTC  User: Tools > Clean up tsection.dat: FindUnusedSections, RemoveSections (undoable); a save brings back what undone edits use again.
 
 using System;
 using System.Collections.Generic;
@@ -410,9 +411,87 @@ namespace Orts.Viewer3D
 
         public static bool SwitchShapesChanged => (SwitchShapes?.Dirty ?? false) || (SwitchShapes?.FilesWaiting ?? false) || (SwitchOverlays?.Dirty ?? false); // EXPERIMENTAL-SPIKESWITCH
 
+        static readonly System.Text.RegularExpressions.Regex LongNumber = new System.Text.RegularExpressions.Regex(@"(?<![\d.])\d{5,9}(?![\d.])");
+
+        /// <summary>Numbers the databases use (Lock held): sections, and the shapes or paths they belong to.</summary>
+        static void DatabaseNumbers(ISet<uint> sections, ISet<uint> paths)
+        {
+            foreach (var node in new[] { Tdb, Rdb }.Where(m => m != null).SelectMany(m => m.AllNodes))
+            {
+                paths.Add(node.ShapeIndex);
+                foreach (var s in node.Sections) { sections.Add(s.SectionIndex); paths.Add(s.ShapeIndex); }
+            }
+            if (SwitchShapes != null) foreach (var shape in SwitchShapes.Shapes) { sections.UnionWith(shape.Main); sections.UnionWith(shape.Diverging); } // EXPERIMENTAL-SPIKESWITCH
+        }
+
+        /// <summary>What the route's tsection.dat has that no track uses: not the TDB, not the RDB, no .w file, no track shape of the route's
+        /// OpenRails\TSECTION.DAT. Everything has to be saved before. problem = why it can't be told; then nothing may be taken out.</summary>
+        public static RouteTsection.Removal FindUnusedSections(IEnumerable<ORE.WorldFileFacts> world, out string problem)
+        {
+            problem = null;
+            var sections = new HashSet<uint>(); var paths = new HashSet<uint>();
+            foreach (var w in world) { sections.UnionWith(w.Sections); paths.UnionWith(w.Shapes); }
+            lock (Lock)
+            {
+                if (!Ready || DynamicSections == null) { problem = "the track database is not loaded"; return null; }
+                if (DynamicSections.Problems.Count > 0) { problem = "the route's tsection.dat could not be read in full: " + DynamicSections.Problems[0]; return null; }
+                var bad = new[] { Tdb, Rdb }.Where(m => m != null).SelectMany(m => m.ReadProblems).FirstOrDefault(p => p.StartsWith("track node", StringComparison.Ordinal) || p.StartsWith("no TrackDB", StringComparison.Ordinal));
+                if (bad != null) { problem = "the track database could not be read in full: " + bad; return null; }
+                if (Rdb == null && Directory.EnumerateFiles(RoutePath).Any(f => Path.GetExtension(f).Equals(".rdb", StringComparison.OrdinalIgnoreCase))) { problem = "the road database could not be read"; return null; }
+                DatabaseNumbers(sections, paths);
+                // Track shapes the route adds itself, also those ORE did not write: every number in the file may be a section.
+                var folder = Directory.GetDirectories(RoutePath).FirstOrDefault(d => Path.GetFileName(d).Equals("OpenRails", StringComparison.OrdinalIgnoreCase));
+                var file = folder == null ? null : Directory.GetFiles(folder).FirstOrDefault(f => Path.GetFileName(f).Equals("TSECTION.DAT", StringComparison.OrdinalIgnoreCase));
+                if (file != null)
+                    try
+                    {
+                        using (var reader = new StreamReader(file, System.Text.Encoding.UTF8, true))
+                            foreach (System.Text.RegularExpressions.Match m in LongNumber.Matches(reader.ReadToEnd())) { var id = uint.Parse(m.Value, CultureInfo.InvariantCulture); sections.Add(id); paths.Add(id); }
+                    }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { problem = file + ": " + e.Message; return null; }
+                return DynamicSections.FindUnused(sections, paths);
+            }
+        }
+
+        /// <summary>Takes them out of the route's tsection.dat, as one undo step. The file is written by the next save, .bak first.</summary>
+        public static void RemoveSections(RouteTsection.Removal unused)
+        {
+            var action = new SectionsOutAction(unused);
+            action.Redo();
+            EditHistory.Done(action);
+        }
+
+        sealed class SectionsOutAction : IEditAction
+        {
+            readonly RouteTsection.Removal Unused;
+            public SectionsOutAction(RouteTsection.Removal unused) { Unused = unused; }
+            public string Description => "clean up tsection.dat";
+            public void Undo() { lock (Lock) DynamicSections.PutBack(Unused); }
+            public void Redo() { lock (Lock) DynamicSections.Remove(Unused); }
+        }
+
+        /// <summary>After a clean-up: undo may have brought back dynamic track whose sections were taken out. They go in again before anything is written.</summary>
+        static void RestoreSections()
+        {
+            if (DynamicSections == null || !DynamicSections.AnyOut) return;
+            var sections = new HashSet<uint>(); var paths = new HashSet<uint>();
+            foreach (var tile in WorldEdits.Snapshot())
+                foreach (var uid in tile.Value.Keys)
+                    if (WorldEdits.AddedBlockText(tile.Key.Item1, tile.Key.Item2, uid) is string text)
+                        try { ORE.WorldFileFacts.Numbers(text, paths, sections); } catch (InvalidDataException) { }
+            int back;
+            lock (Lock)
+            {
+                DatabaseNumbers(sections, paths);
+                back = DynamicSections.RestoreUsed(sections, paths);
+            }
+            if (back > 0) ORE.OreLog.Step("Route TSECTION.DAT: " + back + " sections and paths are used again and stay");
+        }
+
         /// <summary>File > Save: write &lt;route&gt;\TSECTION.DAT when new dynamic sections were made.</summary>
         public static (bool Ok, string Backup, string Problem) SaveRouteTsection()
         {
+            RestoreSections();
             if (DynamicSections == null || !DynamicSections.Dirty) return (true, null, null);
             lock (Lock)
             {

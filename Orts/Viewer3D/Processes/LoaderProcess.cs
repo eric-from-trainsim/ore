@@ -148,7 +148,7 @@ namespace Orts.Viewer3D.Processes
                 {
                     Load();
                 }
-                catch (Exception error) when (Program.EditorMode && CancellationToken.IsCancellationRequested)
+                catch (Exception error) when (Program.EditorMode && (CancellationToken.IsCancellationRequested || Game.State == null))
                 {
                     // ORE: the window is closed and its graphics device gone while this load was still running: not a fault.
                     ORE.DebugLog.Write("loader", "load ended by closing the window: " + error.GetType().Name);
@@ -173,7 +173,7 @@ namespace Orts.Viewer3D.Processes
             try
             {
                 WatchdogToken.Ping();
-                Game.State.Load();
+                Game.State?.Load(); // ORE: null when the window has just closed
             }
             finally
             {

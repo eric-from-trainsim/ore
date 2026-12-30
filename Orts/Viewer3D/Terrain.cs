@@ -14,6 +14,7 @@
 //   2026-12-27 14:02 UTC  User: memory grows after many terrain updates and updates seem to stop after 20 to 25 minutes. Every update built 1024 patches anew and the old ones stayed in graphics memory for ever: they are freed now (EditorFree).
 //   2026-12-27 14:02 UTC  Patches that look the same are taken over from the older version of the tile, so an update builds a few patches only. An edit that can't be shown is tried again instead of ending the 3D view (EditorProblem).
 //   2026-12-29 16:49 UTC  EditorWaits, for objects that stand on changed ground.
+//   2026-12-30 04:49 UTC  EditorReload gets the camera's tile.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -124,7 +125,7 @@ namespace Orts.Viewer3D
                 Viewer.MaterialManager.EditorForget(textures);
             }
             EditorEdited = edited;
-            Viewer.Tiles.EditorReload(edited);
+            Viewer.Tiles.EditorReload(edited, Viewer.Camera.TileX, Viewer.Camera.TileZ);
             var rebuild = new HashSet<(int X, int Z)>();
             foreach (var (x, z) in edited)
             {
