@@ -96,6 +96,7 @@
 //   2026-12-29 12:36 UTC  .gltf / .glb objects can be selected with the mouse: their triangles are read by GltfTriangles (a tester's report).
 //   2026-12-29 19:07 UTC  Hidden objects (HiddenObjects.cs) are not picked, by click or rectangle.
 //   2026-12-29 22:46 UTC  User: a click on track that is not in the TDB adds it (ReaddClicked, setting trackReaddOnSelect).
+//   2026-12-30 20:50 UTC  User: a finding of Check TDB is shown in yellow (FoundHighlight.cs).
 
 using System;
 using System.Collections.Generic;
@@ -1691,6 +1692,14 @@ namespace Orts.Viewer3D
             catch (Exception error)
             {
                 Trace.TraceWarning("ORE overlapping track: {0}", error.Message);
+            }
+            try
+            {
+                PrepareFound(frame);
+            }
+            catch (Exception error)
+            {
+                Trace.TraceWarning("ORE highlight of a finding: {0}", error.Message);
             }
             try
             {

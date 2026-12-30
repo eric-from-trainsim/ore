@@ -27,6 +27,7 @@
 //   2026-12-26 15:45 UTC  User: overlaps are information: last in the list, gray, not counted as problems, left alone by "Tick all fixes".
 //   2026-12-28 17:26 UTC  Fixes and approved joins show the progress window.
 //   2026-12-28 17:45 UTC  Fix ticked renames a folder with track profiles (ProfileFolder).
+//   2026-12-30 20:50 UTC  User: double-click also shows the piece in yellow, until another row, a new list or the window's end.
 
 using System;
 using System.Collections.Generic;
@@ -119,6 +120,7 @@ namespace Orts.Viewer3D
                 finally { List.EndUpdate(); }
             });
             AgainButton.Click += (s, e) => CheckAgain();
+            FormClosed += (s, e) => Viewer.EditorSelection?.ShowFound(null);
             CloseButton.Click += (s, e) => Close();
 
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(4), WrapContents = false };
@@ -134,6 +136,7 @@ namespace Orts.Viewer3D
 
         void ShowFindings(string prefix)
         {
+            Viewer.EditorSelection?.ShowFound(null);
             var state = Orts.Viewer3D.Processes.GameStateOreEditor.Current;
             if (state != null)
                 state.RunGuarded(() => Fill(prefix));
@@ -305,6 +308,7 @@ namespace Orts.Viewer3D
         {
             if (List.SelectedItems.Count == 0 || !(List.SelectedItems[0].Tag is TdbFinding finding) || !finding.HasPlace)
                 return;
+            Viewer.EditorSelection?.ShowFound(finding);
             var p = finding.Place;
             Viewer.EditorCamera?.LookAt(new WorldLocation(p.TileX, p.TileZ, p.P.X, p.P.Y, p.P.Z));
         }

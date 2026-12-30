@@ -8,6 +8,7 @@
 //   2026-12-26 15:45 UTC  Created (user 2026-12-26: shade in salmon only overlapping track that is not in the TDB and forms no working node).
 //   2026-12-27 14:01 UTC  User: memory grows while editing. The old line buffers are freed when the lines are built again (GraphicsLeftovers).
 //   2026-12-29 19:07 UTC  Hidden track is not shaded.
+//   2026-12-30 20:50 UTC  Bands takes the height over the track (FoundHighlight.cs uses it).
 
 using System;
 using System.Collections.Generic;
@@ -82,7 +83,7 @@ namespace Orts.Viewer3D
         }
 
         /// <summary>A flat band along every path of the pieces: triangles by tile, XNA coordinates in that tile.</summary>
-        public static Dictionary<(int, int), VertexPositionColor[]> Bands(IEnumerable<TrackPiece> pieces, TsectionCatalog catalog, Color color)
+        public static Dictionary<(int, int), VertexPositionColor[]> Bands(IEnumerable<TrackPiece> pieces, TsectionCatalog catalog, Color color, float lift = OverlapLift)
         {
             var tiles = new Dictionary<(int, int), List<VertexPositionColor>>();
             foreach (var segment in pieces.Select(p => TrackPieces.Layout(p, catalog)).Where(l => l.Problem == null).SelectMany(l => l.Segments).Where(s => s.Geom != null))
@@ -94,7 +95,7 @@ namespace Orts.Viewer3D
                 (Vector3 Left, Vector3 Right) Edge(int i)
                 {
                     var at = TrackGeometry.Advance(start, segment.Geom, length * i / steps);
-                    var p = at.P + new Vector3((at.TileX - start.TileX) * 2048f, OverlapLift, (at.TileZ - start.TileZ) * 2048f);
+                    var p = at.P + new Vector3((at.TileX - start.TileX) * 2048f, lift, (at.TileZ - start.TileZ) * 2048f);
                     var side = new Vector3((float)Math.Cos(at.AY), 0, -(float)Math.Sin(at.AY)) * OverlapHalfWidth;
                     Vector3 Xna(Vector3 v) => new Vector3(v.X, v.Y, -v.Z);
                     return (Xna(p - side), Xna(p + side));

@@ -270,6 +270,7 @@ Change history:
 - 2026-12-30 18:13 UTC  A second click or Alt+F4 within 1.5 s after a pane or window closed does not close ORE. No new keys.
 - 2026-12-30 18:51 UTC  Closing ORE during a Map tab download asks whether ORE-Downloads.exe shall go on. No new keys.
 - 2026-12-30 19:48 UTC  Fixed: an error while typing in the search box of the object list. No new keys.
+- 2026-12-30 20:50 UTC  Check TDB: a double-click on a row also shows the piece in yellow. No new keys.
 
 ## Starting ORE
 
@@ -1176,7 +1177,9 @@ Before anything is written:
   the node end / far from their position (fix: put back on the track), signal links to something that is not a
   junction (fix: drop link), .tit/.rit out of step with the .tdb/.rdb (fix: write again). Junction ends with no
   track beyond them (left by Z) are listed for information. Rows are grouped; at most 500 per group.
-  Tick rows (or **Tick all fixes**) and **Fix ticked**: one Undo step; Ctrl+S saves. Double-click a row to look at the place.
+  Tick rows (or **Tick all fixes**) and **Fix ticked**: one Undo step; Ctrl+S saves. Double-click a row to look at the place;
+  the track piece gets a yellow band (another object, or a place without a piece, a yellow box) until you go to another row,
+  the list is made again or the window closes. Check route objects does the same.
 - **Tools > Rebuild TDB...**: **Toggled pieces** rebuilds only the nodes around the pieces toggled with Z (plus the
   end nodes and switches next to them) and re-lands the items on them; node numbers elsewhere stay. **Whole route**
   reads every .w file and builds both databases again the MSTS way: every track and road piece in the .w files, including
