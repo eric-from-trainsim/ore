@@ -38,6 +38,6 @@ New in build 136:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The main branch has the source of build 140 (commit 0fdc6de); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The source of build 141 is commit 66039fe (branch claude/f2-static-detail-level); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
 SHA256 of ORE-140.zip: f4a41b17b4c66235bb6dabcc294cab925f44969175a638e42749acee5a0dda2e
