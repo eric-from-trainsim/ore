@@ -274,6 +274,7 @@ Change history:
 - 2026-12-30 21:05 UTC  Edit window (F2): StaticDetailLevel is any whole number, for track, dynamic track and forests too. No new keys.
 - 2026-12-30 21:08 UTC  A changed StaticDetailLevel also moves the object under the Tr_Watermark of that level at the save; copies keep the level of their source.
 - 2026-12-30 21:19 UTC  A saved .w file has its objects grouped by StaticDetailLevel, one Tr_Watermark a level, all above 10 under 10. Setting Delete Tr watermarks removed.
+- 2026-12-31 01:42 UTC  F2: Static flags and Grade are rows of the property table, which is under the rotation; moving table rows are last. Enter in the table applies. Copy position and Copy position + rotation buttons.
 
 ## Starting ORE
 
@@ -445,7 +446,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   (one undo step). It keeps its UiD. If a plain object there has that number, that object gets a new one; if other track has it, the
   moved piece gets a number above every one the TDB and RDB use. These stay in their tile and stop at its edge: sound sources, objects with track items (signals, speed
   posts, platforms, sidings...), turntables and transfer tables, and spike switches still drawn by overlay tracks.
-- **F2 for track**: Grade row (in the grade unit: per mille, percent, degrees or 1 in X, Settings > Track; see **Grade unit** below) for every track and road
+- **F2 for track**: Grade row in the property table (in the grade unit: per mille, percent, degrees or 1 in X, Settings > Track; see **Grade unit** below) for every track and road
   piece; for dynamic track a Sections grid, one row per section: Type (Straight / Curve), Length (m), Angle (degrees,
   + = right) and Radius (m). A curve's length follows its angle and radius; typing a curve's length changes its angle.
   Up to 5 rows (the empty last row adds one; select a row by its number and press Del to remove it), and a Track profile
@@ -1375,7 +1376,7 @@ None of these has a key; they are menu items.
   Jump. The camera goes to the middle of the tile.
 - **Position window (F5) > Place**: type latitude longitude (36.0123 -106.0456), or tile x z and metres in the tile
   (-12308 14105 250 -430; "tile" in front for small numbers), then Enter or Jump.
-- **Edit window (F2)**, table under the boxes: shadow, terrain object, collision and detail level of an object; width and
+- **Edit window (F2)**, property table under the rotation (Enter or Apply applies): static flags (hex), grade of track, shadow, terrain object, collision and detail level of an object; width and
   height of a transfer; platform side; warning time, distance and other values of a level crossing; type, speed and
   rate of a pickup. Collision of a static object: None, Switched off, Immovable or Buffer. Shadow type, terrain object
   and collision have no effect in Open Rails; they are for MSTS. StaticDetailLevel takes any whole number, below 0 too,
@@ -1495,9 +1496,10 @@ items / active minutes (0 = off).
 - **Properties panel**: removed (the F6 key is Open Rails' platform/siding labels again). Object details will come
   back in the planned Object panel; until then use the Edit window (F2, or right-click > Properties).
 - **Edit (F2)** (also right-click > Properties, Edit > Properties...): change File name, Position X Y Z (metres in
-  the tile), Heading (compass degrees, clockwise from north) / Pitch / Roll, or Static flags (hex), then press Enter
+  the tile), Heading (compass degrees, clockwise from north) / Pitch / Roll, or the property table (Static flags...), then press Enter
   or Apply; the 3D view updates. Esc puts the boxes back; **Revert to saved** puts the object back as it is in the
-  .w file (Undo brings the edit back). Edited objects show * in the lists. Undoable;
+  .w file (Undo brings the edit back). **Copy position** and **Copy position + rotation** copy the object's applied values, for
+  Paste position / rotation on another object's right-click menu. Edited objects show * in the lists. Undoable;
   saved with File > Save (Ctrl+S). Track pieces (TrackObj, dynamic track) are read-only.
   Car spawners get an extra row: Frequency (seconds between cars), Average speed (m/s, km/h shown beside it) and
   Car list (ORTSListName in carspawn.dat; empty = the default list).

@@ -58,6 +58,9 @@
 //   2026-12-27 13:41 UTC  User: grades as 1 in X, shown and typed.
 //   2026-12-30 18:11 UTC  A close of this window is told to EditorLayout, so that a second click does not close ORE.
 //   2026-12-30 21:05 UTC  User: StaticDetailLevel can be changed for every object of the .w file, track in the TDB / RDB too.
+//   2026-12-31 01:37 UTC  User: static flags and grade are rows of the property table, which is under the rotation now; the moving table rows are last.
+//                         Enter in the table applies.
+//                         User: Copy position and Copy position + rotation buttons (PoseClipboard.cs, as on the right-click menu).
 
 using System;
 using System.Collections.Generic;
@@ -77,12 +80,12 @@ namespace ORE
         readonly Form GameForm;
         readonly Label Header;
         readonly TableLayoutPanel EditPanel;
-        readonly TextBox EditFileName, EditX, EditY, EditZ, EditHeading, EditPitch, EditRoll, EditFlags;
+        readonly TextBox EditFileName, EditX, EditY, EditZ, EditHeading, EditPitch, EditRoll;
         readonly TextBox EditCarFrequency, EditCarSpeed, EditCarList;
         readonly TextBox EditTreeTexture, EditPopulation, EditScaleMin, EditScaleMax, EditAreaX, EditAreaZ, EditTreeWidth, EditTreeHeight;
         readonly Label[] ForestLabels;
         readonly Label CarLabel;
-        readonly Button ApplyButton, RevertButton, FromShapeButton;
+        readonly Button ApplyButton, RevertButton, FromShapeButton, CopyPositionButton, CopyPoseButton;
         readonly Label EditStatus;
         readonly ComboBox TableKind;
         readonly TextBox EditTableAnimation, EditTableShape, EditTableSize, EditTableExtra, EditTableX, EditTableY, EditTableZ;
@@ -125,19 +128,20 @@ namespace ORE
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        TextBox[] Boxes => new[] { EditFileName, EditX, EditY, EditZ, EditHeading, EditPitch, EditRoll, EditFlags, EditCarFrequency, EditCarSpeed, EditCarList,
-            EditTreeTexture, EditPopulation, EditScaleMin, EditScaleMax, EditAreaX, EditAreaZ, EditTreeWidth, EditTreeHeight, EditGrade };
+        TextBox[] Boxes => new[] { EditFileName, EditX, EditY, EditZ, EditHeading, EditPitch, EditRoll, EditCarFrequency, EditCarSpeed, EditCarList,
+            EditTreeTexture, EditPopulation, EditScaleMin, EditScaleMax, EditAreaX, EditAreaZ, EditTreeWidth, EditTreeHeight };
 
-        // P3: grade and dynamic track sections.
-        readonly TextBox EditGrade;
+        // P3: dynamic track sections.
         /// <summary>Dynamic track sections, one row each (user: editable per section in the Properties window).</summary>
         readonly DataGridView SectionsGrid;
         readonly ComboBox EditProfile;
-        readonly Label GradeLabel, SectionsLabel, ProfileLabel, SectionsNote;
+        readonly Label SectionsLabel, ProfileLabel, SectionsNote;
         string FilledGrade = "", FilledSections = "", FilledProfile = "";
         bool fillingSections;
-        // Shadow, platform side, crossing times, transfer size... (WorldFields).
+        // Static flags, grade, and shadow, platform side, crossing times, transfer size... (WorldFields).
         readonly DataGridView FieldsGrid;
+        /// <summary>The static flags and grade rows of the table (no FieldRow in their Tag), or null.</summary>
+        DataGridViewRow FlagsRow, GradeRow;
         readonly Label FieldsLabel;
         Dictionary<string, string> FieldTexts;
 
@@ -196,7 +200,6 @@ namespace ORE
             EditFileName = EditBox();
             EditX = EditBox(); EditY = EditBox(); EditZ = EditBox();
             EditHeading = EditBox(); EditPitch = EditBox(); EditRoll = EditBox();
-            EditFlags = EditBox();
             EditCarFrequency = EditBox(); EditCarSpeed = EditBox(); EditCarList = EditBox();
             EditTreeTexture = EditBox(); EditPopulation = EditBox();
             EditTableAnimation = EditBox(); EditTableShape = EditBox(); EditTableSize = EditBox(); EditTableExtra = EditBox();
@@ -227,10 +230,7 @@ namespace ORE
             tips.SetToolTip(EditCarFrequency, "A new car every ... seconds (CarFrequency)");
             tips.SetToolTip(EditCarSpeed, "Average car speed in metres per second (CarAvSpeed); km/h is shown on the left");
             tips.SetToolTip(EditCarList, "Car list name from carspawn.dat / openrails\\carspawn.dat (ORTSListName); empty = default list");
-            EditGrade = EditBox();
             SectionsGrid = MakeSectionsGrid();
-            tips.SetToolTip(EditGrade, "Grade of the track (first section), in the unit chosen in Settings > Track, or typed as 1 in 80 (-1 in 80 = down, level); Apply sets the pitch");
-            GradeLabel = new Label { Text = "Grade", AutoSize = true, Anchor = AnchorStyles.Left };
             SectionsLabel = new Label { Text = "Sections", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 0) };
             ProfileLabel = new Label { Text = "Track profile", AutoSize = true, Anchor = AnchorStyles.Left };
             EditProfile = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
@@ -253,12 +253,35 @@ namespace ORE
             EditRow(0, "File name", EditFileName, null, null, 3);
             EditRow(1, "Position X Y Z (m)", EditX, EditY, EditZ, 1);
             EditRow(2, "Heading Pitch Roll (°)", EditHeading, EditPitch, EditRoll, 1);
-            EditRow(3, "Static flags (hex)", EditFlags, null, null, 1);
+            CopyPositionButton = new Button { Text = "Copy position", AutoSize = true };
+            CopyPoseButton = new Button { Text = "Copy position + rotation", AutoSize = true };
+            tips.SetToolTip(CopyPositionButton, "Copy the object's place (applied values). Right-click another object > Paste position/rotation puts it there; also on the Windows clipboard as text");
+            tips.SetToolTip(CopyPoseButton, "Copy the object's place and heading, pitch, roll (applied values). Right-click another object > Paste position/rotation puts them there; also on the Windows clipboard as text");
+            CopyPositionButton.Click += (s, e) => CopyPose(false);
+            CopyPoseButton.Click += (s, e) => CopyPose(true);
+            var copyButtons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0), WrapContents = false };
+            copyButtons.Controls.Add(CopyPositionButton);
+            copyButtons.Controls.Add(CopyPoseButton);
+            EditPanel.Controls.Add(copyButtons, 0, 3);
+            EditPanel.SetColumnSpan(copyButtons, 4); // from the left edge, so both fit a narrow pane
+            FieldsLabel = new Label { Text = "Properties", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 0) };
+            FieldsGrid = new FieldsTable(ApplyEdit)
+            {
+                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, Dock = DockStyle.Fill,
+                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window, EditMode = DataGridViewEditMode.EditOnEnter,
+            };
+            FieldsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Property", ReadOnly = true, FillWeight = 55, SortMode = DataGridViewColumnSortMode.NotSortable });
+            FieldsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Value", FillWeight = 45, SortMode = DataGridViewColumnSortMode.NotSortable });
+            FieldsGrid.DataError += (s, e) => e.ThrowException = false;
+            FieldsGrid.CellValueChanged += (s, e) => { if (e.RowIndex >= 0) FieldsGrid.Rows[e.RowIndex].Cells[1].Style.BackColor = Color.Empty; };
+            EditPanel.Controls.Add(FieldsLabel, 0, 4);
+            EditPanel.Controls.Add(FieldsGrid, 1, 4);
+            EditPanel.SetColumnSpan(FieldsGrid, 3);
             CarLabel = new Label { Text = "Car every (s) / m/s / list", AutoSize = true, Anchor = AnchorStyles.Left };
-            EditPanel.Controls.Add(CarLabel, 0, 4);
-            EditPanel.Controls.Add(EditCarFrequency, 1, 4);
-            EditPanel.Controls.Add(EditCarSpeed, 2, 4);
-            EditPanel.Controls.Add(EditCarList, 3, 4);
+            EditPanel.Controls.Add(CarLabel, 0, 5);
+            EditPanel.Controls.Add(EditCarFrequency, 1, 5);
+            EditPanel.Controls.Add(EditCarSpeed, 2, 5);
+            EditPanel.Controls.Add(EditCarList, 3, 5);
             EditCarSpeed.TextChanged += (s, e) => UpdateCarLabel();
             ForestLabels = new[]
             {
@@ -284,44 +307,22 @@ namespace ORE
                 new Label { Text = "Diameter (m) / max angle (°)", AutoSize = true, Anchor = AnchorStyles.Left },
                 new Label { Text = "Table offset X Y Z (m)", AutoSize = true, Anchor = AnchorStyles.Left },
             };
-            for (var i = 0; i < TableLabels.Length; i++)
-                EditPanel.Controls.Add(TableLabels[i], 0, 10 + i);
-            EditPanel.Controls.Add(TableKind, 1, 10);
-            EditPanel.Controls.Add(EditTableAnimation, 2, 10);
-            EditPanel.Controls.Add(EditTableShape, 3, 10);
-            EditPanel.Controls.Add(EditTableSize, 1, 11);
-            EditPanel.Controls.Add(EditTableExtra, 2, 11);
-            EditPanel.Controls.Add(EditTableX, 1, 12);
-            EditPanel.Controls.Add(EditTableY, 2, 12);
-            EditPanel.Controls.Add(EditTableZ, 3, 12);
             var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0), WrapContents = false };
             buttons.Controls.Add(ApplyButton);
             buttons.Controls.Add(RevertButton);
             buttons.Controls.Add(FromShapeButton);
             buttons.Controls.Add(EditStatus);
-            EditPanel.Controls.Add(GradeLabel, 0, 5);
-            EditPanel.Controls.Add(EditGrade, 1, 5);
-            EditPanel.Controls.Add(SectionsLabel, 0, 13);
-            EditPanel.Controls.Add(SectionsGrid, 1, 13);
+            EditPanel.Controls.Add(SectionsLabel, 0, 10);
+            EditPanel.Controls.Add(SectionsGrid, 1, 10);
             EditPanel.SetColumnSpan(SectionsGrid, 3);
-            EditPanel.Controls.Add(SectionsNote, 1, 14);
+            EditPanel.Controls.Add(SectionsNote, 1, 11);
             EditPanel.SetColumnSpan(SectionsNote, 3);
-            EditPanel.Controls.Add(ProfileLabel, 0, 15);
-            EditPanel.Controls.Add(EditProfile, 1, 15);
+            EditPanel.Controls.Add(ProfileLabel, 0, 12);
+            EditPanel.Controls.Add(EditProfile, 1, 12);
             EditPanel.SetColumnSpan(EditProfile, 3);
-            FieldsLabel = new Label { Text = "Properties", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 0) };
-            FieldsGrid = new DataGridView
-            {
-                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, Dock = DockStyle.Fill,
-                AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window, EditMode = DataGridViewEditMode.EditOnEnter,
-            };
-            FieldsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Property", ReadOnly = true, FillWeight = 55, SortMode = DataGridViewColumnSortMode.NotSortable });
-            FieldsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Value", FillWeight = 45, SortMode = DataGridViewColumnSortMode.NotSortable });
-            FieldsGrid.DataError += (s, e) => e.ThrowException = false;
-            EditPanel.Controls.Add(FieldsLabel, 0, 16);
-            EditPanel.Controls.Add(FieldsGrid, 1, 16);
-            EditPanel.SetColumnSpan(FieldsGrid, 3);
-            EditPanel.Controls.Add(buttons, 1, 17);
+            AddTableRows(13);
+            EditPanel.Controls.Add(buttons, 1, 16);
+
             EditPanel.SetColumnSpan(buttons, 3);
 
             Controls.Add(EditPanel);
@@ -332,6 +333,49 @@ namespace ORE
             RefreshTimer = new Timer { Interval = 200 };
             RefreshTimer.Tick += (s, e) => RefreshFromSelection();
             RefreshTimer.Start();
+        }
+
+        /// <summary>The copy buttons: the shown object's position, and rotation too.</summary>
+        void CopyPose(bool rotation)
+        {
+            var text = Viewer.EditorSelection?.CopyPose(EditTarget, true, rotation);
+            if (text == null) { EditStatus.Text = "This object has no position to copy"; return; }
+            try { Clipboard.SetText(text); } catch (System.Runtime.InteropServices.ExternalException) { } // another program holds it; ORE's own copy is kept
+            EditStatus.Text = rotation ? "Position and rotation copied" : "Position copied";
+            Viewer.Simulator.Confirmer?.Message(Orts.Simulation.ConfirmLevel.Information, "Copied " + text);
+        }
+
+        /// <summary>The moving table rows (turntables.dat), from this row on.</summary>
+        void AddTableRows(int row)
+        {
+            for (var i = 0; i < TableLabels.Length; i++)
+                EditPanel.Controls.Add(TableLabels[i], 0, row + i);
+            EditPanel.Controls.Add(TableKind, 1, row);
+            EditPanel.Controls.Add(EditTableAnimation, 2, row);
+            EditPanel.Controls.Add(EditTableShape, 3, row);
+            EditPanel.Controls.Add(EditTableSize, 1, row + 1);
+            EditPanel.Controls.Add(EditTableExtra, 2, row + 1);
+            EditPanel.Controls.Add(EditTableX, 1, row + 2);
+            EditPanel.Controls.Add(EditTableY, 2, row + 2);
+            EditPanel.Controls.Add(EditTableZ, 3, row + 2);
+        }
+
+        /// <summary>The property table; Enter applies, as in the boxes.</summary>
+        sealed class FieldsTable : DataGridView
+        {
+            readonly Action Apply;
+            public FieldsTable(Action apply) { Apply = apply; }
+
+            // Later, not inside the key handling: Apply fills the table again.
+            bool TakeEnter(Keys key)
+            {
+                if (key != Keys.Enter) return false;
+                EndEdit();
+                BeginInvoke(Apply);
+                return true;
+            }
+            protected override bool ProcessDialogKey(Keys keyData) => TakeEnter(keyData) || base.ProcessDialogKey(keyData);
+            protected override bool ProcessDataGridViewKey(KeyEventArgs e) => TakeEnter(e.KeyData) || base.ProcessDataGridViewKey(e);
         }
 
         /// <summary>Show near the top left of the 3D view (first time), then where the user left it.</summary>
@@ -650,15 +694,17 @@ namespace ORE
                 ShowTableRows(false);
                 FillFields(null);
                 SetEnabled(false);
+                CopyPositionButton.Enabled = CopyPoseButton.Enabled = false;
                 return;
             }
             Header.Text = HeaderText(obj);
             var soundSource = obj.Source is SoundSourceObj;
             SetEnabled(!obj.IsTrackLocked || soundSource);
+            CopyPositionButton.Enabled = CopyPoseButton.Enabled = true; // locked track too
             if (soundSource)
             {
                 // Sound sources have a position and .sms files only.
-                EditHeading.Enabled = EditPitch.Enabled = EditRoll.Enabled = EditFlags.Enabled = false;
+                EditHeading.Enabled = EditPitch.Enabled = EditRoll.Enabled = false;
                 EditStatus.Text = "File name = .sms file(s), comma separated";
             }
             else if (TdbSession.CanDeleteRoad(obj) && obj.IsTrackLocked)
@@ -677,7 +723,6 @@ namespace ORE
             EditHeading.Text = FilledHeading = hpr.X.ToString("0.###", Inv);
             EditPitch.Text = FilledPitch = hpr.Y.ToString("0.###", Inv);
             EditRoll.Text = FilledRoll = hpr.Z.ToString("0.###", Inv);
-            EditFlags.Text = w.StaticFlags.ToString("X8", Inv);
             if (w is CarSpawnerObj spawner)
             {
                 ShowCarRow(true);
@@ -720,14 +765,10 @@ namespace ORE
             FillFields(obj);
         }
 
-        /// <summary>P3: Grade (track pieces, dynamic track) and Sections (dynamic track) rows.</summary>
+        /// <summary>P3: Sections and track profile (dynamic track) rows.</summary>
         void FillTrackRows(EditorObject obj)
         {
             var piece = obj?.Source is TrackObj || obj?.Source is DyntrackObj;
-            GradeLabel.Visible = EditGrade.Visible = piece;
-            var grade = piece ? ObjectSelection.GradeOf(obj) : null;
-            GradeLabel.Text = "Grade (" + ORE.GradeUnits.Label + ")";
-            EditGrade.Text = FilledGrade = grade.HasValue ? ORE.GradeUnits.BoxText(grade.Value) : "";
             var dyn = obj?.Source as DyntrackObj;
             SectionsLabel.Visible = SectionsGrid.Visible = SectionsNote.Visible = ProfileLabel.Visible = EditProfile.Visible = dyn != null;
             FillSectionsGrid(dyn);
@@ -1027,9 +1068,23 @@ namespace ORE
         /// <summary>The property table: values from the object's .w text (or its pasted block) with the unsaved edits over them.</summary>
         void FillFields(EditorObject obj)
         {
+            // Typing goes on in the same row after an Apply with Enter.
+            var current = FieldsGrid.ContainsFocus ? FieldsGrid.CurrentRow?.Cells[0].Value as string : null;
             FieldsGrid.Rows.Clear();
             FieldTexts = null;
+            FlagsRow = GradeRow = null;
             var w = obj?.Source;
+            if (w != null && !obj.Deleted && !obj.IsSound)
+            {
+                FlagsRow = AddValueRow("Static flags (hex)", w.StaticFlags.ToString("X8", Inv), "StaticFlags of the object, 8 hex digits", obj.IsTrackLocked);
+                if (w is TrackObj || w is DyntrackObj)
+                {
+                    var grade = ObjectSelection.GradeOf(obj);
+                    FilledGrade = grade.HasValue ? ORE.GradeUnits.BoxText(grade.Value) : "";
+                    GradeRow = AddValueRow("Grade (" + ORE.GradeUnits.Label + ")", FilledGrade,
+                        "Grade of the track (first section), in the unit chosen in Settings > Track, or typed as 1 in 80 (-1 in 80 = down, level); Apply sets the pitch", obj.IsTrackLocked);
+                }
+            }
             if (w != null && !obj.Deleted && !obj.IsSound)
             {
                 try
@@ -1065,7 +1120,22 @@ namespace ORE
             FieldsLabel.Visible = FieldsGrid.Visible = any;
             if (any) ApplyButton.Enabled = true; // locked track has this table only
             if (any) FieldsGrid.Height = FieldsGrid.ColumnHeadersHeight + FieldsGrid.Rows.Cast<DataGridViewRow>().Sum(r => r.Height) + 4;
+            if (any) GrowToFit();
+            var again = current == null ? null : FieldsGrid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => current.Equals(r.Cells[0].Value));
+            if (again != null) FieldsGrid.CurrentCell = again.Cells[1];
         }
+
+        /// <summary>A row of the property table that is not a WorldFields one; grey when it can't be changed.</summary>
+        DataGridViewRow AddValueRow(string label, string value, string help, bool locked)
+        {
+            var row = FieldsGrid.Rows[FieldsGrid.Rows.Add(label, value)];
+            row.Cells[0].ToolTipText = row.Cells[1].ToolTipText = help + (locked ? ". Locked while the track is in the TDB / RDB (Z takes it out)" : "");
+            row.Cells[1].ReadOnly = locked;
+            if (locked) row.Cells[1].Style.ForeColor = SystemColors.GrayText;
+            return row;
+        }
+
+        static string CellText(DataGridViewRow row) => (Convert.ToString(row.Cells[1].Value, Inv) ?? "").Trim();
 
         /// <summary>Changed rows of the property table: flags go into the static flags, the rest into the edited fields.</summary>
         bool ReadFields(WorldObject w, ref uint flags, out Dictionary<string, string> fields)
@@ -1075,8 +1145,9 @@ namespace ORE
             var texts = new Dictionary<string, string>(FieldTexts ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
             foreach (DataGridViewRow gridRow in FieldsGrid.Rows)
             {
+                if (gridRow.Tag == null) continue; // static flags, grade
                 var (row, before) = ((FieldRow, string))gridRow.Tag;
-                var now = (Convert.ToString(gridRow.Cells[1].Value, Inv) ?? "").Trim();
+                var now = CellText(gridRow);
                 if (now == before) continue;
                 var isFlags = row.Block == "StaticFlags";
                 texts.TryGetValue(row.Block, out var values);
@@ -1235,12 +1306,13 @@ namespace ORE
             }
             var ok = ReadFloat(EditX, out var x) & ReadFloat(EditY, out var y) & ReadFloat(EditZ, out var z)
                 & ReadFloat(EditHeading, out var heading) & ReadFloat(EditPitch, out var pitch) & ReadFloat(EditRoll, out var roll);
-            var flagsText = EditFlags.Text.Trim();
+            FieldsGrid.EndEdit();
+            var flagsText = FlagsRow == null ? obj.Source.StaticFlags.ToString("X8", Inv) : CellText(FlagsRow);
             if (flagsText.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
                 flagsText = flagsText.Substring(2);
             if (!uint.TryParse(flagsText, NumberStyles.HexNumber, Inv, out var flags))
             {
-                EditFlags.BackColor = Color.MistyRose;
+                FlagsRow.Cells[1].Style.BackColor = Color.MistyRose;
                 ok = false;
             }
             (float, float, string)? carSpawner = null;
@@ -1302,11 +1374,11 @@ namespace ORE
             // Only touch the rotation when one of its boxes was changed (keeps an untouched Matrix3x3 as it is).
             var rotationChanged = EditHeading.Text.Trim() != FilledHeading || EditPitch.Text.Trim() != FilledPitch || EditRoll.Text.Trim() != FilledRoll;
             // P3: a typed grade sets the pitch.
-            if (EditGrade.Visible && EditGrade.Text.Trim() != FilledGrade)
+            if (GradeRow != null && CellText(GradeRow) != FilledGrade)
             {
-                if (!ORE.GradeUnits.TryParse(EditGrade.Text, out var gradeRise))
+                if (!ORE.GradeUnits.TryParse(CellText(GradeRow), out var gradeRise))
                 {
-                    EditGrade.BackColor = Color.MistyRose;
+                    GradeRow.Cells[1].Style.BackColor = Color.MistyRose;
                     EditStatus.Text = "Fix the red boxes";
                     return;
                 }
