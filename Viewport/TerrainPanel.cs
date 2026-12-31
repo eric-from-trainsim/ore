@@ -29,6 +29,7 @@
 //   2026-12-29 19:47 UTC  User: Materials has a button that captures the ground inside the brush as a material.
 //   2026-12-31 14:11 UTC  User: Ballast below rail takes negative values (ground above the rail). Preset 1 to 3 for cut and fill, and for the brush:
 //                         a click uses the preset, Ctrl + click saves the values shown to it (TerrainPresets).
+//   2026-12-31 14:17 UTC  User: the preset buttons keep their size; a name that is too long is cut off.
 
 using System;
 using System.Collections.Generic;
@@ -174,12 +175,22 @@ namespace ORE
             {
                 var buttons = new Button[TerrainPresets.Count];
                 var tip = new ToolTip { AutoPopDelay = 15000 };
+                // One size for all, whatever their names are; a name that does not fit is cut off.
+                var size = new Size(Math.Max(75, TextRenderer.MeasureText("Preset 1", Font).Width + 14), TextRenderer.MeasureText("X", Font).Height + 11);
+                string Caption(int n)
+                {
+                    bool Fits(string t) => TextRenderer.MeasureText(t, Font, Size.Empty, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= size.Width - 10;
+                    var text = name(n);
+                    if (Fits(text)) return text;
+                    while (text.Length > 1 && !Fits(text + "...")) text = text.Substring(0, text.Length - 1);
+                    return text.TrimEnd() + "...";
+                }
                 for (var i = 0; i < buttons.Length; i++)
                 {
                     var n = i + 1;
-                    var b = buttons[i] = new Button { Text = name(n), AutoSize = true, MaximumSize = new Size(300, Font.Height + 12), AutoEllipsis = true, UseMnemonic = false, Margin = new Padding(0, 2, 4, 2) };
-                    namePresets += () => b.Text = name(n);
-                    b.MouseEnter += (s, e) => tip.SetToolTip(b, Units.Say("Click: use " + saved(n) + ".") + "\nCtrl + click: save the values shown now to this preset.\nValues and names can be changed in Settings > Presets.");
+                    var b = buttons[i] = new Button { Text = Caption(n), Size = size, UseMnemonic = false, Margin = new Padding(0, 2, 4, 2) };
+                    namePresets += () => b.Text = Caption(n);
+                    b.MouseEnter += (s, e) => tip.SetToolTip(b, name(n) + "\n" + Units.Say("Click: use " + saved(n) + ".") + "\nCtrl + click: save the values shown now to this preset.\nValues and names can be changed in Settings > Presets.");
                     b.Click += (s, e) =>
                     {
                         try
