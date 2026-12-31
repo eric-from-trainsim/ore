@@ -1,8 +1,17 @@
-# ORE build 141
+# ORE build 142
 
-**ORE-141.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-142.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 140:
+New since build 141:
+- Tools > Lift and shift tile: several tiles at once. Select them in the plan view (Ctrl + click, or Shift and a box), then right-click > Lift and shift tiles. One Undo step, and the track between them stays joined.
+- A move repairs the joints with the tiles next to it by itself (tick in the window).
+- Train paths go along with a move (tick; on for several tiles). Bring paths along does it for tiles that were moved before.
+- Names and lines of platforms, sidings and speed posts follow a move before the save.
+- Only the 9 tiles round the camera are loaded, and no distant mountains (setting onlyNearTiles).
+- Edit window (F2): static flags and grade are in the table, the fields of moving tables are at the end, and there are buttons for Copy position and Copy position + rotation.
+- The user guide is still the one of build 140.
+
+New in build 141:
 - Edit window (F2): StaticDetailLevel can be typed as any whole number, for every object of the .w file. Track that is in the track database can be changed too.
 - A saved .w file has its objects grouped by StaticDetailLevel, one `Tr_Watermark` a level, with everything above 10 under 10. Open Rails reads the `Tr_Watermark`: track with a StaticDetailLevel of 2 or 3 has no overhead wire. The setting Delete Tr watermarks is gone.
 - Copies of an object keep its detail level.
@@ -38,6 +47,6 @@ New in build 136:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The source of build 141 is commit 66039fe (branch claude/f2-static-detail-level); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The source of build 142 is commit d9717f1 (branch claude/f2-static-detail-level); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
 SHA256 of ORE-140.zip: f4a41b17b4c66235bb6dabcc294cab925f44969175a638e42749acee5a0dda2e
