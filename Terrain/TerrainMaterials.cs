@@ -22,6 +22,7 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-29 03:36 UTC  Paint takes a heading for a square brush: straight edges at that heading, and Solid fills the way since the last dab, so a
 //                         fast drag has no gaps and its edge stays straight.
+//   2026-12-31 14:31 UTC  Turned: the material of a turned copy of a texture.
 
 using System;
 using System.Collections.Generic;
@@ -75,6 +76,19 @@ namespace ORE.Terrain
             var name = plain;
             for (var i = 2; FindByName(name) != null; i++) name = plain + " " + i;
             return Add(name, texture);
+        }
+
+        /// <summary>The material of a turned copy of a material's texture (MaterialTurn): the one there is, or a new one with the same close-up detail.</summary>
+        public TerrainMaterial Turned(TerrainMaterial of, string texture, out bool added)
+        {
+            var stem = System.IO.Path.GetFileNameWithoutExtension(texture);
+            var has = Materials.FirstOrDefault(m => string.Equals(System.IO.Path.ChangeExtension(m.Texture, null), stem, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(m.DetailTexture, of.DetailTexture, StringComparison.OrdinalIgnoreCase) && Math.Abs(m.DetailScale - of.DetailScale) < 0.01f);
+            added = has == null;
+            if (has != null) return has;
+            var name = stem;
+            for (var i = 2; FindByName(name) != null; i++) name = stem + " " + i;
+            return Add(name, texture, of.DetailTexture, of.DetailScale);
         }
 
         /// <summary>Adds a material (texture relative to TERRTEX, forward slashes only, as Open Rails requires).</summary>

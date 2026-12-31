@@ -32,6 +32,7 @@
 //   2026-12-29 18:18 UTC  User: PaintLine (the line tool); a line that is not painted yet counts as unsaved and is painted before the save.
 //   2026-12-30 04:48 UTC  An empty .w file waiting to be deleted stays when it has got objects.
 //   2026-12-31 14:11 UTC  User: the ballast depth may be negative (ground above the rail). FalloffOf, shared with the presets.
+//   2026-12-31 14:31 UTC  User: PaintMatch, PaintTurn and PaintSize, direction and size of the texture for Paint along.
 
 using System;
 using System.Collections.Generic;
@@ -81,6 +82,10 @@ namespace ORE
         /// <summary>A line with both ends that is not painted yet, and what paints it.</summary>
         public static volatile bool LinePending;
         public static volatile Action CommitLine;
+        /// <summary>Paint along: the texture turns with the vector or the shape; turned further by PaintTurn (degrees clockwise); PaintSize in percent
+        /// (100 = the texture once over 128 m, as Open Rails lays it).</summary>
+        public static bool PaintMatch;
+        public static int PaintTurn, PaintSize = 100;
         /// <summary>What the brush puts on the ground now: the material, or 0 with the eraser on.</summary>
         public static uint PaintUid => Eraser ? 0 : Material;
 

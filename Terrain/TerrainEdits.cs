@@ -20,6 +20,7 @@
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-26 03:32 UTC  User: water on or off for every patch of a tile (SetTileWater).
 //   2026-12-31 14:11 UTC  User: the ballast depth may be negative: the ground lies above the rail.
+//   2026-12-31 14:31 UTC  TrackCorridor.Nearest also tells which line piece it was.
 
 using System;
 using System.Collections.Generic;
@@ -105,8 +106,12 @@ namespace ORE.Terrain
         static int Key(double v) => (int)Math.Floor(v / Cell);
 
         /// <summary>Nearest centre line point: distance, rail height there, the point and the unit direction away from the line.</summary>
-        public bool Nearest(double x, double z, out double distance, out float railY, out double px, out double pz)
+        public bool Nearest(double x, double z, out double distance, out float railY, out double px, out double pz) => Nearest(x, z, out distance, out railY, out px, out pz, out _);
+
+        /// <param name="piece">The line piece, counted in the order of All; -1 = none.</param>
+        public bool Nearest(double x, double z, out double distance, out float railY, out double px, out double pz, out int piece)
         {
+            piece = -1;
             distance = double.MaxValue; railY = 0; px = pz = 0;
             if (!Grid.TryGetValue((Key(x), Key(z)), out var list)) return false;
             foreach (var i in list)
@@ -117,7 +122,7 @@ namespace ORE.Terrain
                 t = Math.Max(0, Math.Min(1, t));
                 double cx = a.X + t * dx, cz = a.Z + t * dz;
                 var d = Math.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
-                if (d < distance) { distance = d; railY = (float)(a.Y + t * (b.Y - a.Y)); px = cx; pz = cz; }
+                if (d < distance) { distance = d; railY = (float)(a.Y + t * (b.Y - a.Y)); px = cx; pz = cz; piece = i; }
             }
             return distance <= MaxReach;
         }

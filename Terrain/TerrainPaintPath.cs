@@ -9,6 +9,7 @@
 //                         up by the same amount everywhere, whatever the brush size. Works over tile edges. PaintLines finds
 //                         the TDB / RDB vector nearest a ground point, by ground distance, with no limit on its length.
 //   2026-12-29 18:18 UTC  User: Line, one straight strip between two places for the line tool, with round or cut off ends; Solid or Airbrush.
+//   2026-12-31 14:31 UTC  Along: a material for each line piece (uids), for textures turned with the line.
 
 using System;
 using System.Collections;
@@ -104,44 +105,62 @@ namespace ORE.Terrain
         }
 
         /// <summary>One pass along the lines (world x, z north). uid 0 = restore imagery. One snapshot = one undo step.</summary>
+        /// <param name="uids">When given: for each line the material of each of its pieces (TurnPlan), used instead of uid.</param>
         public static PaintResult Along(MstsTerrainStore store, MstsTerrainStore.Snapshot undo, IEnumerable<IList<TrackCorridor.Point>> lines,
-            float radius, uint uid, int newSide, PaintBrushType type, double intensity, Random random = null)
+            float radius, uint uid, int newSide, PaintBrushType type, double intensity, Random random = null, IList<uint[]> uids = null)
         {
             var result = new PaintResult();
             random = random ?? new Random();
             radius = Math.Max(0.25f, radius);
             var corridor = new TrackCorridor(radius);
+            var pieces = new List<uint>();   // the material of every line piece in the corridor
+            var number = -1;
             foreach (var line in lines)
             {
+                number++;
                 if (line == null || line.Count == 0) continue;
                 // A place without length (a sign, a sound source) is a line too short to see.
                 var first = line[0];
                 if (line.All(p => Math.Abs(p.X - first.X) < 0.01 && Math.Abs(p.Z - first.Z) < 0.01))
+                {
                     corridor.AddLine(new[] { first, new TrackCorridor.Point(first.X + 0.01, first.Z, first.Y) });
+                    pieces.Add(uids == null ? uid : uids[number][0]);
+                }
                 else
-                    corridor.AddLine(line);
+                    for (var i = 0; i + 1 < line.Count; i++)
+                    {
+                        corridor.AddLine(new[] { line[i], line[i + 1] });
+                        while (pieces.Count < corridor.Count) pieces.Add(uids == null ? uid : uids[number][i]);
+                    }
             }
             if (corridor.Count == 0) return result;
 
             // The line pieces that reach each tile.
             var tiles = new Dictionary<(int X, int Z), List<(TrackCorridor.Point A, TrackCorridor.Point B)>>();
+            var wanted = new Dictionary<(int X, int Z), HashSet<uint>>();
+            var at = 0;
             foreach (var s in corridor.All)
+            {
+                var own = pieces[at++];
                 for (var tz = MstsTerrainStore.TileOf(Math.Min(s.A.Z, s.B.Z) - radius); tz <= MstsTerrainStore.TileOf(Math.Max(s.A.Z, s.B.Z) + radius); tz++)
                     for (var tx = MstsTerrainStore.TileOf(Math.Min(s.A.X, s.B.X) - radius); tx <= MstsTerrainStore.TileOf(Math.Max(s.A.X, s.B.X) + radius); tx++)
                     {
                         if (!tiles.TryGetValue((tx, tz), out var list)) tiles[(tx, tz)] = list = new List<(TrackCorridor.Point, TrackCorridor.Point)>();
                         list.Add(s);
+                        if (!wanted.TryGetValue((tx, tz), out var set)) wanted[(tx, tz)] = set = new HashSet<uint>();
+                        set.Add(own);
                     }
+            }
 
             foreach (var pair in tiles)
             {
                 var tile = store.Tile(pair.Key.X, pair.Key.Z);
                 if (tile == null) continue;
-                if (!MaterialPaint.Prepare(undo, tile, uid, newSide, out var id, out var problem))
-                {
-                    if (problem != null) result.Problems.Add(problem);
-                    continue;
-                }
+                var idOf = new Dictionary<uint, byte>();
+                foreach (var one in wanted[pair.Key])
+                    if (MaterialPaint.Prepare(undo, tile, one, newSide, out var its, out var problem)) idOf[one] = its;
+                    else if (problem != null) result.Problems.Add(problem);
+                if (idOf.Count == 0) continue;
                 var side = tile.PmapSide;
                 double texel = TerrainTile.TileSize / side;
                 double baseX = MstsTerrainStore.WorldX(pair.Key.X, -1024f), baseZ = MstsTerrainStore.WorldZ(pair.Key.Z, 1024f);
@@ -161,8 +180,9 @@ namespace ORE.Terrain
                             var i = z * side + x;
                             if (seen[i]) continue;
                             seen[i] = true;
-                            if (tile.PmapIds[i] == id) continue;
-                            if (!corridor.Nearest(baseX + (x + 0.5) * texel, wz, out var distance, out _, out _, out _)) continue;
+                            if (idOf.Count == 1 && uids == null && tile.PmapIds[i] == idOf[uid]) continue;
+                            if (!corridor.Nearest(baseX + (x + 0.5) * texel, wz, out var distance, out _, out _, out _, out var piece)) continue;
+                            if (!idOf.TryGetValue(pieces[piece], out var id) || tile.PmapIds[i] == id) continue;
                             if (type == PaintBrushType.Airbrush && random.NextDouble() >= MaterialPaint.Coverage(type, distance, radius, intensity)) continue;
                             tile.PmapIds[i] = id;
                             count++;

@@ -30,6 +30,7 @@
 //   2026-12-31 14:11 UTC  User: Ballast below rail takes negative values (ground above the rail). Preset 1 to 3 for cut and fill, and for the brush:
 //                         a click uses the preset, Ctrl + click saves the values shown to it (TerrainPresets).
 //   2026-12-31 14:17 UTC  User: the preset buttons keep their size; a name that is too long is cut off.
+//   2026-12-31 14:31 UTC  User: Materials, Paint along selected: match the heading or orientation, rotation and size of the texture.
 
 using System;
 using System.Collections.Generic;
@@ -46,12 +47,12 @@ namespace ORE
     public sealed class TerrainPanel : UserControl
     {
         readonly ObjectSelection Selection;
-        readonly CheckBox ModeBox, LockBox, Keep8Box, EraserBox;
+        readonly CheckBox ModeBox, LockBox, Keep8Box, EraserBox, MatchBox;
         readonly ToolTabControl Tabs;
         readonly FlowLayoutPanel[] Bodies = new FlowLayoutPanel[6];
         readonly GroupBox BrushGroup;
         readonly NumericUpDown SizeBox, IntensityBox, TargetBox, SampleHeightBox, TilingBox, BiasBox, WaterBox;
-        readonly NumericUpDown FormationBox, ReachBox, BallastBox;
+        readonly NumericUpDown FormationBox, ReachBox, BallastBox, TurnBox, ScaleBox;
         readonly ComboBox FalloffBox, PaintBrushBox, PaintShapeBox, StrokeBox, ModeCombo, CutBox, FillBox;
         readonly ListBox TextureList, MaterialList;
         readonly Label PickedLabel, StatusLabel;
@@ -314,7 +315,27 @@ namespace ORE
             new ToolTip().SetToolTip(PaintShapeBox, "Square: the sides lie along and across the view, so turn the camera to line up an edge. Hold Ctrl in a stroke to keep it on a straight line.");
             Row(mats, "Brush shape", PaintShapeBox);
             Row(mats, null, new Label { Text = "Shift erases while held; Alt+click picks a material. Ctrl keeps a line, or a stroke of the square brush, along or across the view.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
-            Row(mats, null, Buttons(Btn("Paint along selected", "One pass along every selected object (right-click the ground for the nearest track or road vector)", () => Selection.PaintAlongSelected())));
+            var along = Table("Paint along selected", TerrainToolKind.Materials, out _);
+            MatchBox = new CheckBox { Text = "Match vector heading / shape orientation", AutoSize = true };
+            MatchBox.CheckedChanged += (s, e) => { if (!filling) TerrainSession.PaintMatch = MatchBox.Checked; };
+            new ToolTip().SetToolTip(MatchBox, "The top of the texture points along the track or road, or the way the shape faces. Off: it points north. On a curve the texture turns in steps.");
+            Row(along, null, MatchBox);
+            TurnBox = Num(-360, 360, 5, 0, 0);
+            TurnBox.ValueChanged += (s, e) => { if (!filling) TerrainSession.PaintTurn = (int)TurnBox.Value; };
+            new ToolTip().SetToolTip(TurnBox, "Turns the texture clockwise, on top of the heading when that is matched, else from north");
+            Row(along, "Rotation (degrees)", TurnBox);
+            ScaleBox = Num(MaterialTurn.MinSize, MaterialTurn.MaxSize, 5, 0, 100);
+            var span = new Label { AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 0, 0), ForeColor = SystemColors.GrayText };
+            void ShowSpan() => span.Text = "= " + Units.Length((double)ScaleBox.Value * 1.28, 1) + " wide";
+            ScaleBox.ValueChanged += (s, e) => { ShowSpan(); if (!filling) TerrainSession.PaintSize = (int)ScaleBox.Value; };
+            Units.Changed += ShowSpan;
+            span.Disposed += (s, e) => Units.Changed -= ShowSpan;
+            ShowSpan();
+            new ToolTip().SetToolTip(ScaleBox, "How large the texture lies on the ground: 100 % = once over a terrain patch (128 m, 420 ft), smaller = finer and repeated more often");
+            var scaleRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
+            scaleRow.Controls.AddRange(new Control[] { ScaleBox, span });
+            Row(along, "Texture size (%)", scaleRow);
+            Row(along, null, Buttons(Btn("Paint along selected", "One pass along every selected object (right-click the ground for the nearest track or road vector)", () => Selection.PaintAlongSelected())));
 
             var holes = Table("Holes", TerrainToolKind.Holes, out _);
             Row(holes, null, new Label { Text = "Click marks the corner nearest the pointer (orange: will hide, green: will come back). Shift+click restores a hidden corner.", AutoSize = true, MaximumSize = new Size(300, 0), ForeColor = SystemColors.GrayText });
@@ -609,6 +630,9 @@ namespace ORE
                 PaintShapeBox.SelectedIndex = (int)TerrainSession.PaintShape;
                 StrokeBox.SelectedIndex = TerrainSession.PaintLine ? 1 : 0;
                 EraserBox.Checked = TerrainSession.Eraser;
+                MatchBox.Checked = TerrainSession.PaintMatch;
+                TurnBox.Value = Math.Max(TurnBox.Minimum, Math.Min(TurnBox.Maximum, TerrainSession.PaintTurn));
+                ScaleBox.Value = Math.Max(ScaleBox.Minimum, Math.Min(ScaleBox.Maximum, TerrainSession.PaintSize));
                 ModeCombo.SelectedIndex = (int)b.Mode;
                 TargetBox.Value = Math.Max(TargetBox.Minimum, Math.Min(TargetBox.Maximum, (decimal)b.Target));
                 Keep8Box.Checked = b.Keep8mHeights;
@@ -629,7 +653,11 @@ namespace ORE
                 MaterialList.Items.Clear();
                 MaterialList.Items.Add(new MaterialItem { Uid = 0, Text = "Imagery (id 0)", Tip = "Imagery / patch texture (id 0): brings back what is under the materials" });
                 foreach (var m in TerrainSession.Materials?.Materials ?? new List<ORE.Terrain.TerrainMaterial>())
+                {
+                    // The turned copies Paint along makes would fill the list; one that was picked on the ground is shown.
+                    if (MaterialTurn.IsCopy(m) && m.Uid != TerrainSession.Material) continue;
                     MaterialList.Items.Add(new MaterialItem { Uid = m.Uid, Text = m.Name, Tip = m.Name + "  (" + m.Texture + ")" });
+                }
                 for (var i = 0; i < MaterialList.Items.Count; i++)
                     if (((MaterialItem)MaterialList.Items[i]).Uid == TerrainSession.Material) MaterialList.SelectedIndex = i;
                 Status(TerrainSession.Active ? "Brush on: " + TerrainSession.Tool + ". Ctrl+S saves, Ctrl+Z undoes a stroke." : "Clicks select objects. " + EditorKeys.BindingText("CutFillToTrack") + " cuts and fills to the selected track at once.");

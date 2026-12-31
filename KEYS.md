@@ -284,6 +284,7 @@ Change history:
 - 2026-12-31 04:34 UTC  Lift and shift tile: signals, mileposts and platforms past a border go to the next tile's .w file at the save too, no more Outside its tile rows for them.
 - 2026-12-31 04:50 UTC  F2: as narrow as the Position window (F5). Moving table, car spawner and forest values are rows of the property table; no table offset rows. Copy Pos, Copy Pos/Rot, Paste Pos/Rot. File name of track: a shape of the route too, also while in the TDB / RDB, and a button ... .
 - 2026-12-31 14:11 UTC  Terrain pane: **Preset 1** to **Preset 3** for cut and fill and for the brush (Ctrl + click saves). Ballast below rail takes negative values.
+- 2026-12-31 14:34 UTC  Paint along: the texture can match the heading of the track or road or the orientation of a shape, with a rotation and a texture size (Terrain pane, Materials).
 
 ## Starting ORE
 
@@ -703,7 +704,12 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   menu shows its number, length and distance. The first line shows the brush: material, size and type are the ones set
   in the Terrain tab under Materials, with its intensity. With no material chosen it removes paint. Track and roads are painted along their centre line, platforms and sidings
   along the track between their ends, buildings and walls along their longer side, single places as a spot. One undo
-  step. The pane has a **Paint along selected** button too.
+  step. The pane has a **Paint along selected** button too, and above it the direction and size of the texture for every pass along something, also
+  from the menu: **Match vector heading / shape orientation** (the top of the texture points along the line, or the way the shape faces; off = north),
+  **Rotation** (clockwise, on top of that) and **Texture size** (100 % = once over 128 m, 5 to 400 %). Open Rails can't turn a material, so ORE makes
+  turned copies of the texture in TERRTEX at once (`name_turn035_size050`), with Snow, Spring and Autumn versions, each a material of its own that Ctrl+S writes.
+  They belong to the route. On a curve the texture turns in steps of 5 degrees or more, because Open Rails draws at most 5 materials on a 128 m
+  patch. The copies are not in the material list; Alt+click on the ground picks one. The free brush paints the texture as it is.
 - **Texture and material pictures**: right of the lists on the Patch and Materials tabs, with the file name and size under them and the buttons below. A material's row shows its name, the row's tip its texture (View > Object thumbnails turns them off).
 - **Browse...** (Patch and Materials) chooses an .ace, .dds or .png in any folder and copies it into the route's TERRTEX folder, with
   the versions in Snow, Spring and Autumn folders beside it. A file already in TERRTEX is used where it is. When the

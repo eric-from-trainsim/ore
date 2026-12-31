@@ -15,6 +15,8 @@
 //                         Track lock is not used: it protects heights, and the paint is wanted under the track.
 //   2026-12-22 18:37 UTC  User: right-click Paint menu. The nearest vector is offered at any distance (was 50 m).
 //   2026-12-29 03:36 UTC  Paint along takes paint off while the eraser is on.
+//   2026-12-31 14:31 UTC  User: the texture can match the heading of the vector or the orientation of the shape, with a rotation and a size. The
+//                         turned copies (MaterialTurn.cs) are made in the background, then the pass is painted.
 
 using System;
 using System.Collections.Generic;
@@ -60,8 +62,13 @@ namespace Orts.Viewer3D
         {
             var uid = TerrainSession.PaintUid;
             var material = uid == 0 ? "removes paint (imagery)" : TerrainSession.Materials?.Find(uid)?.Name ?? "material " + uid;
-            return string.Format("{0}, {1:0.#} m each side, {2}", material, TerrainSession.Brush.Radius, TerrainSession.PaintBrush.ToString().ToLowerInvariant());
+            var turn = uid == 0 || !TurnsTexture ? "" : (TerrainSession.PaintMatch ? ", matches heading" : "") + (TerrainSession.PaintTurn != 0 ? ", turned " + TerrainSession.PaintTurn + " degrees" : "")
+                + (TerrainSession.PaintSize != 100 ? ", size " + TerrainSession.PaintSize + " %" : "");
+            return string.Format("{0}, {1:0.#} m each side, {2}{3}", material, TerrainSession.Brush.Radius, TerrainSession.PaintBrush.ToString().ToLowerInvariant(), turn);
         }
+
+        static bool TurnsTexture => TerrainSession.PaintMatch || TerrainSession.PaintTurn != 0 || TerrainSession.PaintSize != 100;
+        bool TurningPaint;   // copies are being made (UI thread)
 
         static float PaintStep => Math.Max(2f, Math.Min(20f, TerrainSession.Brush.Radius / 3));
 
@@ -77,22 +84,73 @@ namespace Orts.Viewer3D
             var objects = PaintableSelection();
             if (objects.Count == 0) { TerrainMessage("Paint along: select an object first", true); return; }
             var lines = new List<IList<TrackCorridor.Point>>();
-            foreach (var obj in objects) lines.AddRange(PaintLinesOf(obj));
-            PaintAlong(lines, objects.Count == 1 ? objects[0].Kind + " " + objects[0].Source.UID : objects.Count + " objects");
+            var headings = new List<double?>();
+            foreach (var obj in objects)
+            {
+                var its = PaintLinesOf(obj, out var own);
+                lines.AddRange(its);
+                headings.AddRange(its.Select(_ => own));
+            }
+            PaintAlong(lines, objects.Count == 1 ? objects[0].Kind + " " + objects[0].Source.UID : objects.Count + " objects", headings);
         }
 
-        /// <summary>One pass of the material brush along lines. One undo step.</summary>
-        public void PaintAlong(List<IList<TrackCorridor.Point>> lines, string what)
+        /// <summary>One pass of the material brush along lines. One undo step. headings: of shapes that are not a vector (null = the line's own).
+        /// With a turned or resized texture its copies are made first, in the background.</summary>
+        public void PaintAlong(List<IList<TrackCorridor.Point>> lines, string what, List<double?> headings = null)
+        {
+            var uid = TerrainSession.PaintUid;
+            if (uid == 0 || !TurnsTexture || lines.Count == 0) { PaintPass(lines, what, uid, null, TerrainSession.Brush.Radius, TerrainSession.PaintBrush, TerrainSession.Brush.Intensity); return; }
+            if (TurningPaint) { TerrainMessage("Paint along: the last pass is still being prepared"); return; }
+            if (ORE.Formats.RouteAccess.ReadOnly) { TerrainMessage(ORE.Formats.RouteAccess.Message, true); return; }
+            ORE.Terrain.TerrainMaterial material;
+            lock (TerrainSession.Lock) material = MaterialTurn.Original(TerrainSession.Materials, TerrainSession.Materials.Find(uid));
+            if (material == null) { TerrainMessage("Paint along: choose a material first", true); return; }
+            int size = Math.Max(MaterialTurn.MinSize, Math.Min(MaterialTurn.MaxSize, TerrainSession.PaintSize));
+            var b = TerrainSession.Brush;
+            var (radius, type, intensity) = (b.Radius, TerrainSession.PaintBrush, b.Intensity);
+            var plan = TurnPlan.Make(lines, headings, TerrainSession.PaintMatch, TerrainSession.PaintTurn, radius);
+            // North up at 100 % is the material itself.
+            var turns = plan.All.Where(t => t != 0 || size != 100).ToList();
+            var route = TerrainSession.RoutePath;
+            var ace = string.Equals(EditorSettings.Current.GetString("imageryFormat", "dds"), "ace", StringComparison.OrdinalIgnoreCase);
+            TurningPaint = true;
+            TerrainMessage("Paint along " + what + ": preparing " + (turns.Count == 1 ? "the turned texture..." : turns.Count + " turned textures..."));
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                Dictionary<int, string> made = null;
+                string problem = null;
+                try { made = new TerrainPaintMerge(route) { Ace = ace }.MakeTurned(material.Texture, turns, size); }
+                catch (Exception e) { problem = e.Message; System.Diagnostics.Trace.TraceWarning("ORE paint along: {0}", e); }
+                lock (Lock) PendingUiActions.Add(() =>
+                {
+                    TurningPaint = false;
+                    if (problem != null) { TerrainMessage("Paint along: the texture could not be turned: " + problem, true); return; }
+                    var uidOf = new Dictionary<int, uint> { [0] = material.Uid };
+                    lock (TerrainSession.Lock)
+                    {
+                        var any = false;
+                        foreach (var pair in made)
+                        {
+                            var copy = TerrainSession.Materials.Turned(material, pair.Value, out var added);
+                            uidOf[pair.Key] = copy.Uid;
+                            any |= added;
+                        }
+                        if (any) { TerrainSession.MaterialsChanged(); TerrainSession.Edits++; }
+                    }
+                    PaintPass(lines, what, material.Uid, plan.Turns.Select(line => line.Select(t => uidOf[t]).ToArray()).ToList(), radius, type, intensity);
+                });
+            });
+        }
+
+        void PaintPass(List<IList<TrackCorridor.Point>> lines, string what, uint uid, List<uint[]> uids, float radius, PaintBrushType type, double intensity)
         {
             var store = TerrainSession.Store;
             if (store == null) return;
             if (lines.Count == 0) { TerrainMessage("Paint along: no line found for " + what, true); return; }
-            var b = TerrainSession.Brush;
-            var uid = TerrainSession.PaintUid;
             var undo = new MstsTerrainStore.Snapshot(store);
             PaintResult result;
             lock (TerrainSession.Lock)
-                result = TerrainPaintPath.Along(store, undo, lines, b.Radius, uid, TerrainSession.PmapSide, TerrainSession.PaintBrush, b.Intensity);
+                result = TerrainPaintPath.Along(store, undo, lines, radius, uid, TerrainSession.PmapSide, type, intensity, null, uids);
             if (result.Problems.Count > 0) TerrainMessage(result.Problems[0], true);
             if (result.Texels == 0)
             {
@@ -104,12 +162,13 @@ namespace Orts.Viewer3D
             TerrainSession.Done(undo, "material painting along " + what, true);
             var material = uid == 0 ? "imagery" : TerrainSession.Materials.Find(uid)?.Name ?? "material " + uid;
             TerrainMessage(string.Format("Painted {0} along {1}: {2:0} m, {3:0.#} m each side, {4} on {5} tile(s). Ctrl+Z undoes it, Ctrl+S saves.",
-                material, what, lines.Sum(PaintLines.Length), b.Radius, TerrainSession.PaintBrush.ToString().ToLowerInvariant(), result.Tiles.Count));
+                material, what, lines.Sum(PaintLines.Length), radius, type.ToString().ToLowerInvariant(), result.Tiles.Count));
         }
 
-        /// <summary>The ground lines an object is painted along.</summary>
-        List<IList<TrackCorridor.Point>> PaintLinesOf(EditorObject obj)
+        /// <summary>The ground lines an object is painted along. heading = the way the shape itself points, null when the lines are vectors.</summary>
+        List<IList<TrackCorridor.Point>> PaintLinesOf(EditorObject obj, out double? heading)
         {
+            heading = null;
             var lines = new List<IList<TrackCorridor.Point>>();
             if (TdbSession.IsTrackPiece(obj.Source))
             {
@@ -132,6 +191,7 @@ namespace Orts.Viewer3D
                 var p = Vector3.Transform(local, m);
                 return new TrackCorridor.Point(obj.TileX * 2048.0 + p.X, obj.TileZ * 2048.0 - p.Z, p.Y);
             }
+            heading = TurnPlan.Heading(World(Vector3.Zero), World(Vector3.Forward));
             if (!obj.BoxReady || obj.IsSound) { lines.Add(new[] { World(Vector3.Zero) }); return lines; }
             Vector3 min = obj.Box.Min, max = obj.Box.Max, c = (min + max) / 2;
             lines.Add(max.X - min.X > max.Z - min.Z
