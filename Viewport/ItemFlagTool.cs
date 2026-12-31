@@ -9,6 +9,7 @@
 //                         (crossovers, left-over items) is selected itself: Properties opens the Track item window,
 //                         Delete takes it out of the track database (a crossing: both items) as one Undo step.
 
+//   2026-12-31 02:07 UTC  LiveItemFlags.Along: the track between two items in the working copy, for the platform and siding lines.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -27,6 +28,23 @@ namespace Orts.Viewer3D
         /// <summary>Null until the working copy is loaded.</summary>
         public static volatile List<ItemFlag> All;
         static int version = int.MinValue;
+
+        /// <summary>The line of the track between two items of one node in the working copy, a point every 10 m; null when they are on two nodes.</summary>
+        public static List<TrackPose> Along(int from, int to)
+        {
+            if (!System.Threading.Monitor.TryEnter(TdbSession.Lock, 20)) return null;
+            try
+            {
+                var model = TdbSession.Tdb;
+                var node = model?.AllNodes.FirstOrDefault(n => n.Kind == TdbNodeKind.Vector && n.ItemRefs.Contains(from) && n.ItemRefs.Contains(to));
+                if (node == null) return null;
+                var path = new NodePath(node, TdbSession.Catalog);
+                float a = TdbModel.ItemDistance(ItemFlags.ItemOf(model, from)), b = TdbModel.ItemDistance(ItemFlags.ItemOf(model, to));
+                var steps = Math.Max(1, (int)Math.Ceiling(Math.Abs(b - a) / 10));
+                return Enumerable.Range(0, steps + 1).Select(i => path.At(a + (b - a) * i / steps)).ToList();
+            }
+            finally { System.Threading.Monitor.Exit(TdbSession.Lock); }
+        }
 
         /// <summary>Takes the flags again when the database changed. Never waits: false while a rebuild holds it.</summary>
         public static bool Update()

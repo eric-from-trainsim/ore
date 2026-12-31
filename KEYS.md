@@ -276,6 +276,7 @@ Change history:
 - 2026-12-30 21:19 UTC  A saved .w file has its objects grouped by StaticDetailLevel, one Tr_Watermark a level, all above 10 under 10. Setting Delete Tr watermarks removed.
 - 2026-12-31 01:42 UTC  F2: Static flags and Grade are rows of the property table, which is under the rotation; moving table rows are last. Enter in the table applies. Copy position and Copy position + rotation buttons.
 - 2026-12-31 01:49 UTC  Only the camera's tile and the 8 around it are loaded, without the distant mountains (Settings > Viewport > Load only the 9 nearest tiles; off = as Open Rails).
+- 2026-12-31 02:07 UTC  Lift and shift tile: joints are repaired with each move (tick). Names and lines of platforms, sidings and speed posts follow a move before the save.
 
 ## Starting ORE
 
@@ -1324,7 +1325,9 @@ signals, forests and sounds, and its places in the track and road databases.
 - **TDB nodes**: every section, junction, end node and track item on the moved pieces goes along. Node numbers, links and signal
   links stay, so nothing needs a rebuild. Track into the next tile has a gap until that tile is moved by the same offsets; the
   window names the tiles that wait.
-- **Repair joints between tiles...**: after the last tile. Where moved track meets a tile that was not moved, both sides get an
+- **Repair joints after each move** (tick, on): the moved tile's joints are repaired in the same Undo step: open ends where the
+  next tile has not been moved, linked again once it has.
+- **Repair joints between tiles...**: all of them at once, for when the tick is off: after the last tile. Where moved track meets a tile that was not moved, both sides get an
   open end; open ends of two tiles that meet are linked. It counts first and asks. One Undo step.
 - **Over the border**: at the next Ctrl+S, objects past the border of their tile go to the .w file of the tile they stand in, with
   their TDB and RDB entries (one Undo step of its own). They get a mark for the tile they started in: the last digit of

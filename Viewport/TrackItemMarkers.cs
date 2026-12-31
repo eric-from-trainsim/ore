@@ -44,6 +44,8 @@
 //   2026-12-23 11:59 UTC  RereadRouteFlags.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-29 19:07 UTC  Sound sources, sound regions and car spawners hidden with Hide object have no markers.
+//   2026-12-31 02:06 UTC  User: track items did not move with their tile. Names and platform / siding lines are drawn from ORE's working track database
+//                         too, not from the last saved one, so they go along with their markers before a save.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -274,39 +276,40 @@ namespace Orts.Viewer3D
                 if (Math.Abs(at.X - centreX) > RangeM || Math.Abs(at.Z - centreZ) > RangeM)
                     continue;
 
+                var place = now?.Pose ?? new ORE.TrackDb.TrackPose(item.TileX, item.TileZ, new Vector3(item.X, item.Y, item.Z), 0, 0, 0);
                 if (item is PlatformItem platform)
                 {
                     AddMarker(at, PlatformMarker, triangles);
-                    AddLabel(labels, labelMaterial, item, PlatformLabel(platform), PlatformText);
+                    AddLabel(labels, labelMaterial, place, PlatformLabel(platform), PlatformText);
                     if (platform.LinkedPlatformItemId > item.TrItemId)
-                        AddTrackLine(item, platform.LinkedPlatformItemId, PlatformLine, lines);
+                        AddTrackLine(item, platform.LinkedPlatformItemId, PlatformLine, lines, livePlace);
                 }
                 else if (item is SidingItem siding)
                 {
                     AddMarker(at, SidingLine, triangles);
-                    AddLabel(labels, labelMaterial, item, siding.ItemName, SidingText);
+                    AddLabel(labels, labelMaterial, place, siding.ItemName, SidingText);
                     if (siding.LinkedSidingId > item.TrItemId)
-                        AddTrackLine(item, siding.LinkedSidingId, SidingLine, lines);
+                        AddTrackLine(item, siding.LinkedSidingId, SidingLine, lines, livePlace);
                 }
                 else if (item is SpeedPostItem post)
                 {
                     AddMarker(at, SpeedPostMarker, triangles);
                     if (post.IsMilePost && post.SpeedInd != 0)
-                        AddLabel(labels, labelMaterial, item, post.SpeedInd.ToString("0.###", CultureInfo.InvariantCulture), MilePostText);
+                        AddLabel(labels, labelMaterial, place, post.SpeedInd.ToString("0.###", CultureInfo.InvariantCulture), MilePostText);
                     else if ((post.IsLimit || post.IsWarning) && post.SpeedInd != 0)
-                        AddLabel(labels, labelMaterial, item, post.SpeedInd.ToString("0", CultureInfo.InvariantCulture), SpeedText);
+                        AddLabel(labels, labelMaterial, place, post.SpeedInd.ToString("0", CultureInfo.InvariantCulture), SpeedText);
                 }
                 else if (item is LevelCrItem)
                     AddMarker(at, LevelCrossingMarker, triangles);
                 else if (item is HazzardItem)
                 {
                     AddMarker(at, HazardMarker, triangles);
-                    AddLabel(labels, labelMaterial, item, item.TrItemId.ToString(CultureInfo.InvariantCulture), HazardText);
+                    AddLabel(labels, labelMaterial, place, item.TrItemId.ToString(CultureInfo.InvariantCulture), HazardText);
                 }
                 else if (item is CrossoverItem)
                 {
                     AddMarker(at, CrossoverMarker, triangles);
-                    AddLabel(labels, labelMaterial, item, "TR:" + item.TrItemId.ToString(CultureInfo.InvariantCulture), CrossoverText);
+                    AddLabel(labels, labelMaterial, place, "TR:" + item.TrItemId.ToString(CultureInfo.InvariantCulture), CrossoverText);
                 }
             }
             if (Shows(Kind.Markers))
@@ -377,18 +380,26 @@ namespace Orts.Viewer3D
             }
         }
 
-        static void AddLabel(List<LabelPrimitive> labels, Label3DMaterial material, TrItem item, string text, Color color)
+        static void AddLabel(List<LabelPrimitive> labels, Label3DMaterial material, ORE.TrackDb.TrackPose place, string text, Color color)
         {
             if (material == null || string.IsNullOrEmpty(text))
                 return;
-            var position = new WorldPosition { TileX = item.TileX, TileZ = item.TileZ };
-            position.Location = new Vector3(item.X, item.Y, item.Z);
+            var position = new WorldPosition { TileX = place.TileX, TileZ = place.TileZ };
+            position.Location = place.P;
             labels.Add(new LabelPrimitive(material, color, Color.Black, LabelOffsetM) { Position = position, Text = text });
         }
 
         /// <summary>Line along the track between two linked items on the same vector node.</summary>
-        void AddTrackLine(TrItem first, uint otherId, Color color, List<(Vector3d, Vector3d, Color)> output)
+        void AddTrackLine(TrItem first, uint otherId, Color color, List<(Vector3d, Vector3d, Color)> output, Dictionary<uint, ORE.TrackDb.ItemFlag> live)
         {
+            if (live != null)
+            {
+                if (!live.TryGetValue(first.TrItemId, out var from) || !live.TryGetValue(otherId, out var to)) return;
+                var run = LiveItemFlags.Along((int)first.TrItemId, (int)otherId) ?? new List<ORE.TrackDb.TrackPose> { from.Pose, to.Pose };
+                Vector3d Spot(ORE.TrackDb.TrackPose p) => Raise(SignalPaths.World(p.TileX, p.TileZ, p.P.X, p.P.Y, p.P.Z), LineHeightM);
+                for (var i = 1; i < run.Count; i++) output.Add((Spot(run[i - 1]), Spot(run[i]), color));
+                return;
+            }
             var items = Viewer.Simulator.TDB.TrackDB.TrItemTable;
             if (otherId >= items.Length || items[otherId] == null)
                 return;

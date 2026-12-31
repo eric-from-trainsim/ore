@@ -8,6 +8,7 @@
 //                         ORE-route.ini; the list shows the tiles moved so far.
 //   2026-12-26 23:09 UTC  User: Finish shifting...; the tile line tells how many objects came from another tile.
 //   2026-12-27 21:01 UTC  User: Find shifted tiles, from the .w files and their backups, for a list that was lost.
+//   2026-12-31 02:07 UTC  User: joints are repaired right after Move tile, in the same Undo step (tick, on by default).
 
 using System;
 using System.Collections.Generic;
@@ -27,7 +28,7 @@ namespace ORE
         readonly Func<(int X, int Z)> TileHere;
         readonly Action<List<TdbRebuildResult>> ShowResults;
         readonly NumericUpDown TileX, TileZ;
-        readonly CheckBox Follow;
+        readonly CheckBox Follow, AutoRepair;
         readonly UnitBox East, North, Up;
         readonly ListView Moved;
         readonly Label Content, Status;
@@ -79,6 +80,12 @@ namespace ORE
             Follow.CheckedChanged += (s, e) => Look();
             TileX.ValueChanged += (s, e) => Count();
             TileZ.ValueChanged += (s, e) => Count();
+            AutoRepair = new CheckBox { Text = "Repair joints after each move", AutoSize = true, Checked = EditorSettings.Current.GetBool("tileShiftRepair", true) };
+            tips.SetToolTip(AutoRepair, "The moved tile's track gets open ends at tiles that lie apart now, and is linked where it meets the next tile again. Part of the move's Undo step");
+            AutoRepair.CheckedChanged += (s, e) =>
+            {
+                if (EditorSettings.Current.TrySetText("tileShiftRepair", AutoRepair.Checked ? "true" : "false", out _)) EditorSettings.Current.Save("tileShiftRepair");
+            };
             var offset = TileShiftStore.Offset;
             East = Metres(offset.X, 500); North = Metres(offset.Z, 500); Up = Metres(offset.Y, 200);
 
@@ -93,6 +100,7 @@ namespace ORE
             var days = new NumericUpDown { Minimum = 1, Maximum = 60, Value = 2, Width = 50 };
             tips.SetToolTip(days, "Only .w files saved in this many days are looked at");
             Controls.Add(Row(Text_("Tiles moved so far:"), Button_("Find shifted tiles", "For tiles that are missing below: compares the .w files with their backups and lists the tiles whose objects all moved by the same distance", () => Find((int)days.Value)), Text_("saved in the last"), days, Text_("days")));
+            Controls.Add(Row(AutoRepair));
             Controls.Add(Row(Button_("Move tile", "Move every object, track piece, road and sound of the tile, and its track database nodes and items (one Undo step)", MoveTile),
                 Button_("Repair joints between tiles...", "After the last tile: where a moved tile meets one that was not moved, give both tracks an open end; link open ends that meet", Repair),
                 Button_("Finish shifting...", "After the last tile and its save: take the marks off the objects that went to another tile, and empty the list below", Finish)));
@@ -180,13 +188,23 @@ namespace ORE
                 return;
             Keep();
             TileShiftReport report = null;
-            Guarded(() => report = Selection.ShiftTile(x, z, by));
+            List<TdbRebuildResult> repaired = null;
+            Guarded(() =>
+            {
+                report = Selection.ShiftTile(x, z, by);
+                if (AutoRepair.Checked && report.Problem == null) repaired = Selection.RepairAfterShift(x, z);
+            });
             if (report == null) return;
             if (report.Problem != null) { Status.Text = "Not moved: " + report.Problem; return; }
             var text = "Tile " + x + " " + z + " moved " + Say(by) + ": " + report.Objects + " objects, " + report.Sounds + " sounds, "
                 + report.Sections + " track sections, " + report.Nodes + " junctions and ends, " + report.Items + " track items.";
             if (report.Waiting.Count > 0)
-                text += " Track to tile " + string.Join(", ", report.Waiting.OrderBy(w => w.Key).Select(w => w.Key.X + " " + w.Key.Z + " (" + w.Value + ")")) + " has a gap until that tile is moved too.";
+                text += " Track to tile " + string.Join(", ", report.Waiting.OrderBy(w => w.Key).Select(w => w.Key.X + " " + w.Key.Z + " (" + w.Value + ")")) + (repaired != null ? " has open ends until that tile is moved too." : " has a gap until that tile is moved too.");
+            if (repaired != null)
+            {
+                var problems = repaired.Sum(r => r.Rows.Count(p => p.IsProblem));
+                text += " Joints repaired" + (problems > 0 ? "; " + problems + " remark(s), see the log" : "") + ".";
+            }
             if (report.Notes.Count > 0) text += " " + string.Join(" ", report.Notes);
             Status.Text = text;
         }

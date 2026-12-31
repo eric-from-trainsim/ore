@@ -10,6 +10,7 @@
 //   2026-12-26 23:09 UTC  User: a shift goes by the tile an object started in (TileMark), not by its .w file. SettleShifted, before a save: objects past
 //                         the border go to the tile they stand in, with their TDB / RDB entries. FinishShifting takes the marks off.
 
+//   2026-12-31 02:07 UTC  User: a move repairs the joints of its tile itself (RepairAfterShift), in the same undo step.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -169,6 +170,14 @@ namespace Orts.Viewer3D
             OreLog.Step(string.Format(System.Globalization.CultureInfo.InvariantCulture, "Tile shift {0} {1} by {2:0.###} east, {3:0.###} north, {4:0.###} up: {5} objects, {6} sounds, {7} sections, {8} nodes, {9} track items",
                 tileX, tileZ, by.X, by.Z, by.Y, objects.Count, sounds.Count, report.Sections, report.Nodes, report.Items));
             return report;
+        }
+
+        /// <summary>UI thread, right after ShiftTile: the joints of that tile are repaired, in the same undo step. Null = there were none.</summary>
+        public List<TdbRebuildResult> RepairAfterShift(int tileX, int tileZ)
+        {
+            var results = RepairBorderJoints((tileX, tileZ));
+            if (results != null) EditHistory.CombineLast(2, "shift of tile " + tileX + " " + tileZ);
+            return results;
         }
 
         /// <summary>UI thread, before a save: objects of shifted tiles that lie past the border of their .w file's tile go to the tile they
@@ -346,7 +355,8 @@ namespace Orts.Viewer3D
 
         /// <summary>UI thread: rebuild the nodes round every joint between tiles that needs it. Pieces that lie apart get open ends, ends
         /// that meet are linked. One undo step; null when nothing was to be done.</summary>
-        public List<TdbRebuildResult> RepairBorderJoints()
+        /// <param name="only">Only the joints of this tile (after its move); null = all.</param>
+        public List<TdbRebuildResult> RepairBorderJoints((int X, int Z)? only = null)
         {
             if (RouteAccess.ReadOnly || !TdbSession.Ready) return null;
             var results = new List<TdbRebuildResult>();
@@ -356,7 +366,8 @@ namespace Orts.Viewer3D
                 foreach (var (model, name) in new[] { (tdb, "Track database"), (rdb, "Road database") })
                 {
                     if (model == null) continue;
-                    var keys = new HashSet<PieceKey>(TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap, homeOf).SelectMany(j => new[] { j.A, j.B }));
+                    var keys = new HashSet<PieceKey>(TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap, homeOf)
+                        .Where(j => only == null || homeOf(j.A) == only || homeOf(j.B) == only).SelectMany(j => new[] { j.A, j.B }));
                     var layouts = new List<PieceLayout>();
                     foreach (var tile in keys.GroupBy(k => (k.TileX, k.TileZ)))
                     {
