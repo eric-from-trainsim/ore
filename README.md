@@ -1,8 +1,16 @@
-# ORE build 142
+# ORE build 143
 
-**ORE-142.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-143.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 141:
+New since build 142:
+- Edit window (F2) is as narrow as the Position window (F5). The values of moving tables, car spawners and forests are rows of the table; the table offsets are no longer shown and stay as they are.
+- Edit window (F2): Copy Pos, Copy Pos/Rot and Paste Pos/Rot.
+- The file name of track can be a shape in the route's SHAPES folder, typed or chosen with the button "...", also while the track is in the track database. ORE writes the path that Open Rails needs.
+- Plan view: a box (Shift) works over the whole route, the number of selected tiles stands on the map, and there is a button Select tiles with objects.
+- Lift and shift tile: signals, mileposts and platforms that pass a border go to the .w file of the next tile at the save. "Outside its tile" no longer comes up for them.
+- The user guide is still the one of build 140.
+
+New in build 142:
 - Tools > Lift and shift tile: several tiles at once. Select them in the plan view (Ctrl + click, or Shift and a box), then right-click > Lift and shift tiles. One Undo step, and the track between them stays joined.
 - A move repairs the joints with the tiles next to it by itself (tick in the window).
 - Train paths go along with a move (tick; on for several tiles). Bring paths along does it for tiles that were moved before.
@@ -47,6 +55,6 @@ New in build 136:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The source of build 142 is commit d9717f1 (branch claude/f2-static-detail-level); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The source of build 143 is commit 3dfd0b2 (branch claude/f2-static-detail-level); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
-SHA256 of ORE-140.zip: f4a41b17b4c66235bb6dabcc294cab925f44969175a638e42749acee5a0dda2e
+SHA256 of ORE-143.zip: 0e919088a018c6d21826467712bec2e9caa6b5d63baaf3653df41516af47a44d
