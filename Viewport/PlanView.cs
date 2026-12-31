@@ -37,8 +37,10 @@
 //   2026-12-29 14:46 UTC  User: OSM as a key below the topo maps: tick OSM map (planViewStreets). The topo maps have their own opacity and offset (button Topo map...).
 //   2026-12-30 04:51 UTC  User: tiles found by Tools > Tile cleanup are marked: too far from track, or near track and not in the quadtree.
 //   2026-12-30 05:31 UTC  Fixed (user): tiles whose empty .w file was removed by Tools > Tile cleanup stayed pale green until the route was opened again.
-//   2026-12-31 02:14 UTC  User: right-click > Lift and shift tiles, for the selected ones.
 //                         They have the cross of a removed tile until the save, also when they had no terrain.
+//   2026-12-31 02:14 UTC  User: right-click > Lift and shift tiles, for the selected ones.
+//   2026-12-31 04:19 UTC  Fixed (user: no sign of tiles being selected): a box over more than 5000 squares selected nothing. It now takes the route's own
+//                         tiles in it. The number of selected tiles stands on the map, and the menu beside them offers Lift and shift for them too.
 
 using System;
 using System.Collections.Generic;
@@ -90,12 +92,13 @@ namespace ORE
             var a = TileAt(new Point(Math.Min(boxFrom.Value.X, boxTo.X), Math.Max(boxFrom.Value.Y, boxTo.Y)));
             var b = TileAt(new Point(Math.Max(boxFrom.Value.X, boxTo.X), Math.Min(boxFrom.Value.Y, boxTo.Y)));
             var tiles = new List<(int X, int Z)>();
-            if ((long)(b.X - a.X + 1) * (b.Z - a.Z + 1) > MostTiles) return tiles;
+            // A large box: only the tiles the route has, not the empty squares between them.
+            if ((long)(b.X - a.X + 1) * (b.Z - a.Z + 1) > MostTiles) return worldTiles.Where(t => t.Item1 >= a.X && t.Item1 <= b.X && t.Item2 >= a.Z && t.Item2 <= b.Z).Select(t => (X: t.Item1, Z: t.Item2)).ToList();
             for (var x = a.X; x <= b.X; x++) for (var z = a.Z; z <= b.Z; z++) tiles.Add((x, z));
             return tiles;
         }
 
-        /// <summary>A box over more than this selects nothing: it was drawn on a map far too small to see tiles.</summary>
+        /// <summary>A box over more squares than this takes only the tiles that have a .w file.</summary>
         const int MostTiles = 5000;
         /// <summary>From here on a download asks first.</summary>
         const int ManyTiles = 50;
@@ -130,6 +133,16 @@ namespace ORE
                         g.FillRectangle(fill, a.X, a.Y, b.X - a.X, b.Y - a.Y);
                         g.DrawRectangle(pen, a.X, a.Y, b.X - a.X, b.Y - a.Y);
                     }
+            var all = marked.Count + box.Count(t => !marked.Contains(t));
+            if (all > 0)
+                using (var font = new Font("Segoe UI", 10f, FontStyle.Bold))
+                using (var back = new SolidBrush(Color.FromArgb(230, MarkColor)))
+                {
+                    var text = all + (all == 1 ? " tile" : " tiles") + (boxFrom != null ? "" : " selected");
+                    var size = g.MeasureString(text, font);
+                    g.FillRectangle(back, 6, 6, size.Width + 10, size.Height + 6);
+                    g.DrawString(text, font, Brushes.White, 11, 9);
+                }
             if (boxFrom == null) return;
             using (var pen = new Pen(Color.Black) { DashStyle = DashStyle.Dash })
                 g.DrawRectangle(pen, Math.Min(boxFrom.Value.X, boxTo.X), Math.Min(boxFrom.Value.Y, boxTo.Y), Math.Abs(boxTo.X - boxFrom.Value.X), Math.Abs(boxTo.Y - boxFrom.Value.Y));
@@ -175,6 +188,15 @@ namespace ORE
             }
             if (ShiftTiles != null)
             {
+                // Beside the selected tiles too: in a large selection it is easy to miss them.
+                if (!several && marked.Count > 0 && !marked.Contains((tx, tz)))
+                {
+                    var chosen = marked.OrderBy(t => t.X).ThenBy(t => t.Z).ToList();
+                    var them = new ToolStripMenuItem("Lift and shift the " + (chosen.Count == 1 ? "selected tile..." : chosen.Count + " selected tiles...")) { Enabled = !ORE.Formats.RouteAccess.ReadOnly };
+                    them.Click += (s, e) => ShiftTiles(chosen);
+                    menu.Items.Add(new ToolStripSeparator());
+                    menu.Items.Add(them);
+                }
                 var shift = new ToolStripMenuItem(several ? "Lift and shift " + tiles.Count + " tiles..." : "Lift and shift tile...")
                 {
                     ToolTipText = "Move their objects, track, roads and signals by the same distance, in one Undo step. Terrain stays", Enabled = !ORE.Formats.RouteAccess.ReadOnly,
@@ -483,7 +505,7 @@ namespace ORE
                 {
                     boxTo = e.Location;
                     var n = TilesInBox().Count;
-                    ShowMarked(n == 0 ? "Too many tiles: zoom in, or draw a smaller box" : n == 1 ? "1 tile" : n + " tiles");
+                    ShowMarked(n == 0 ? "No tiles of the route here" : n == 1 ? "1 tile" : n + " tiles");
                     return;
                 }
                 if (!dragging) return;

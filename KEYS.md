@@ -279,6 +279,7 @@ Change history:
 - 2026-12-31 02:07 UTC  Lift and shift tile: joints are repaired with each move (tick). Names and lines of platforms, sidings and speed posts follow a move before the save.
 - 2026-12-31 02:14 UTC  Plan view, right-click > Lift and shift tiles: the selected tiles are moved together, in one Undo step.
 - 2026-12-31 02:33 UTC  Lift and shift tile: Move train paths too (tick), Bring paths along.
+- 2026-12-31 04:19 UTC  Plan view: Shift + box works over the whole route, and the number of selected tiles stands on the map.
 
 ## Starting ORE
 
@@ -1018,7 +1019,8 @@ when a map is loading, when the server gives no answer (asked again after a minu
 
 **Several tiles at once**: hold **Shift** and draw a box, every tile it touches is selected; hold **Ctrl** and click to select or let go single tiles. Both add to
 what is selected. The selection stays while you drag, zoom or click the map. A right-click on a selected tile then acts on all of them, a right-click
-beside them on that tile only. **Esc** in the plan view, or right-click > Clear tile selection, lets them go. Clear imagery and Remove leave out tiles without
+beside them on that tile only (Lift and shift is there for the selected ones as well). The number of selected tiles stands at the top left of the map.
+A box over more than 5000 squares, such as the whole route, takes the tiles that have a .w file. **Esc** in the plan view, or right-click > Clear tile selection, lets them go. Clear imagery and Remove leave out tiles without
 terrain; a download of 50 tiles or more asks first.
 
 Right-click a tile. Each entry is switched on and off by clicking it; the tick shows what the tile has been asked for (a filled box: only some of the selected ones).
