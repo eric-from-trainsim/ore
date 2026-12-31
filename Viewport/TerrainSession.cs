@@ -31,6 +31,7 @@
 //   2026-12-29 14:26 UTC  Open takes over the route's choice of topo sheets (TopoMaps.Open).
 //   2026-12-29 18:18 UTC  User: PaintLine (the line tool); a line that is not painted yet counts as unsaved and is painted before the save.
 //   2026-12-30 04:48 UTC  An empty .w file waiting to be deleted stays when it has got objects.
+//   2026-12-31 14:11 UTC  User: the ballast depth may be negative (ground above the rail). FalloffOf, shared with the presets.
 
 using System;
 using System.Collections.Generic;
@@ -160,9 +161,7 @@ namespace ORE
             bool Use(string key) => changed == null || changed.Contains(key);
             if (Use("terrainBrushRadius")) Brush.Radius = Clamp(s.GetFloat("terrainBrushRadius", 20f), 1f, 500f);
             if (Use("terrainBrushIntensity")) Brush.Intensity = Clamp(s.GetFloat("terrainBrushIntensity", 0.5f), 0.01f, 50f);
-            var falloff = s.GetString("terrainBrushFalloff", "smooth");
-            if (Use("terrainBrushFalloff")) Brush.Falloff = string.Equals(falloff, "linear", StringComparison.OrdinalIgnoreCase) ? BrushFalloff.Linear
-                : string.Equals(falloff, "flat", StringComparison.OrdinalIgnoreCase) ? BrushFalloff.Flat : BrushFalloff.Smooth;
+            if (Use("terrainBrushFalloff")) Brush.Falloff = FalloffOf(s.GetString("terrainBrushFalloff", "smooth"));
             if (Use("terrainPaintBrush")) PaintBrush = string.Equals(s.GetString("terrainPaintBrush", "solid"), "airbrush", StringComparison.OrdinalIgnoreCase) ? PaintBrushType.Airbrush : PaintBrushType.Solid;
             if (Use("terrainPaintShape")) PaintShape = string.Equals(s.GetString("terrainPaintShape", "round"), "square", StringComparison.OrdinalIgnoreCase) ? PaintBrushShape.Square : PaintBrushShape.Round;
             if (Use("terrainTrackLock")) TrackLock = s.GetBool("terrainTrackLock", true);
@@ -171,13 +170,16 @@ namespace ORE
             if (Use("terrainCutSlope")) CutFill.CutSlope = Clamp(ParseFloat(s.GetString("terrainCutSlope", "1"), 1f), 0.25f, 2f);
             if (Use("terrainFillSlope")) CutFill.FillSlope = Clamp(ParseFloat(s.GetString("terrainFillSlope", "1.5"), 1.5f), 0.25f, 2f);
             if (Use("terrainReach")) CutFill.Reach = Clamp(s.GetFloat("terrainReach", 40f), 2f, 200f);
-            if (Use("terrainBallast")) CutFill.Ballast = Clamp(s.GetFloat("terrainBallast", 0.5f), 0f, 3f);
+            if (Use("terrainBallast")) CutFill.Ballast = Clamp(s.GetFloat("terrainBallast", 0.5f), -CutFillSettings.BallastLimit, CutFillSettings.BallastLimit);
             if (Use("terrainMaterialMapSize")) PmapSide = (int)ParseFloat(s.GetString("terrainMaterialMapSize", "4096"), 4096f);
             if (Use("terrainNewTileGrid")) NewTileGrid = ParseFloat(s.GetString("terrainNewTileGrid", "8"), 8f);
             if (Use("terrainSampleStep")) SampleStep = Clamp(s.GetFloat("terrainSampleStep", 0.1f), 0.01f, 10f);
         }
 
-        static float Clamp(float v, float lo, float hi) => Math.Max(lo, Math.Min(hi, v));
+        internal static BrushFalloff FalloffOf(string text) => string.Equals(text, "linear", StringComparison.OrdinalIgnoreCase) ? BrushFalloff.Linear
+            : string.Equals(text, "flat", StringComparison.OrdinalIgnoreCase) ? BrushFalloff.Flat : BrushFalloff.Smooth;
+
+        internal static float Clamp(float v, float lo, float hi) => Math.Max(lo, Math.Min(hi, v));
         static float ParseFloat(string text, float fallback) =>
             float.TryParse((text ?? "").Split(':')[0].Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : fallback;
 

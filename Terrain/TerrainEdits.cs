@@ -19,6 +19,7 @@
 //   2026-12-25 01:59 UTC  Painting over imagery without microtex uses the tile's detail texture again.
 //   2026-12-25 02:59 UTC  User: comments reworded (no code change).
 //   2026-12-26 03:32 UTC  User: water on or off for every patch of a tile (SetTileWater).
+//   2026-12-31 14:11 UTC  User: the ballast depth may be negative: the ground lies above the rail.
 
 using System;
 using System.Collections.Generic;
@@ -140,8 +141,10 @@ namespace ORE.Terrain
         public float FillSlope = 1.5f;
         /// <summary>Furthest distance from the centre line that is changed, metres.</summary>
         public float Reach = 40f;
-        /// <summary>Ballast depth: the formation sits this far below the rail top, metres.</summary>
+        /// <summary>Ballast depth: the formation sits this far below the rail top, metres; negative = above it.</summary>
         public float Ballast = 0.5f;
+        /// <summary>Largest ballast depth, below or above the rail, metres.</summary>
+        public const float BallastLimit = 3f;
         /// <summary>Only set the formation (terrain to track): no slopes.</summary>
         public bool FormationOnly;
     }

@@ -283,6 +283,7 @@ Change history:
 - 2026-12-31 04:22 UTC  Plan view: button Select tiles with objects.
 - 2026-12-31 04:34 UTC  Lift and shift tile: signals, mileposts and platforms past a border go to the next tile's .w file at the save too, no more Outside its tile rows for them.
 - 2026-12-31 04:50 UTC  F2: as narrow as the Position window (F5). Moving table, car spawner and forest values are rows of the property table; no table offset rows. Copy Pos, Copy Pos/Rot, Paste Pos/Rot. File name of track: a shape of the route too, also while in the TDB / RDB, and a button ... .
+- 2026-12-31 14:11 UTC  Terrain pane: **Preset 1** to **Preset 3** for cut and fill and for the brush (Ctrl + click saves). Ballast below rail takes negative values.
 
 ## Starting ORE
 
@@ -727,7 +728,10 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   it is below, out to the reach (40 m), in one undo step (Ctrl+Z), on every tile the slopes touch, also off the view.
   **Alt+Y** = terrain to track (only the formation). To look first: **Preview cut and fill** or **Preview terrain to track** on
   the Terrain pane, Height tab. Posts show the change: red = cut, green = fill, orange = slope steepened to meet the ground
-  at the reach (a hint for a bridge or wall); **Enter** applies, **Esc** drops the preview. The values are in the pane and Settings > Terrain. Also Tools > Cut and fill to track / Terrain to track.
+  at the reach (a hint for a bridge or wall); **Enter** applies, **Esc** drops the preview. The values are in the pane and Settings > Terrain. A
+  negative **Ballast below rail** puts the ground above the rail. **Preset 1** to **Preset 3** under the values: a click uses the preset,
+  **Ctrl + click** saves the values shown to it. The brush has three presets of its own (size, intensity, falloff). Their values and the
+  names on the buttons can be changed in Settings > Presets. Also Tools > Cut and fill to track / Terrain to track.
 - **Tools > Terrain grid > 8 / 4 / 2 / 1 m** resamples the tile under the pointer; the ground keeps its shape (finer
   grids: Open Rails only; MSTS reads 8 m tiles only).
 - **Tools > Create terrain tile** makes a tile where the tile under the pointer has none (heights blended from the

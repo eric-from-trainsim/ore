@@ -27,6 +27,8 @@
 //   2026-12-29 03:36 UTC  User: Materials has a tick for the eraser and a brush shape, round or square.
 //   2026-12-29 18:18 UTC  User: Materials has a choice for the stroke, freehand or a line between two clicks.
 //   2026-12-29 19:47 UTC  User: Materials has a button that captures the ground inside the brush as a material.
+//   2026-12-31 14:11 UTC  User: Ballast below rail takes negative values (ground above the rail). Preset 1 to 3 for cut and fill, and for the brush:
+//                         a click uses the preset, Ctrl + click saves the values shown to it (TerrainPresets).
 
 using System;
 using System.Collections.Generic;
@@ -54,6 +56,8 @@ namespace ORE
         readonly Label PickedLabel, StatusLabel;
         readonly TexturePreview PaintPreview, MaterialPreview;
         static string browseFolder;
+        /// <summary>Puts the names from the settings on the preset buttons.</summary>
+        Action namePresets;
         bool filling;
 
         static readonly string[] Slopes = { "0.25", "0.5", "0.75", "1", "1.25", "1.5", "1.75", "2" };
@@ -165,6 +169,34 @@ namespace ORE
             }
             FlowLayoutPanel Buttons(params Button[] buttons) { var f = new FlowLayoutPanel { AutoSize = true, WrapContents = true, MaximumSize = new Size(310, 0) }; f.Controls.AddRange(buttons); return f; }
 
+            // User: a click uses the preset, Ctrl + click saves the values shown to it.
+            FlowLayoutPanel Presets(Func<int, string> name, Func<string> current, Func<int, string> saved, Action<int> use, Action<int> save)
+            {
+                var buttons = new Button[TerrainPresets.Count];
+                var tip = new ToolTip { AutoPopDelay = 15000 };
+                for (var i = 0; i < buttons.Length; i++)
+                {
+                    var n = i + 1;
+                    var b = buttons[i] = new Button { Text = name(n), AutoSize = true, MaximumSize = new Size(300, Font.Height + 12), AutoEllipsis = true, UseMnemonic = false, Margin = new Padding(0, 2, 4, 2) };
+                    namePresets += () => b.Text = name(n);
+                    b.MouseEnter += (s, e) => tip.SetToolTip(b, Units.Say("Click: use " + saved(n) + ".") + "\nCtrl + click: save the values shown now to this preset.\nValues and names can be changed in Settings > Presets.");
+                    b.Click += (s, e) =>
+                    {
+                        try
+                        {
+                            var keep = (ModifierKeys & Keys.Control) != 0;
+                            if (keep) save(n);
+                            else { use(n); Reload(); }
+                            Status(name(n) + (keep ? " saved: " : " in use: ") + current() + ".");
+                        }
+                        catch (Exception ex) { Status(ex.Message); }
+                    };
+                }
+                var row = Buttons(buttons);
+                row.MinimumSize = new Size(245, 0);   // the three side by side, also where the rows above are narrower
+                return row;
+            }
+
             // Brush (all brush tools).
             var brush = Table("Brush", TerrainToolKind.Height, out BrushGroup);
             SizeBox = Len(1, 500, 1, 1, 20); SizeBox.ValueChanged += (s, e) => { if (!filling) TerrainSession.Brush.Radius = (float)SizeBox.Value; };
@@ -175,6 +207,7 @@ namespace ORE
             FalloffBox.Items.AddRange(new object[] { "Smooth", "Linear", "Flat" });
             FalloffBox.SelectedIndexChanged += (s, e) => { if (!filling) TerrainSession.Brush.Falloff = (BrushFalloff)FalloffBox.SelectedIndex; };
             Row(brush, "Falloff", FalloffBox);
+            Row(brush, null, Presets(TerrainPresets.BrushName, () => TerrainPresets.Describe(TerrainSession.Brush), n => TerrainPresets.Describe(TerrainPresets.Brush(n)), TerrainPresets.UseBrush, TerrainPresets.SaveBrush));
 
             var height = Table("Height", TerrainToolKind.Height, out _);
             ModeCombo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
@@ -307,14 +340,16 @@ namespace ORE
             Row(cut, "Fill slope (H:V)", FillBox);
             ReachBox = Len(2, 200, 1, 0, 40); ReachBox.ValueChanged += (s, e) => { if (!filling) TerrainSession.CutFill.Reach = (float)ReachBox.Value; };
             Row(cut, "Reach (m)", ReachBox);
-            BallastBox = Len(0, 3, 0.05m, 2, 0.5m); BallastBox.ValueChanged += (s, e) => { if (!filling) TerrainSession.CutFill.Ballast = (float)BallastBox.Value; };
+            BallastBox = Len(-(decimal)CutFillSettings.BallastLimit, (decimal)CutFillSettings.BallastLimit, 0.05m, 2, 0.5m); BallastBox.ValueChanged += (s, e) => { if (!filling) TerrainSession.CutFill.Ballast = (float)BallastBox.Value; };
+            new ToolTip().SetToolTip(BallastBox, "A negative value puts the ground above the rail.");
             Row(cut, "Ballast below rail (m)", BallastBox);
+            Row(cut, null, Presets(TerrainPresets.CutFillName, () => TerrainPresets.Describe(TerrainSession.CutFill), n => TerrainPresets.Describe(TerrainPresets.CutFill(n)), TerrainPresets.UseCutFill, TerrainPresets.SaveCutFill));
             Row(cut, null, Buttons(
                 Btn("Preview cut and fill", "Preview cut and fill for the selected track, buildings or platforms", () => Selection.PlanCutFillForSelection(false)),
                 Btn("Preview terrain to track", "Preview: only the ground right under the selected track or object", () => Selection.PlanCutFillForSelection(true)),
                 Btn("Apply", "Apply the preview (one undo step)", () => Selection.TerrainApply())));
 
-            StatusLabel = new Label { Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4, 2, 4, 0), AutoEllipsis = true, ForeColor = SystemColors.GrayText };
+            StatusLabel = new Label { UseMnemonic = false, Dock = DockStyle.Bottom, Height = 34, Padding = new Padding(4, 2, 4, 0), AutoEllipsis = true, ForeColor = SystemColors.GrayText };
             Controls.Add(StatusLabel);
             // A list with the keyboard takes letters as a search; the brush key must not choose another texture.
             foreach (var list in new[] { TextureList, MaterialList })
@@ -548,6 +583,7 @@ namespace ORE
             filling = true;
             try
             {
+                namePresets?.Invoke();
                 ModeBox.Checked = TerrainSession.Active;
                 var key = EditorKeys.BindingText("BrushToggle");
                 ModeBox.Text = TerrainSession.Active ? "BRUSH ON - clicks edit the terrain (" + key + " turns it off)" : "Brush off - press " + key + " or click here to use it";
