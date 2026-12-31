@@ -10,6 +10,7 @@
 //                         not move between tiles yet). The copied values also go to the Windows clipboard as text.
 //   2026-12-24 21:49 UTC  A pasted position in another tile takes the object there (TileMove.cs).
 //                         Each object is one ApplyEdit (undoable, saved by Ctrl+S).
+//   2026-12-31 04:47 UTC  PastePose for given objects (F2 > Paste Pos/Rot: the shown one).
 
 using System;
 using System.Collections.Generic;
@@ -57,14 +58,14 @@ namespace Orts.Viewer3D
             return string.Join("  ", parts);
         }
 
-        /// <summary>Paste the copied position / rotation onto the selected objects (UI thread). Returns (changed, skipped).</summary>
-        public (int Changed, int Skipped) PastePose()
+        /// <summary>Paste the copied position / rotation onto the selected objects, or the given ones (UI thread). Returns (changed, skipped).</summary>
+        public (int Changed, int Skipped) PastePose(IEnumerable<EditorObject> onto = null)
         {
             var clip = PoseClip;
             if (!clip.HasPosition && !clip.HasRotation) return (0, 0);
             List<EditorObject> targets;
             lock (Lock)
-                targets = Selected.ToList();
+                targets = (onto ?? Selected).ToList();
             int changed = 0, skipped = 0;
             foreach (var obj in targets)
             {

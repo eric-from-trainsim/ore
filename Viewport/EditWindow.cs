@@ -61,6 +61,9 @@
 //   2026-12-31 01:37 UTC  User: static flags and grade are rows of the property table, which is under the rotation now; the moving table rows are last.
 //                         Enter in the table applies.
 //                         User: Copy position and Copy position + rotation buttons (PoseClipboard.cs, as on the right-click menu).
+//   2026-12-31 04:47 UTC  User: as narrow as the Position window: moving table, car and forest values are rows of the property table, the table
+//                         offset rows are gone (the offsets come from the shape and stay as they are in turntables.dat). Copy Pos, Copy Pos/Rot,
+//                         Paste Pos/Rot. The "Applied" message stays. The file name of track can be a shape of the route (TrackShapeName.cs), in the TDB / RDB too; button ... .
 
 using System;
 using System.Collections.Generic;
@@ -81,18 +84,11 @@ namespace ORE
         readonly Label Header;
         readonly TableLayoutPanel EditPanel;
         readonly TextBox EditFileName, EditX, EditY, EditZ, EditHeading, EditPitch, EditRoll;
-        readonly TextBox EditCarFrequency, EditCarSpeed, EditCarList;
-        readonly TextBox EditTreeTexture, EditPopulation, EditScaleMin, EditScaleMax, EditAreaX, EditAreaZ, EditTreeWidth, EditTreeHeight;
-        readonly Label[] ForestLabels;
-        readonly Label CarLabel;
-        readonly Button ApplyButton, RevertButton, FromShapeButton, CopyPositionButton, CopyPoseButton;
+        readonly Button ApplyButton, RevertButton, FromShapeButton, CopyPositionButton, CopyPoseButton, PasteButton, BrowseButton;
         readonly Label EditStatus;
-        readonly ComboBox TableKind;
-        readonly TextBox EditTableAnimation, EditTableShape, EditTableSize, EditTableExtra, EditTableX, EditTableY, EditTableZ;
-        readonly Label[] TableLabels;
         int ShownTableVersion = -1;
         int ShownTdbVersion = -1;
-        static readonly string[] TableKindNames = { "(not a moving table)", "Turntable", "Transfer table" };
+        static readonly string[] TableKindNames = { "No", "Turntable", "Transfer table" };
         readonly Timer RefreshTimer;
         EditorObject EditTarget;
         string FilledHeading, FilledPitch, FilledRoll;
@@ -128,8 +124,7 @@ namespace ORE
 
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        TextBox[] Boxes => new[] { EditFileName, EditX, EditY, EditZ, EditHeading, EditPitch, EditRoll, EditCarFrequency, EditCarSpeed, EditCarList,
-            EditTreeTexture, EditPopulation, EditScaleMin, EditScaleMax, EditAreaX, EditAreaZ, EditTreeWidth, EditTreeHeight };
+        TextBox[] Boxes => new[] { EditFileName, EditX, EditY, EditZ, EditHeading, EditPitch, EditRoll };
 
         // P3: dynamic track sections.
         /// <summary>Dynamic track sections, one row each (user: editable per section in the Properties window).</summary>
@@ -142,7 +137,13 @@ namespace ORE
         readonly DataGridView FieldsGrid;
         /// <summary>The static flags and grade rows of the table (no FieldRow in their Tag), or null.</summary>
         DataGridViewRow FlagsRow, GradeRow;
-        readonly Label FieldsLabel;
+        /// <summary>Moving table rows (turntables.dat) of a track piece, or null.</summary>
+        DataGridViewRow TableKind, TableAnimation, TableShape, TableSize, TableExtra;
+        /// <summary>Not shown: from turntables.dat, or from the shape for a table that is not in it yet.</summary>
+        float TableX, TableY, TableZ;
+        string FilledTable;
+        /// <summary>Car spawner and forest rows, by their label in AddCarRows / AddForestRows.</summary>
+        readonly Dictionary<string, DataGridViewRow> ValueRows = new Dictionary<string, DataGridViewRow>();
         Dictionary<string, string> FieldTexts;
 
         public EditWindow(Viewer viewer, Form gameForm)
@@ -155,9 +156,9 @@ namespace ORE
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.Font;
-            Font = new Font("Segoe UI", 9f);
-            Size = new Size(460, 260);
-            MinimumSize = new Size(360, 200);
+            Font = new Font("Segoe UI", 8.25f);
+            Size = new Size(280, 460);
+            MinimumSize = new Size(240, 200);
             KeyPreview = true;
             KeyDown += (s, e) =>
             {
@@ -195,140 +196,100 @@ namespace ORE
                 }
             };
 
-            Header = new Label { Dock = DockStyle.Top, Height = 22, Padding = new Padding(4, 4, 4, 0), Font = new Font("Consolas", 9f), Text = "Nothing selected" };
+            Header = new Label { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(4, 4, 4, 0), Text = "Nothing selected" };
 
             EditFileName = EditBox();
             EditX = EditBox(); EditY = EditBox(); EditZ = EditBox();
             EditHeading = EditBox(); EditPitch = EditBox(); EditRoll = EditBox();
-            EditCarFrequency = EditBox(); EditCarSpeed = EditBox(); EditCarList = EditBox();
-            EditTreeTexture = EditBox(); EditPopulation = EditBox();
-            EditTableAnimation = EditBox(); EditTableShape = EditBox(); EditTableSize = EditBox(); EditTableExtra = EditBox();
-            EditTableX = EditBox(); EditTableY = EditBox(); EditTableZ = EditBox();
-            TableKind = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
-            TableKind.Items.AddRange(TableKindNames);
-            TableKind.SelectedIndexChanged += (s, e) => UpdateTableLabels();
-            EditScaleMin = EditBox(); EditScaleMax = EditBox();
-            EditAreaX = EditBox(); EditAreaZ = EditBox();
-            EditTreeWidth = EditBox(); EditTreeHeight = EditBox();
             var tips = new ToolTip();
-            tips.SetToolTip(EditTreeTexture, "Tree texture (.ace / .dds) in the route's TEXTURES folder (TreeTexture)");
-            tips.SetToolTip(EditPopulation, "Number of trees in the area (Population)");
-            tips.SetToolTip(EditScaleMin, "Smallest tree scale (ScaleRange first value)");
-            tips.SetToolTip(EditScaleMax, "Largest tree scale (ScaleRange second value)");
-            tips.SetToolTip(EditAreaX, "Forest area width in metres along its X axis (Area)");
-            tips.SetToolTip(EditAreaZ, "Forest area depth in metres along its Z axis (Area)");
-            tips.SetToolTip(EditTreeWidth, "Tree width in metres before scaling (TreeSize)");
-            tips.SetToolTip(EditTreeHeight, "Tree height in metres before scaling (TreeSize)");
-            tips.SetToolTip(TableKind, "Is this track piece a turntable or transfer table in openrails\\turntables.dat?");
-            tips.SetToolTip(EditTableAnimation, "Name of the animated matrix in the shape (Animation), e.g. BRIDGE or TRACKPIECE");
-            tips.SetToolTip(EditTableShape, "Track shape index in tsection.dat (TrackShapeIndex); new tables take the piece's own");
-            tips.SetToolTip(EditTableSize, "Turntable: Diameter (m). Transfer table: Length (m)");
-            tips.SetToolTip(EditTableExtra, "Turntable: MaxAngle in degrees (empty = none). Transfer table: VerticalTransfer true / false");
-            tips.SetToolTip(EditTableX, "Table centre offset from the shape origin, metres (XOffset)");
-            tips.SetToolTip(EditTableY, "Table centre offset from the shape origin, metres (YOffset)");
-            tips.SetToolTip(EditTableZ, "Table centre offset from the shape origin, metres (ZOffset)");
-            tips.SetToolTip(EditCarFrequency, "A new car every ... seconds (CarFrequency)");
-            tips.SetToolTip(EditCarSpeed, "Average car speed in metres per second (CarAvSpeed); km/h is shown on the left");
-            tips.SetToolTip(EditCarList, "Car list name from carspawn.dat / openrails\\carspawn.dat (ORTSListName); empty = default list");
             SectionsGrid = MakeSectionsGrid();
             SectionsLabel = new Label { Text = "Sections", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 0) };
             ProfileLabel = new Label { Text = "Track profile", AutoSize = true, Anchor = AnchorStyles.Left };
             EditProfile = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
             tips.SetToolTip(EditProfile, "Track profile used to draw this dynamic track (route TrackProfiles folder; ShapeTemplate in the .w)");
             SectionsNote = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Text = SectionsHelp() };
-            ApplyButton = new Button { Text = "Apply", AutoSize = true };
-            RevertButton = new Button { Text = "Revert to saved", AutoSize = true };
-            new ToolTip().SetToolTip(RevertButton, "Put the object back as it is in the .w file (Esc only resets the boxes). Undo brings the edit back.");
-            FromShapeButton = new Button { Text = "From shape", AutoSize = true };
-            new ToolTip().SetToolTip(FromShapeButton, "Fill the moving table rows from the track piece's shape: the animated part, its offsets, and the size from tsection.dat");
+            tips.SetToolTip(SectionsNote, "Type, then Length, or Angle and Radius (metres, degrees). A curve's Length changes its angle.\nThe new shape shows in the 3D view as you type (lime band); Apply makes the change.");
+            ApplyButton = new Button { Text = "Apply", AutoSize = true, Margin = new Padding(0, 2, 2, 0) };
+            RevertButton = new Button { Text = "Revert", AutoSize = true, Margin = new Padding(0, 2, 2, 0) };
+            new ToolTip().SetToolTip(RevertButton, "Revert to saved: put the object back as it is in the .w file (Esc only resets the boxes). Undo brings the edit back.");
+            FromShapeButton = new Button { Text = "From shape", AutoSize = true, Margin = new Padding(0, 2, 0, 0) };
+            new ToolTip().SetToolTip(FromShapeButton, "Fill the moving table rows from the track piece's shape: the animated part, its offset (not shown), and the size from tsection.dat");
             FromShapeButton.Click += (s, e) => FillTableFromShape();
             ApplyButton.Click += (s, e) => ApplyEdit();
             RevertButton.Click += (s, e) => Revert();
-            EditStatus = new Label { AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = Color.DarkRed, Padding = new Padding(0, 6, 0, 0) };
+            EditStatus = new Label { AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, ForeColor = Color.DarkRed, Padding = new Padding(0, 6, 0, 0) };
 
             EditPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, Padding = new Padding(4), AutoScroll = true };
             EditPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             for (var i = 0; i < 3; i++)
                 EditPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
-            EditRow(0, "File name", EditFileName, null, null, 3);
-            EditRow(1, "Position X Y Z (m)", EditX, EditY, EditZ, 1);
-            EditRow(2, "Heading Pitch Roll (°)", EditHeading, EditPitch, EditRoll, 1);
-            CopyPositionButton = new Button { Text = "Copy position", AutoSize = true };
-            CopyPoseButton = new Button { Text = "Copy position + rotation", AutoSize = true };
-            tips.SetToolTip(CopyPositionButton, "Copy the object's place (applied values). Right-click another object > Paste position/rotation puts it there; also on the Windows clipboard as text");
-            tips.SetToolTip(CopyPoseButton, "Copy the object's place and heading, pitch, roll (applied values). Right-click another object > Paste position/rotation puts them there; also on the Windows clipboard as text");
-            CopyPositionButton.Click += (s, e) => CopyPose(false);
-            CopyPoseButton.Click += (s, e) => CopyPose(true);
-            var copyButtons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0), WrapContents = false };
-            copyButtons.Controls.Add(CopyPositionButton);
-            copyButtons.Controls.Add(CopyPoseButton);
-            EditPanel.Controls.Add(copyButtons, 0, 3);
-            EditPanel.SetColumnSpan(copyButtons, 4); // from the left edge, so both fit a narrow pane
-            FieldsLabel = new Label { Text = "Properties", AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(3, 6, 3, 0) };
+            BrowseButton = new Button { Text = "...", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0), Visible = false };
+            tips.SetToolTip(BrowseButton, "Choose a shape from the route's SHAPES folder or from GLOBAL\\SHAPES");
+            BrowseButton.Click += (s, e) => BrowseTrackShape();
+            FileRow = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) };
+            FileRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            FileRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            FileRow.Controls.Add(EditFileName, 0, 0);
+            FileRow.Controls.Add(BrowseButton, 1, 0);
+            FileTip = tips;
+            EditRow(0, "File", FileRow, null, null, 3);
+            tips.SetToolTip(EditRow(1, "X Y Z", EditX, EditY, EditZ, 1), "Position in the tile, metres");
+            tips.SetToolTip(EditRow(2, "H P R", EditHeading, EditPitch, EditRoll, 1), "Heading (compass), pitch and roll, degrees");
+            Button Small(string text, string tip, Action click)
+            {
+                var b = new Button { Text = text, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0, 1, 2, 1) };
+                tips.SetToolTip(b, tip);
+                b.Click += (s, e) => click();
+                return b;
+            }
+            CopyPositionButton = Small("Copy Pos", "Copy the object's position (applied values), also to the Windows clipboard as text", () => CopyPose(false));
+            CopyPoseButton = Small("Copy Pos/Rot", "Copy the object's position and heading, pitch, roll (applied values), also to the Windows clipboard as text", () => CopyPose(true));
+            PasteButton = Small("Paste Pos/Rot", "Put this object at what was copied: the position, and the rotation when that was copied too. One Undo step", PastePose);
+            var copyButtons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0), Dock = DockStyle.Fill };
+            copyButtons.Controls.AddRange(new Control[] { CopyPositionButton, CopyPoseButton, PasteButton });
+            AddWide(copyButtons, 3);
             FieldsGrid = new FieldsTable(ApplyEdit)
             {
-                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, Dock = DockStyle.Fill,
+                AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false, RowHeadersVisible = false, Dock = DockStyle.Fill, Margin = new Padding(0, 2, 0, 2), ScrollBars = ScrollBars.None, RowTemplate = { Height = 21 },
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window, EditMode = DataGridViewEditMode.EditOnEnter,
             };
             FieldsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Property", ReadOnly = true, FillWeight = 55, SortMode = DataGridViewColumnSortMode.NotSortable });
             FieldsGrid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Value", FillWeight = 45, SortMode = DataGridViewColumnSortMode.NotSortable });
             FieldsGrid.DataError += (s, e) => e.ThrowException = false;
-            FieldsGrid.CellValueChanged += (s, e) => { if (e.RowIndex >= 0) FieldsGrid.Rows[e.RowIndex].Cells[1].Style.BackColor = Color.Empty; };
-            EditPanel.Controls.Add(FieldsLabel, 0, 4);
-            EditPanel.Controls.Add(FieldsGrid, 1, 4);
-            EditPanel.SetColumnSpan(FieldsGrid, 3);
-            CarLabel = new Label { Text = "Car every (s) / m/s / list", AutoSize = true, Anchor = AnchorStyles.Left };
-            EditPanel.Controls.Add(CarLabel, 0, 5);
-            EditPanel.Controls.Add(EditCarFrequency, 1, 5);
-            EditPanel.Controls.Add(EditCarSpeed, 2, 5);
-            EditPanel.Controls.Add(EditCarList, 3, 5);
-            EditCarSpeed.TextChanged += (s, e) => UpdateCarLabel();
-            ForestLabels = new[]
+            FieldsGrid.CellValueChanged += (s, e) =>
             {
-                new Label { Text = "Tree texture / population", AutoSize = true, Anchor = AnchorStyles.Left },
-                new Label { Text = "Scale range min max", AutoSize = true, Anchor = AnchorStyles.Left },
-                new Label { Text = "Area X Z (m)", AutoSize = true, Anchor = AnchorStyles.Left },
-                new Label { Text = "Tree size W H (m)", AutoSize = true, Anchor = AnchorStyles.Left },
+                if (e.RowIndex < 0 || e.ColumnIndex != 1) return;
+                var row = FieldsGrid.Rows[e.RowIndex];
+                row.Cells[1].Style.BackColor = Color.Empty;
+                if (row == TableKind) ShowTableRows();
+                else if (ValueRows.TryGetValue(CarSpeed, out var speed) && row == speed) UpdateCarLabel();
             };
-            for (var i = 0; i < ForestLabels.Length; i++)
-                EditPanel.Controls.Add(ForestLabels[i], 0, 6 + i);
-            EditPanel.Controls.Add(EditTreeTexture, 1, 6);
-            EditPanel.SetColumnSpan(EditTreeTexture, 2);
-            EditPanel.Controls.Add(EditPopulation, 3, 6);
-            EditPanel.Controls.Add(EditScaleMin, 1, 7);
-            EditPanel.Controls.Add(EditScaleMax, 2, 7);
-            EditPanel.Controls.Add(EditAreaX, 1, 8);
-            EditPanel.Controls.Add(EditAreaZ, 2, 8);
-            EditPanel.Controls.Add(EditTreeWidth, 1, 9);
-            EditPanel.Controls.Add(EditTreeHeight, 2, 9);
-            TableLabels = new[]
+            // The rows of a moving table come and go as soon as its kind is chosen.
+            FieldsGrid.CurrentCellDirtyStateChanged += (s, e) =>
             {
-                new Label { Text = "Moving table / animation / shape", AutoSize = true, Anchor = AnchorStyles.Left },
-                new Label { Text = "Diameter (m) / max angle (°)", AutoSize = true, Anchor = AnchorStyles.Left },
-                new Label { Text = "Table offset X Y Z (m)", AutoSize = true, Anchor = AnchorStyles.Left },
+                if (FieldsGrid.IsCurrentCellDirty && FieldsGrid.CurrentCell is DataGridViewComboBoxCell cell && cell.OwningRow == TableKind) FieldsGrid.CommitEdit(DataGridViewDataErrorContexts.Commit);
             };
-            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0), WrapContents = false };
-            buttons.Controls.Add(ApplyButton);
-            buttons.Controls.Add(RevertButton);
-            buttons.Controls.Add(FromShapeButton);
-            buttons.Controls.Add(EditStatus);
-            EditPanel.Controls.Add(SectionsLabel, 0, 10);
-            EditPanel.Controls.Add(SectionsGrid, 1, 10);
-            EditPanel.SetColumnSpan(SectionsGrid, 3);
-            EditPanel.Controls.Add(SectionsNote, 1, 11);
-            EditPanel.SetColumnSpan(SectionsNote, 3);
-            EditPanel.Controls.Add(ProfileLabel, 0, 12);
-            EditPanel.Controls.Add(EditProfile, 1, 12);
-            EditPanel.SetColumnSpan(EditProfile, 3);
-            AddTableRows(13);
-            EditPanel.Controls.Add(buttons, 1, 16);
-
-            EditPanel.SetColumnSpan(buttons, 3);
+            AddWide(FieldsGrid, 4);
+            AddWide(SectionsLabel, 5);
+            AddWide(SectionsGrid, 6);
+            AddWide(SectionsNote, 7);
+            EditRow(8, ProfileLabel, EditProfile, null, null, 3);
+            var buttons = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0), Dock = DockStyle.Fill };
+            buttons.Controls.AddRange(new Control[] { ApplyButton, RevertButton, FromShapeButton });
+            AddWide(buttons, 9);
+            AddWide(EditStatus, 10);
+            void Wrap()
+            {
+                Header.MaximumSize = new Size(Math.Max(100, ClientSize.Width), 0);
+                EditStatus.MaximumSize = SectionsNote.MaximumSize = new Size(Math.Max(100, EditPanel.ClientSize.Width - EditPanel.Padding.Horizontal - 6), 0);
+            }
+            EditPanel.ClientSizeChanged += (s, e) => Wrap();
 
             Controls.Add(EditPanel);
             Controls.Add(Header);
             SetEnabled(false);
-            ShowTableRows(false);
+            FromShapeButton.Visible = false;
+            Wrap();
 
             RefreshTimer = new Timer { Interval = 200 };
             RefreshTimer.Tick += (s, e) => RefreshFromSelection();
@@ -345,19 +306,62 @@ namespace ORE
             Viewer.Simulator.Confirmer?.Message(Orts.Simulation.ConfirmLevel.Information, "Copied " + text);
         }
 
-        /// <summary>The moving table rows (turntables.dat), from this row on.</summary>
-        void AddTableRows(int row)
+        /// <summary>Paste Pos/Rot: what was copied, onto the shown object.</summary>
+        void PastePose()
         {
-            for (var i = 0; i < TableLabels.Length; i++)
-                EditPanel.Controls.Add(TableLabels[i], 0, row + i);
-            EditPanel.Controls.Add(TableKind, 1, row);
-            EditPanel.Controls.Add(EditTableAnimation, 2, row);
-            EditPanel.Controls.Add(EditTableShape, 3, row);
-            EditPanel.Controls.Add(EditTableSize, 1, row + 1);
-            EditPanel.Controls.Add(EditTableExtra, 2, row + 1);
-            EditPanel.Controls.Add(EditTableX, 1, row + 2);
-            EditPanel.Controls.Add(EditTableY, 2, row + 2);
-            EditPanel.Controls.Add(EditTableZ, 3, row + 2);
+            var clip = ObjectSelection.PoseClip;
+            if (EditTarget == null || Viewer.EditorSelection == null) return;
+            if (!clip.HasPosition && !clip.HasRotation) { EditStatus.Text = "Nothing copied yet: Copy Pos or Copy Pos/Rot first"; return; }
+            var target = EditTarget;
+            var (changed, _) = Viewer.EditorSelection.PastePose(new[] { target });
+            var text = changed == 0 ? target.IsTrackLocked ? "Not pasted: in the TDB / RDB, so locked (Z takes it out to move it)" : "Not pasted: this object can't be moved there"
+                : clip.HasPosition && clip.HasRotation ? "Position and rotation pasted" : clip.HasPosition ? "Position pasted (no rotation was copied)" : "Rotation pasted (no position was copied)";
+            ShownVersion = -1;
+            RefreshFromSelection();
+            EditStatus.Text = text;
+        }
+
+        readonly TableLayoutPanel FileRow;
+        readonly ToolTip FileTip;
+
+        /// <summary>The button ... of track: a shape of the route, or one of GLOBAL\SHAPES.</summary>
+        void BrowseTrackShape()
+        {
+            var route = Viewer.Simulator.RoutePath;
+            using (var dialog = new OpenFileDialog
+            {
+                Title = "Track shape", Filter = "Shapes (*.s)|*.s", CheckFileExists = true, RestoreDirectory = true,
+                InitialDirectory = ORE.Formats.MstsReferenceStore.ShapesFolder(route) ?? ORE.Formats.MstsReferenceStore.GlobalShapesFolder(route) ?? "",
+            })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                var name = TrackShapeName.Resolve(dialog.FileName, route, out var problem);
+                if (name == null) { EditStatus.Text = problem; return; }
+                ShowFileName(name);
+                EditStatus.Text = "Apply to change the shape";
+            }
+        }
+
+        /// <summary>The file name with its end in view: a shape of the route starts with the way there.</summary>
+        void ShowFileName(string name)
+        {
+            EditFileName.Text = name;
+            EditFileName.Select(name.Length, 0);
+            FileTip.SetToolTip(EditFileName, name);
+        }
+
+        /// <summary>The typed file name as the .w file gets it; for track the way to a shape of the route is put in. False = no such name.</summary>
+        bool ReadFileName(EditorObject obj, out string name)
+        {
+            name = EditFileName.Text.Trim();
+            if (name == (obj.Source.FileName ?? "").Trim()) { name = obj.Source.FileName ?? ""; return true; }
+            string problem = null;
+            if (obj.Source is TrackObj) name = TrackShapeName.Resolve(name, Viewer.Simulator.RoutePath, out problem);
+            else if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) problem = "Fix the red boxes";
+            if (problem == null) return true;
+            EditFileName.BackColor = Color.MistyRose;
+            EditStatus.Text = problem;
+            return false;
         }
 
         /// <summary>The property table; Enter applies, as in the boxes.</summary>
@@ -443,11 +447,19 @@ namespace ORE
             lock (selection.Lock)
                 focus = selection.Focus;
             Fill(focus);
+            // The scroll bar of a longer object before this one goes.
+            if (EditPanel.VerticalScroll.Visible || EditPanel.HorizontalScroll.Visible)
+            {
+                var at = EditPanel.AutoScrollPosition;
+                EditPanel.AutoScroll = false;
+                EditPanel.AutoScroll = true;
+                EditPanel.AutoScrollPosition = new Point(-at.X, -at.Y);
+            }
         }
 
         TextBox EditBox()
         {
-            var box = new TextBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 9f) };
+            var box = new TextBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 8.25f), Margin = new Padding(0, 1, 2, 1) };
             box.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Enter)
@@ -465,15 +477,29 @@ namespace ORE
             return box;
         }
 
-        void EditRow(int row, string label, Control a, Control b, Control c, int spanA)
+        Label EditRow(int row, string label, Control a, Control b, Control c, int spanA) =>
+            EditRow(row, new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, a, b, c, spanA);
+
+        Label EditRow(int row, Label label, Control a, Control b, Control c, int spanA)
         {
-            EditPanel.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left }, 0, row);
-            EditPanel.Controls.Add(a, 1, row);
+            label.Margin = new Padding(0, 3, 2, 0);
+            EditPanel.Controls.Add(label, 0, row);
+            var column = 1;
+            foreach (var box in new[] { a, b, c })
+            {
+                if (box == null) continue;
+                box.Margin = new Padding(0, 1, 2, 1);
+                EditPanel.Controls.Add(box, column++, row);
+            }
             EditPanel.SetColumnSpan(a, spanA);
-            if (b != null)
-                EditPanel.Controls.Add(b, 2, row);
-            if (c != null)
-                EditPanel.Controls.Add(c, 3, row);
+            return label;
+        }
+
+        /// <summary>A control over the whole width.</summary>
+        void AddWide(Control control, int row)
+        {
+            EditPanel.Controls.Add(control, 0, row);
+            EditPanel.SetColumnSpan(control, 4);
         }
 
         void SetEnabled(bool enabled)
@@ -497,174 +523,187 @@ namespace ORE
                 Height = needed;
         }
 
-        TextBox[] TableBoxes => new[] { EditTableAnimation, EditTableShape, EditTableSize, EditTableExtra, EditTableX, EditTableY, EditTableZ };
+        // ---------------------------------------------------------------- moving table rows (turntables.dat)
 
-        void ShowTableRows(bool show)
+        DataGridViewRow[] TableRows => new[] { TableAnimation, TableShape, TableSize, TableExtra };
+        int KindIndex => TableKind == null ? 0 : Math.Max(0, Array.IndexOf(TableKindNames, CellText(TableKind)));
+        string TableText() => KindIndex == 0 ? "" : KindIndex + "|" + string.Join("|", TableRows.Select(CellText)) + string.Format(Inv, "|{0:R}|{1:R}|{2:R}", TableX, TableY, TableZ);
+
+        /// <summary>The rows and their labels follow the chosen kind: a piece that is no moving table has the first row only.</summary>
+        void ShowTableRows()
         {
-            foreach (var label in TableLabels)
-                label.Visible = show;
-            TableKind.Visible = show;
-            FromShapeButton.Visible = show;
-            foreach (var box in TableBoxes)
-                box.Visible = show;
-            if (show)
-                GrowToFit();
+            var kind = KindIndex;
+            foreach (var row in TableRows) if (row != null) row.Visible = kind > 0;
+            TableSize.Cells[0].Value = kind == 2 ? "Length (m)" : "Diameter (m)";
+            TableExtra.Cells[0].Value = kind == 2 ? "Vertical (true/false)" : "Max angle (°)";
+            FitGrid();
         }
 
-        /// <summary>Labels and boxes follow the chosen kind.</summary>
-        void UpdateTableLabels()
-        {
-            var kind = TableKind.SelectedIndex;
-            TableLabels[1].Text = kind == 2 ? "Length (m) / vertical (true/false)" : "Diameter (m) / max angle (°)";
-            foreach (var box in TableBoxes)
-                box.Enabled = kind > 0;
-        }
+        void FitGrid() => FieldsGrid.Height = FieldsGrid.ColumnHeadersHeight + FieldsGrid.Rows.Cast<DataGridViewRow>().Where(r => r.Visible).Sum(r => r.Height) + 4;
 
-        /// <summary>Track object: fill the moving table rows from turntables.dat (as edited).</summary>
-        void FillTable(EditorObject obj, TrackObj track)
+        /// <summary>Track object: the moving table rows from turntables.dat (as edited), last in the table.</summary>
+        void AddTableRows(EditorObject obj, TrackObj track)
         {
-            ShowTableRows(true);
             var values = TurntableEdits.Find(obj.WorldFileName, (int)track.UID);
-            if (values == null)
+            var fromShape = values == null ? TurntableEdits.FromShape(obj.ShapePath, track.SectionIdx, out _) : null;
+            var free = !obj.IsTrackLocked;
+            DataGridViewRow Add(string label, string help)
+            {
+                var row = AddValueRow(label, "", help + (free ? ". Can be changed while the track is in the TDB (Z)" : ""), false);
+                row.Cells[1].ReadOnly = free;
+                if (free) row.Cells[1].Style.ForeColor = SystemColors.GrayText;
+                return row;
+            }
+            var kindRow = Add("Moving table", "Is this track piece a turntable or transfer table in openrails\\turntables.dat?");
+            var combo = new DataGridViewComboBoxCell { FlatStyle = FlatStyle.Flat, DisplayStyleForCurrentCellOnly = free };
+            combo.Items.AddRange(TableKindNames);
+            var help2 = kindRow.Cells[1].ToolTipText;
+            kindRow.Cells[1] = combo;
+            combo.ToolTipText = help2;
+            combo.Value = TableKindNames[values == null ? 0 : values.Kind == TurntableEdits.TransferKind ? 2 : 1];
+            combo.ReadOnly = free;
+            TableAnimation = Add("Animation", "Name of the animated matrix in the shape (Animation), e.g. BRIDGE or TRACKPIECE");
+            TableShape = Add("Shape index", "Track shape index in tsection.dat (TrackShapeIndex); new tables take the piece's own");
+            TableSize = Add("Diameter (m)", "Turntable: Diameter (m). Transfer table: Length (m)");
+            TableExtra = Add("Max angle (°)", "Turntable: MaxAngle in degrees (empty = none). Transfer table: VerticalTransfer true / false");
+            TableKind = kindRow;
+            TableX = TableY = TableZ = 0;
+            TableShape.Cells[1].Value = track.SectionIdx.ToString(Inv);
+            if (values != null)
+            {
+                TableAnimation.Cells[1].Value = values.Animation;
+                TableShape.Cells[1].Value = values.TrackShapeIndex.ToString(Inv);
+                TableSize.Cells[1].Value = values.Size.ToString("0.#####", Inv);
+                TableExtra.Cells[1].Value = values.Kind == TurntableEdits.TransferKind ? (values.VerticalTransfer ? "true" : "false")
+                    : values.MaxAngle.HasValue ? values.MaxAngle.Value.ToString("0.#####", Inv) : "";
+                TableX = values.XOffset; TableY = values.YOffset; TableZ = values.ZOffset;
+            }
+            else if (fromShape != null)
             {
                 // Not in turntables.dat yet: take what the shape says, so choosing the kind and Apply adds it.
-                TableKind.SelectedIndex = 0;
-                EditTableAnimation.Text = "";
-                EditTableShape.Text = track.SectionIdx.ToString(Inv);
-                EditTableSize.Text = EditTableExtra.Text = "";
-                EditTableX.Text = EditTableY.Text = EditTableZ.Text = "0";
-                var fromShape = TurntableEdits.FromShape(obj.ShapePath, track.SectionIdx, out var note);
-                if (fromShape != null)
-                {
-                    ShowShapeValues(fromShape);
-                    EditStatus.Text = "Shape has a " + (fromShape.Kind == TurntableEdits.TransferKind ? "moving" : "rotating") + " part \"" + fromShape.Animation
-                        + "\": choose " + (fromShape.Kind == TurntableEdits.TransferKind ? "Transfer table" : "Turntable") + " and Apply to add it to turntables.dat";
-                }
+                ShowShapeValues(fromShape);
+                if (!free) EditStatus.Text = "Shape has a " + (fromShape.Kind == TurntableEdits.TransferKind ? "moving" : "rotating") + " part \"" + fromShape.Animation
+                    + "\": choose " + (fromShape.Kind == TurntableEdits.TransferKind ? "Transfer table" : "Turntable") + " at Moving table and Apply to add it to turntables.dat";
             }
-            else
-            {
-                TableKind.SelectedIndex = values.Kind == TurntableEdits.TransferKind ? 2 : 1;
-                EditTableAnimation.Text = values.Animation;
-                EditTableShape.Text = values.TrackShapeIndex.ToString(Inv);
-                EditTableSize.Text = values.Size.ToString("0.#####", Inv);
-                EditTableExtra.Text = values.Kind == TurntableEdits.TransferKind ? (values.VerticalTransfer ? "true" : "false")
-                    : values.MaxAngle.HasValue ? values.MaxAngle.Value.ToString("0.#####", Inv) : "";
-                EditTableX.Text = values.XOffset.ToString("0.#####", Inv);
-                EditTableY.Text = values.YOffset.ToString("0.#####", Inv);
-                EditTableZ.Text = values.ZOffset.ToString("0.#####", Inv);
-            }
-            UpdateTableLabels();
-            TableKind.Enabled = true;
-            ApplyButton.Enabled = RevertButton.Enabled = true;
-            foreach (var box in TableBoxes)
-                box.BackColor = SystemColors.Window;
+            ShowTableRows();
+            FilledTable = TableText();
+            FromShapeButton.Visible = !free && (values != null || fromShape != null);
+            if (!free) ApplyButton.Enabled = RevertButton.Enabled = true;
         }
 
-        /// <summary>Put shape-derived values in the table boxes (the kind combo is left to the user).</summary>
+        /// <summary>Put shape-derived values in the table rows (the kind is left to the user).</summary>
         void ShowShapeValues(TurntableEdits.TableValues v)
         {
-            EditTableAnimation.Text = v.Animation;
-            EditTableShape.Text = v.TrackShapeIndex.ToString(Inv);
+            TableAnimation.Cells[1].Value = v.Animation;
+            TableShape.Cells[1].Value = v.TrackShapeIndex.ToString(Inv);
             if (v.Size > 0)
-                EditTableSize.Text = v.Size.ToString("0.#####", Inv);
-            EditTableX.Text = v.XOffset.ToString("0.#####", Inv);
+                TableSize.Cells[1].Value = v.Size.ToString("0.#####", Inv);
+            TableX = v.XOffset;
             // YOffset is usually not in the shape: keep what is there unless the shape gives one.
-            if (v.YOffset != 0 || EditTableY.Text.Trim().Length == 0)
-                EditTableY.Text = v.YOffset.ToString("0.#####", Inv);
-            EditTableZ.Text = v.ZOffset.ToString("0.#####", Inv);
+            if (v.YOffset != 0) TableY = v.YOffset;
+            TableZ = v.ZOffset;
         }
 
         /// <summary>"From shape": fill the table rows from the track piece's shape again (Apply keeps them).</summary>
         void FillTableFromShape()
         {
             var obj = EditTarget;
-            if (obj?.Source is TrackObj track)
+            if (!(obj?.Source is TrackObj track) || TableKind == null) return;
+            FieldsGrid.EndEdit();
+            var values = TurntableEdits.FromShape(obj.ShapePath, track.SectionIdx, out var note);
+            if (values == null)
             {
-                var values = TurntableEdits.FromShape(obj.ShapePath, track.SectionIdx, out var note);
-                if (values == null)
-                {
-                    EditStatus.Text = "From shape: " + note;
-                    return;
-                }
-                if (TableKind.SelectedIndex == 0)
-                    TableKind.SelectedIndex = values.Kind == TurntableEdits.TransferKind ? 2 : 1;
-                ShowShapeValues(values);
-                EditStatus.Text = "Filled from the shape - Apply to keep";
+                EditStatus.Text = "From shape: " + note;
+                return;
             }
+            if (KindIndex == 0)
+                TableKind.Cells[1].Value = TableKindNames[values.Kind == TurntableEdits.TransferKind ? 2 : 1];
+            ShowShapeValues(values);
+            EditStatus.Text = string.Format(Inv, "Filled from the shape, offset {0:0.###} {1:0.###} {2:0.###} - Apply to keep", TableX, TableY, TableZ);
+        }
+
+        /// <summary>The moving table rows as values (null = no moving table). False = a wrong value, in red.</summary>
+        bool ReadTable(out TurntableEdits.TableValues values)
+        {
+            values = null;
+            if (KindIndex == 0) return true;
+            values = new TurntableEdits.TableValues { Kind = KindIndex == 2 ? TurntableEdits.TransferKind : TurntableEdits.TurntableKind, XOffset = TableX, YOffset = TableY, ZOffset = TableZ };
+            var ok = ReadCell(TableSize, out values.Size, true);
+            if (!int.TryParse(CellText(TableShape), NumberStyles.Integer, Inv, out values.TrackShapeIndex) || values.TrackShapeIndex < 0) ok = Red(TableShape);
+            values.Animation = CellText(TableAnimation).Trim('"');
+            if (values.Animation.Length == 0 || values.Animation.IndexOfAny(new[] { '"', '(', ')' }) >= 0) ok = Red(TableAnimation);
+            var extra = CellText(TableExtra);
+            if (values.Kind == TurntableEdits.TransferKind)
+            {
+                if (extra.Length == 0 || extra.Equals("false", StringComparison.OrdinalIgnoreCase) || extra == "0")
+                    values.VerticalTransfer = false;
+                else if (extra.Equals("true", StringComparison.OrdinalIgnoreCase) || extra == "1")
+                    values.VerticalTransfer = true;
+                else ok = Red(TableExtra);
+            }
+            else if (extra.Length > 0)
+            {
+                if (ReadCell(TableExtra, out var max)) values.MaxAngle = max;
+                else ok = false;
+            }
+            if (!ok) EditStatus.Text = "Fix the red boxes";
+            return ok;
         }
 
         /// <summary>Apply the moving table rows to turntables.dat (written by File > Save).</summary>
-        void ApplyTableEdit(EditorObject obj, TrackObj track)
+        void ApplyTable(EditorObject obj, TrackObj track, TurntableEdits.TableValues values)
         {
-            foreach (var box in TableBoxes)
-                box.BackColor = SystemColors.Window;
-            TurntableEdits.TableValues values = null;
-            if (TableKind.SelectedIndex > 0)
-            {
-                values = new TurntableEdits.TableValues { Kind = TableKind.SelectedIndex == 2 ? TurntableEdits.TransferKind : TurntableEdits.TurntableKind };
-                var ok = ReadFloat(EditTableSize, out values.Size) & ReadFloat(EditTableX, out values.XOffset)
-                    & ReadFloat(EditTableY, out values.YOffset) & ReadFloat(EditTableZ, out values.ZOffset);
-                if (ok && values.Size <= 0) { EditTableSize.BackColor = Color.MistyRose; ok = false; }
-                if (!int.TryParse(EditTableShape.Text.Trim(), NumberStyles.Integer, Inv, out values.TrackShapeIndex) || values.TrackShapeIndex < 0)
-                {
-                    EditTableShape.BackColor = Color.MistyRose;
-                    ok = false;
-                }
-                values.Animation = EditTableAnimation.Text.Trim().Trim('"');
-                if (values.Animation.Length == 0 || values.Animation.IndexOfAny(new[] { '"', '(', ')' }) >= 0)
-                {
-                    EditTableAnimation.BackColor = Color.MistyRose;
-                    ok = false;
-                }
-                var extra = EditTableExtra.Text.Trim();
-                if (values.Kind == TurntableEdits.TransferKind)
-                {
-                    if (extra.Length == 0 || extra.Equals("false", StringComparison.OrdinalIgnoreCase) || extra == "0")
-                        values.VerticalTransfer = false;
-                    else if (extra.Equals("true", StringComparison.OrdinalIgnoreCase) || extra == "1")
-                        values.VerticalTransfer = true;
-                    else { EditTableExtra.BackColor = Color.MistyRose; ok = false; }
-                }
-                else if (extra.Length > 0)
-                {
-                    if (ReadFloat(EditTableExtra, out var max))
-                        values.MaxAngle = max;
-                    else
-                        ok = false;
-                }
-                if (!ok)
-                {
-                    EditStatus.Text = "Fix the red boxes";
-                    return;
-                }
-            }
             var description = (values == null ? "remove moving table " : "change moving table ") + track.UID + " (turntables.dat)";
             var error = TurntableEdits.Set(obj.WorldFileName, (int)track.UID, values, description);
             Fill(obj);
             EditStatus.Text = error != null ? "Not applied: " + error : "Applied - Ctrl+S writes turntables.dat; File > Reopen shows it in 3D";
         }
 
-        void ShowCarRow(bool show)
+        static bool Red(DataGridViewRow row) { row.Cells[1].Style.BackColor = Color.MistyRose; return false; }
+
+        /// <summary>A number of the table; red when it is none, or not above 0 where it has to be.</summary>
+        static bool ReadCell(DataGridViewRow row, out float value, bool aboveZero = false)
         {
-            CarLabel.Visible = EditCarFrequency.Visible = EditCarSpeed.Visible = EditCarList.Visible = show;
+            var text = CellText(row);
+            var ok = (float.TryParse(text, NumberStyles.Float, Inv, out value) || float.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value))
+                && !float.IsNaN(value) && !float.IsInfinity(value) && (!aboveZero || value > 0);
+            return ok || Red(row);
         }
 
-        void ShowForestRows(bool show)
+        // ---------------------------------------------------------------- car spawner and forest rows
+
+        const string CarEvery = "Car every (s)", CarSpeed = "Car speed (m/s)", CarList = "Car list";
+        const string TreeTexture = "Tree texture", TreeCount = "Trees (population)", ScaleMin = "Tree scale min", ScaleMax = "Tree scale max",
+            AreaX = "Area X (m)", AreaZ = "Area Z (m)", TreeWidth = "Tree width (m)", TreeHeight = "Tree height (m)";
+
+        void AddCarRows(CarSpawnerObj spawner, bool locked)
         {
-            foreach (var label in ForestLabels)
-                label.Visible = show;
-            EditTreeTexture.Visible = EditPopulation.Visible = EditScaleMin.Visible = EditScaleMax.Visible = show;
-            EditAreaX.Visible = EditAreaZ.Visible = EditTreeWidth.Visible = EditTreeHeight.Visible = show;
-            if (show)
-                GrowToFit();
+            void Add(string label, string value, string help) => ValueRows[label] = AddValueRow(label, value, help, locked);
+            Add(CarEvery, spawner.CarFrequency.ToString("0.###", Inv), "A new car every ... seconds (CarFrequency)");
+            Add(CarSpeed, spawner.CarAvSpeed.ToString("0.###", Inv), "Average car speed in metres per second (CarAvSpeed)");
+            Add(CarList, spawner.ListName ?? "", "Car list name from carspawn.dat / openrails\\carspawn.dat (ORTSListName); empty = default list");
+            UpdateCarLabel();
+        }
+
+        void AddForestRows(ForestObj forest, bool locked)
+        {
+            void Add(string label, string value, string help) => ValueRows[label] = AddValueRow(label, value, help, locked);
+            var f = ForestValues.Read(forest);
+            string N(float v) => v.ToString("0.###", Inv);
+            Add(TreeTexture, f.TreeTexture ?? "", "Tree texture (.ace / .dds) in the route's TEXTURES folder (TreeTexture)");
+            Add(TreeCount, f.Population.ToString(Inv), "Number of trees in the area (Population)");
+            Add(ScaleMin, N(f.ScaleMin), "Smallest tree scale (ScaleRange first value)");
+            Add(ScaleMax, N(f.ScaleMax), "Largest tree scale (ScaleRange second value)");
+            Add(AreaX, N(f.AreaX), "Forest area width in metres along its X axis (Area)");
+            Add(AreaZ, N(f.AreaZ), "Forest area depth in metres along its Z axis (Area)");
+            Add(TreeWidth, N(f.TreeWidth), "Tree width in metres before scaling (TreeSize)");
+            Add(TreeHeight, N(f.TreeHeight), "Tree height in metres before scaling (TreeSize)");
         }
 
         void UpdateCarLabel()
         {
-            var text = EditCarSpeed.Text.Trim();
-            CarLabel.Text = float.TryParse(text, NumberStyles.Float, Inv, out var speed)
-                ? string.Format(Inv, "Car every (s) / m/s ({0:0} km/h) / list", speed * 3.6f)
-                : "Car every (s) / m/s / list";
+            var row = ValueRows[CarSpeed];
+            row.Cells[0].Value = float.TryParse(CellText(row), NumberStyles.Float, Inv, out var speed) ? string.Format(Inv, "Car m/s ({0:0} km/h)", speed * 3.6f) : CarSpeed;
         }
 
         static string HeaderText(EditorObject obj)
@@ -689,18 +728,23 @@ namespace ORE
                 Header.Text = "Nothing selected - left click an object, or right-click > Properties";
                 foreach (var box in Boxes)
                     box.Text = "";
-                ShowCarRow(false);
-                ShowForestRows(false);
-                ShowTableRows(false);
+                BrowseButton.Visible = false;
+                FillTrackRows(null);
                 FillFields(null);
                 SetEnabled(false);
-                CopyPositionButton.Enabled = CopyPoseButton.Enabled = false;
+                CopyPositionButton.Enabled = CopyPoseButton.Enabled = PasteButton.Enabled = false;
                 return;
             }
             Header.Text = HeaderText(obj);
             var soundSource = obj.Source is SoundSourceObj;
             SetEnabled(!obj.IsTrackLocked || soundSource);
             CopyPositionButton.Enabled = CopyPoseButton.Enabled = true; // locked track too
+            PasteButton.Enabled = !obj.IsTrackLocked && !obj.IsSound;
+            // The databases don't hold the shape's file name. The shape of a dynamic switch is made for it.
+            var shapeFree = obj.Source is TrackObj && !ORE.Formats.RouteAccess.ReadOnly && !TdbSession.IsSwitchPart(new ORE.TrackDb.PieceKey(obj.TileX, obj.TileZ, (int)obj.Source.UID)); // EXPERIMENTAL-SPIKESWITCH
+            BrowseButton.Visible = shapeFree;
+            if (obj.Source is TrackObj) EditFileName.Enabled = shapeFree;
+            if (shapeFree) ApplyButton.Enabled = true;
             if (soundSource)
             {
                 // Sound sources have a position and .sms files only.
@@ -711,11 +755,11 @@ namespace ORE
                 EditStatus.Text = "In the RDB, so locked (Z takes it out to move it). Del deletes the road and its line in the RDB";
             else if (obj.IsTrackLocked)
                 EditStatus.Text = obj.Source is SoundRegionObj ? "Sound regions can't be changed yet (they need track database changes)"
-                    : obj.Source is TrackObj ? "In the TDB, so locked: only the moving table rows and StaticDetailLevel can be changed (Z takes it out to move it)"
+                    : obj.Source is TrackObj ? "In the TDB, so locked: file name, StaticDetailLevel and moving table can be changed (Z takes it out to move it)"
                     : "In the TDB, so locked: only StaticDetailLevel can be changed (Z takes it out to move it)";
             else if (obj.Source is TrackObj || obj.Source is DyntrackObj)
-                EditStatus.Text = "Out of the TDB: position and rotation can be changed (moving table rows apply while it is in the TDB)";
-            EditFileName.Text = w.FileName ?? "";
+                EditStatus.Text = "Out of the TDB: position and rotation can be changed";
+            ShowFileName(w.FileName ?? "");
             EditX.Text = Exact(w.Position.X);
             EditY.Text = Exact(w.Position.Y);
             EditZ.Text = Exact(w.Position.Z);
@@ -723,44 +767,8 @@ namespace ORE
             EditHeading.Text = FilledHeading = hpr.X.ToString("0.###", Inv);
             EditPitch.Text = FilledPitch = hpr.Y.ToString("0.###", Inv);
             EditRoll.Text = FilledRoll = hpr.Z.ToString("0.###", Inv);
-            if (w is CarSpawnerObj spawner)
-            {
-                ShowCarRow(true);
-                EditCarFrequency.Text = spawner.CarFrequency.ToString("0.###", Inv);
-                EditCarSpeed.Text = spawner.CarAvSpeed.ToString("0.###", Inv);
-                EditCarList.Text = spawner.ListName ?? "";
-                UpdateCarLabel();
-            }
-            else
-            {
-                ShowCarRow(false);
-                EditCarFrequency.Text = EditCarSpeed.Text = EditCarList.Text = "";
-            }
-            if (w is ForestObj forest)
-            {
-                ShowForestRows(true);
-                var f = ForestValues.Read(forest);
-                EditTreeTexture.Text = f.TreeTexture ?? "";
-                EditPopulation.Text = f.Population.ToString(Inv);
-                EditScaleMin.Text = f.ScaleMin.ToString("0.###", Inv);
-                EditScaleMax.Text = f.ScaleMax.ToString("0.###", Inv);
-                EditAreaX.Text = f.AreaX.ToString("0.###", Inv);
-                EditAreaZ.Text = f.AreaZ.ToString("0.###", Inv);
-                EditTreeWidth.Text = f.TreeWidth.ToString("0.###", Inv);
-                EditTreeHeight.Text = f.TreeHeight.ToString("0.###", Inv);
-            }
-            else
-            {
-                ShowForestRows(false);
-                foreach (var box in new[] { EditTreeTexture, EditPopulation, EditScaleMin, EditScaleMax, EditAreaX, EditAreaZ, EditTreeWidth, EditTreeHeight })
-                    box.Text = "";
-            }
             foreach (var box in Boxes)
                 box.BackColor = SystemColors.Window;
-            if (w is TrackObj track)
-                FillTable(obj, track);
-            else
-                ShowTableRows(false);
             FillTrackRows(obj);
             FillFields(obj);
         }
@@ -811,20 +819,25 @@ namespace ORE
             {
                 Dock = DockStyle.Fill,
                 Height = 150,
+                RowTemplate = { Height = 21 },
                 AllowUserToResizeRows = false,
-                RowHeadersWidth = 30,
+                RowHeadersWidth = 26,
+                Margin = new Padding(0),
                 AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
                 SelectionMode = DataGridViewSelectionMode.CellSelect,
                 EditMode = DataGridViewEditMode.EditOnEnter,
                 BackgroundColor = SystemColors.Window,
                 ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
             };
-            var type = new DataGridViewComboBoxColumn { HeaderText = "Type", FlatStyle = FlatStyle.Flat, DisplayStyleForCurrentCellOnly = true };
+            var type = new DataGridViewComboBoxColumn { HeaderText = "Type", FillWeight = 135, FlatStyle = FlatStyle.Flat, DisplayStyleForCurrentCellOnly = true };
             type.Items.AddRange("Straight", "Curve");
             grid.Columns.Add(type);
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Length (m)" });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Angle (deg, + right)" });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Radius (m)" });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Length", ToolTipText = "Metres" });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Angle °", ToolTipText = "Degrees, + = to the right" });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "Radius", ToolTipText = "Metres" });
+            void Fit() => grid.Height = grid.ColumnHeadersHeight + Math.Min(6, Math.Max(2, grid.Rows.Count)) * grid.RowTemplate.Height + 4;
+            grid.RowsAdded += (s, e) => Fit();
+            grid.RowsRemoved += (s, e) => Fit();
             grid.DefaultValuesNeeded += (s, e) =>
             {
                 e.Row.Cells[ColType].Value = "Straight";
@@ -868,9 +881,7 @@ namespace ORE
         static string SectionsHelp()
         {
             var limit = ORE.PlaceTool.ApplySectionLimit();
-            return "Type, then Length, or Angle and Radius. A curve's Length changes its angle. "
-                + (limit > 0 ? "Up to " + limit + " rows" : "Any number of rows (no limit set)")
-                + "; select a row + Del removes it. The new shape shows in the 3D view as you type (lime band); Apply makes the change.";
+            return (limit > 0 ? "Up to " + limit + " rows" : "Any number of rows") + "; Del removes one. More: hold the pointer here.";
         }
 
         static void RowNumbers(DataGridView grid)
@@ -1073,6 +1084,9 @@ namespace ORE
             FieldsGrid.Rows.Clear();
             FieldTexts = null;
             FlagsRow = GradeRow = null;
+            TableKind = TableAnimation = TableShape = TableSize = TableExtra = null;
+            ValueRows.Clear();
+            FromShapeButton.Visible = false;
             var w = obj?.Source;
             if (w != null && !obj.Deleted && !obj.IsSound)
             {
@@ -1084,6 +1098,8 @@ namespace ORE
                     GradeRow = AddValueRow("Grade (" + ORE.GradeUnits.Label + ")", FilledGrade,
                         "Grade of the track (first section), in the unit chosen in Settings > Track, or typed as 1 in 80 (-1 in 80 = down, level); Apply sets the pitch", obj.IsTrackLocked);
                 }
+                if (w is CarSpawnerObj spawner) AddCarRows(spawner, obj.IsTrackLocked);
+                if (w is ForestObj forest) AddForestRows(forest, obj.IsTrackLocked);
             }
             if (w != null && !obj.Deleted && !obj.IsSound)
             {
@@ -1116,12 +1132,13 @@ namespace ORE
                     }
                 }
             }
+            if (w is TrackObj track && !obj.Deleted) AddTableRows(obj, track);
             var any = FieldsGrid.Rows.Count > 0;
-            FieldsLabel.Visible = FieldsGrid.Visible = any;
+            FieldsGrid.Visible = any;
             if (any) ApplyButton.Enabled = true; // locked track has this table only
-            if (any) FieldsGrid.Height = FieldsGrid.ColumnHeadersHeight + FieldsGrid.Rows.Cast<DataGridViewRow>().Sum(r => r.Height) + 4;
+            if (any) FitGrid();
             if (any) GrowToFit();
-            var again = current == null ? null : FieldsGrid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => current.Equals(r.Cells[0].Value));
+            var again = current == null ? null : FieldsGrid.Rows.Cast<DataGridViewRow>().FirstOrDefault(r => r.Visible && current.Equals(r.Cells[0].Value));
             if (again != null) FieldsGrid.CurrentCell = again.Cells[1];
         }
 
@@ -1145,7 +1162,7 @@ namespace ORE
             var texts = new Dictionary<string, string>(FieldTexts ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
             foreach (DataGridViewRow gridRow in FieldsGrid.Rows)
             {
-                if (gridRow.Tag == null) continue; // static flags, grade
+                if (gridRow.Tag == null) continue; // static flags, grade, moving table, cars, forest
                 var (row, before) = ((FieldRow, string))gridRow.Tag;
                 var now = CellText(gridRow);
                 if (now == before) continue;
@@ -1236,20 +1253,32 @@ namespace ORE
             return false;
         }
 
-        /// <summary>The property table of track in the TDB / RDB (StaticDetailLevel, which the databases do not hold). False = a wrong value.</summary>
+        /// <summary>The file name and property table of track in the TDB / RDB (the shape and StaticDetailLevel, which the databases do not hold). False = a wrong value.</summary>
         bool ApplyLockedFields(EditorObject obj, out bool changed)
         {
             changed = false;
             var flags = obj.Source.StaticFlags;
-            if (!ReadFields(obj.Source, ref flags, out var fields)) return false;
-            if (fields == null) return true;
+            if (!ReadFileName(obj, out var fileName) || !ReadFields(obj.Source, ref flags, out var fields)) return false;
+            if (fields == null && fileName == (obj.Source.FileName ?? "")) return true;
             changed = true;
-            Viewer.EditorSelection.ApplyFields(obj, fields);
+            Viewer.EditorSelection.ApplyFields(obj, fields, fileName);
+            ShowFileName(fileName);
             EditStatus.Text = "Applied - Ctrl+S saves";
             return true;
         }
 
+        /// <summary>Apply, and show the object as it is now; the message about it stays.</summary>
         void ApplyEdit()
+        {
+            var before = (WorldEdits.Version, WorldSoundEdits.Version, TurntableEdits.Version, Viewer.EditorSelection?.Version);
+            ApplyNow();
+            if (before == (WorldEdits.Version, WorldSoundEdits.Version, TurntableEdits.Version, Viewer.EditorSelection?.Version)) return;
+            var text = EditStatus.Text;
+            RefreshFromSelection();
+            EditStatus.Text = text;
+        }
+
+        void ApplyNow()
         {
             var obj = EditTarget;
             var selection = Viewer.EditorSelection;
@@ -1262,10 +1291,12 @@ namespace ORE
             }
             if (obj.Source is TrackObj track && obj.IsTrackLocked)
             {
-                // In the TDB: only the moving table rows and StaticDetailLevel can change.
-                if (!ApplyLockedFields(obj, out var changed)) return;
-                if (!changed || TableKind.SelectedIndex > 0 || TurntableEdits.Find(obj.WorldFileName, (int)track.UID) != null)
-                    ApplyTableEdit(obj, track);
+                // In the TDB: only the shape, StaticDetailLevel and the moving table rows can change.
+                FieldsGrid.EndEdit();
+                if (!ReadTable(out var table)) return;
+                var tableChanged = TableKind != null && TableText() != FilledTable;
+                if (!ApplyLockedFields(obj, out _)) return;
+                if (tableChanged) ApplyTable(obj, track, table);
                 return;
             }
             if (obj.IsTrackLocked)
@@ -1318,40 +1349,19 @@ namespace ORE
             (float, float, string)? carSpawner = null;
             if (obj.Source is CarSpawnerObj)
             {
-                var carOk = ReadFloat(EditCarFrequency, out var frequency) & ReadFloat(EditCarSpeed, out var speed);
-                if (carOk && frequency <= 0) { EditCarFrequency.BackColor = Color.MistyRose; carOk = false; }
-                if (carOk && speed <= 0) { EditCarSpeed.BackColor = Color.MistyRose; carOk = false; }
-                ok &= carOk;
-                carSpawner = (frequency, speed, EditCarList.Text.Trim());
+                ok &= ReadCell(ValueRows[CarEvery], out var frequency, true) & ReadCell(ValueRows[CarSpeed], out var speed, true);
+                carSpawner = (frequency, speed, CellText(ValueRows[CarList]));
             }
             ForestValues forestValues = null;
             if (obj.Source is ForestObj)
             {
-                var forestOk = ReadFloat(EditScaleMin, out var scaleMin) & ReadFloat(EditScaleMax, out var scaleMax)
-                    & ReadFloat(EditAreaX, out var areaX) & ReadFloat(EditAreaZ, out var areaZ)
-                    & ReadFloat(EditTreeWidth, out var treeWidth) & ReadFloat(EditTreeHeight, out var treeHeight);
-                if (!int.TryParse(EditPopulation.Text.Trim(), NumberStyles.Integer, Inv, out var population) || population < 0)
-                {
-                    EditPopulation.BackColor = Color.MistyRose;
-                    forestOk = false;
-                }
-                foreach (var (box, value) in new[] { (EditScaleMin, scaleMin), (EditScaleMax, scaleMax), (EditAreaX, areaX), (EditAreaZ, areaZ), (EditTreeWidth, treeWidth), (EditTreeHeight, treeHeight) })
-                    if (forestOk && value <= 0)
-                    {
-                        box.BackColor = Color.MistyRose;
-                        forestOk = false;
-                    }
-                if (forestOk && scaleMin > scaleMax)
-                {
-                    EditScaleMax.BackColor = Color.MistyRose;
-                    forestOk = false;
-                }
-                var texture = EditTreeTexture.Text.Trim().Trim('"');
-                if ((texture.Length == 0 && ((ForestObj)obj.Source).TreeTexture != null) || texture.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-                {
-                    EditTreeTexture.BackColor = Color.MistyRose;
-                    forestOk = false;
-                }
+                var forestOk = ReadCell(ValueRows[ScaleMin], out var scaleMin, true) & ReadCell(ValueRows[ScaleMax], out var scaleMax, true)
+                    & ReadCell(ValueRows[AreaX], out var areaX, true) & ReadCell(ValueRows[AreaZ], out var areaZ, true)
+                    & ReadCell(ValueRows[TreeWidth], out var treeWidth, true) & ReadCell(ValueRows[TreeHeight], out var treeHeight, true);
+                if (!int.TryParse(CellText(ValueRows[TreeCount]), NumberStyles.Integer, Inv, out var population) || population < 0) forestOk = Red(ValueRows[TreeCount]);
+                if (forestOk && scaleMin > scaleMax) forestOk = Red(ValueRows[ScaleMax]);
+                var texture = CellText(ValueRows[TreeTexture]).Trim('"');
+                if ((texture.Length == 0 && ((ForestObj)obj.Source).TreeTexture != null) || texture.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) forestOk = Red(ValueRows[TreeTexture]);
                 ok &= forestOk;
                 forestValues = new ForestValues
                 {
@@ -1359,17 +1369,12 @@ namespace ORE
                     AreaX = areaX, AreaZ = areaZ, TreeWidth = treeWidth, TreeHeight = treeHeight,
                 };
             }
-            var fileName = EditFileName.Text.Trim();
-            if (fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            {
-                EditFileName.BackColor = Color.MistyRose;
-                ok = false;
-            }
             if (!ok)
             {
                 EditStatus.Text = "Fix the red boxes";
                 return;
             }
+            if (!ReadFileName(obj, out var fileName)) return;
             if (!ReadFields(obj.Source, ref flags, out var otherFields)) return;
             // Only touch the rotation when one of its boxes was changed (keeps an untouched Matrix3x3 as it is).
             var rotationChanged = EditHeading.Text.Trim() != FilledHeading || EditPitch.Text.Trim() != FilledPitch || EditRoll.Text.Trim() != FilledRoll;

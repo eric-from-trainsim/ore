@@ -1547,7 +1547,7 @@ namespace Orts.Viewer3D.Processes
             LibraryHost = new ORE.EditorLayout.DockHost(ToolPane, "Tools", "Library", 0, "dockSide") { DefaultFloatSize = new System.Drawing.Size(500, 700) };
             LibraryHost.VisibleChanged += visible => ToolPane.PaneShown(visible);
             PlacementPanel.SetHost(LibraryHost);
-            EditWindow.MakePane(2, "propertiesDockSide");
+            EditWindow.MakePane(2, "propertiesDockSide").DefaultFloatSize = new System.Drawing.Size(PositionWindow.PreferredSize.Width + 24, 560); // user: as narrow as the Position window
             PositionWindow.MakePane(3, "positionDockSide", GameForm).ShowSaved();
             ORE.SpikeTool.LoadDefaults();
             SpikePanel = new ORE.SpikePanel(Viewer.EditorSelection);

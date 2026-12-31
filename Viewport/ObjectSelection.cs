@@ -1319,15 +1319,16 @@ namespace Orts.Viewer3D
                 w.StaticDetailLevel = Math.Min(level, WorldFileCleaner.TopLevel);
         }
 
-        /// <summary>Change only the other .w fields (WorldFields) of an object, on the UI thread. Nothing moves, so track in the TDB / RDB may too.</summary>
-        public void ApplyFields(EditorObject obj, Dictionary<string, string> fields)
+        /// <summary>Change only the other .w fields (WorldFields) and the shape's file name of an object (null = as it is), on the UI thread. Nothing moves, so track in the TDB / RDB may too.</summary>
+        public void ApplyFields(EditorObject obj, Dictionary<string, string> fields, string fileName = null)
         {
             if (obj?.Source == null || obj.IsSound || obj.Deleted) return;
             ObjectState before, after;
             lock (Lock)
             {
                 before = ObjectState.Capture(obj.Source);
-                SetFields(obj.Source, fields);
+                if (fields != null) SetFields(obj.Source, fields);
+                if (fileName != null) obj.Source.FileName = fileName;
                 after = ObjectState.Capture(obj.Source);
                 if (after.SameAs(before)) return;
                 Commit(obj, before);

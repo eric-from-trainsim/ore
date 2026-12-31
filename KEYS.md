@@ -282,6 +282,7 @@ Change history:
 - 2026-12-31 04:19 UTC  Plan view: Shift + box works over the whole route, and the number of selected tiles stands on the map.
 - 2026-12-31 04:22 UTC  Plan view: button Select tiles with objects.
 - 2026-12-31 04:34 UTC  Lift and shift tile: signals, mileposts and platforms past a border go to the next tile's .w file at the save too, no more Outside its tile rows for them.
+- 2026-12-31 04:50 UTC  F2: as narrow as the Position window (F5). Moving table, car spawner and forest values are rows of the property table; no table offset rows. Copy Pos, Copy Pos/Rot, Paste Pos/Rot. File name of track: a shape of the route too, also while in the TDB / RDB, and a button ... .
 
 ## Starting ORE
 
@@ -1516,25 +1517,29 @@ items / active minutes (0 = off).
   back in the planned Object panel; until then use the Edit window (F2, or right-click > Properties).
 - **Edit (F2)** (also right-click > Properties, Edit > Properties...): change File name, Position X Y Z (metres in
   the tile), Heading (compass degrees, clockwise from north) / Pitch / Roll, or the property table (Static flags...), then press Enter
-  or Apply; the 3D view updates. Esc puts the boxes back; **Revert to saved** puts the object back as it is in the
-  .w file (Undo brings the edit back). **Copy position** and **Copy position + rotation** copy the object's applied values, for
+  or Apply; the 3D view updates. Esc puts the boxes back; **Revert** puts the object back as it is in the
+  .w file (Undo brings the edit back). **Copy Pos** and **Copy Pos/Rot** copy the object's applied values; **Paste Pos/Rot** puts the shown object there (not track in the TDB), as does
   Paste position / rotation on another object's right-click menu. Edited objects show * in the lists. Undoable;
-  saved with File > Save (Ctrl+S). Track pieces (TrackObj, dynamic track) are read-only.
-  Car spawners get an extra row: Frequency (seconds between cars), Average speed (m/s, km/h shown beside it) and
+  saved with File > Save (Ctrl+S). Track in the TDB / RDB can't be moved here (Z takes it out).
+  Car spawners have three more rows in the table: Car every (seconds), Car speed (m/s, km/h shown beside it) and
   Car list (ORTSListName in carspawn.dat; empty = the default list).
-  Forests get four extra rows: Tree texture (route TEXTURES folder) and Population (number of trees), Scale range
-  min/max, Area X/Z (metres) and Tree size W/H (metres). All values must be above 0 and min <= max. Applied, undone
+  Forests have eight: Tree texture (route TEXTURES folder), Trees (Population), Tree scale min / max, Area X / Z (metres) and
+  Tree width / height (metres). All values must be above 0 and min <= max. Applied, undone
   and saved like the other values; the 3D view and the forest's selection box update after Apply.
-  Track pieces get three moving-table rows (openrails\turntables.dat): **Moving table** (not a moving table /
-  Turntable / Transfer table), **Animation** (matrix name in the shape, e.g. BRIDGE), **TrackShapeIndex** (a new
+  **File name of track**: type a shape's name, or choose it with **...**; also for track in the TDB / RDB. It is looked up in the route's
+  SHAPES folder first, then in GLOBAL\SHAPES. Open Rails looks for track shapes in GLOBAL\SHAPES only, so one of the route is
+  written with the way there: `../../ROUTES/<route folder>/SHAPES/name.s`. A name in neither folder is refused.
+  Track pieces have moving-table rows in the table (openrails\turntables.dat), changed while the piece is in the TDB: **Moving table**
+  (No / Turntable / Transfer table) and, when it is one, **Animation** (matrix name in the shape, e.g. BRIDGE), **Shape index** (a new
   table takes the piece's own), **Diameter** and **Max angle** (degrees, empty = none) for a turntable or **Length**
-  and **Vertical** (true/false) for a transfer table, and **Offset X Y Z** (metres). Apply changes only that table's
-  lines; a new table is added at the end and the count on the first line goes up by one; choosing "not a moving
-  table" removes it and the count goes down. Undoable; Ctrl+S writes the file (with a .bak). **Revert to saved**
+  and **Vertical** (true/false) for a transfer table. The offsets are not shown: Apply keeps those in the file, and a new table gets
+  them from the shape. Apply changes only that table's
+  lines; a new table is added at the end and the count on the first line goes up by one; choosing No
+  removes it and the count goes down. Undoable; Ctrl+S writes the file (with a .bak). **Revert**
   puts turntables.dat back as saved. The 3D view uses the new values after File > Reopen.
   A piece not yet in the file is filled from its shape: the animated part (rotating = turntable, moving = transfer
-  table) gives Animation and the X Y Z offsets, tsection.dat gives the diameter / length; choose the kind and Apply.
-  **From shape** fills the rows from the shape again. The header shows
+  table) gives Animation and the offsets, tsection.dat gives the diameter / length; choose the kind and Apply.
+  **From shape** (shown when the shape has such a part) fills the rows and the offsets from the shape again. The header shows
   "Animated=True" when Open Rails found the table's animation in the shape (False with the reason otherwise).
 - **Placing a forest**: the entries of the route's forests.dat are in the object list, class **(forest)**, with a picture of the tree. Choose one:
   the **Forest** tab of the Placement pane comes up with **Width**, **Depth** and **Trees** (first values: Settings > Placement). Place (P) and
