@@ -9,6 +9,7 @@
 //                         EditorReload (loader thread: drop and reload edited tiles so the terrain follows the brush).
 //   2026-12-27 14:02 UTC  EditorTileFiles: the live copy of a tile is never read while it is being written.
 //   2026-12-30 04:49 UTC  EditorReload: of many edited tiles (Tile cleanup) only those in memory or near the camera are read.
+//   2026-12-31 21:14 UTC  User: the ground is redrawn late. EditorHeights: a tile takes edited heights from memory, no file in between.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013 by the Open Rails project.
 // 
@@ -433,8 +434,51 @@ namespace Orts.Viewer3D
             }
         }
 
+        /// <summary>ORE editor: heights as edited, which replace those of the file. Written by the updater thread.</summary>
+        internal sealed class LiveHeights
+        {
+            public ushort[] Raw;
+            public int Count;
+            public float Floor, Scale;
+        }
+
+        volatile LiveHeights Live;
+
+        /// <summary>ORE editor, updater thread: takes over these heights. changed gets each row (z) and patch column in which samples differ, and
+        /// whether the first two and the last sample of that stretch are among them. False when the grid is another one.</summary>
+        internal bool EditorHeights(ushort[] raw, int count, float floor, float scale, Action<int, int, bool, bool> changed)
+        {
+            if (!Loaded || count != SampleCount || raw.Length != count * count) return false;
+            var live = Live;
+            if (live == null)
+            {
+                live = new LiveHeights { Raw = new ushort[count * count], Count = count, Floor = Floor, Scale = Resolution };
+                for (int z = 0, i = 0; z < count; z++) for (var x = 0; x < count; x++) live.Raw[i++] = (ushort)YFile.GetElevation(x, z);
+            }
+            var all = live.Floor != floor || live.Scale != scale;
+            var next = all ? new LiveHeights { Raw = new ushort[raw.Length], Count = count, Floor = floor, Scale = scale } : live;
+            var n = count / PatchCount;
+            for (var z = 0; z < count; z++)
+            {
+                var from = raw.AsSpan(z * count, count);
+                var to = live.Raw.AsSpan(z * count, count);
+                if (!all && from.SequenceEqual(to)) continue;
+                for (var p = 0; p < PatchCount; p++)
+                {
+                    var a = from.Slice(p * n, n); var b = to.Slice(p * n, n);
+                    if (all) changed(z, p, true, true);
+                    else if (!a.SequenceEqual(b)) changed(z, p, !a.Slice(0, Math.Min(2, n)).SequenceEqual(b.Slice(0, Math.Min(2, n))), a[n - 1] != b[n - 1]);
+                }
+                from.CopyTo(next.Raw.AsSpan(z * count, count));
+            }
+            Live = next;
+            return true;
+        }
+
         internal float GetElevation(int ux, int uz)
         {
+            var live = Live;
+            if (live != null) return live.Raw[uz * live.Count + ux] * live.Scale + live.Floor;
             return (float)YFile.GetElevation(ux, uz) * Resolution + Floor;
         }
 

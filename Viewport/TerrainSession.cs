@@ -33,6 +33,7 @@
 //   2026-12-30 04:48 UTC  An empty .w file waiting to be deleted stays when it has got objects.
 //   2026-12-31 14:11 UTC  User: the ballast depth may be negative (ground above the rail). FalloffOf, shared with the presets.
 //   2026-12-31 14:31 UTC  User: PaintMatch, PaintTurn and PaintSize, direction and size of the texture for Paint along.
+//   2026-12-31 21:14 UTC  User: the ground is redrawn late. Changed heights go to the 3D view from memory first (TerrainViewer.EditorHeights).
 
 using System;
 using System.Collections.Generic;
@@ -127,6 +128,36 @@ namespace ORE
             catch (Exception e) { Trace.TraceWarning("ORE terrain: track lines for import: {0}", e.Message); }
             return corridor;
         }
+
+        /// <summary>The track lines (TDB, not roads) that come within radius metres of a point, one for each run of sections without a gap.</summary>
+        public static List<List<TrackCorridor.Point>> TrackLinesNear(double x, double z, double radius)
+        {
+            var lines = new List<List<TrackCorridor.Point>>();
+            var model = TdbSession.Tdb;
+            var catalog = TdbSession.Catalog;
+            if (model == null || catalog == null) return lines;
+            foreach (var node in model.AllNodes)
+            {
+                if (node.Kind != ORE.TrackDb.TdbNodeKind.Vector) continue;
+                List<TrackCorridor.Point> line = null;
+                foreach (var section in node.Sections)
+                {
+                    var geom = catalog.Section(section.SectionIndex);
+                    double dx = section.Start.TileX * 2048.0 + section.Start.P.X - x, dz = section.Start.TileZ * 2048.0 + section.Start.P.Z - z;
+                    var far = geom == null ? 0 : radius + geom.Length + 1;
+                    if (geom == null || dx * dx + dz * dz > far * far) { line = null; continue; }
+                    var points = SamplePose(section.Start, geom, 2f);
+                    if (line != null && Math.Abs(line[line.Count - 1].X - points[0].X) < 0.5 && Math.Abs(line[line.Count - 1].Z - points[0].Z) < 0.5)
+                    {
+                        points.RemoveAt(0);
+                        line.AddRange(points);
+                    }
+                    else lines.Add(line = points);
+                }
+            }
+            return lines;
+        }
+
         public static void NotifyChanged() { try { Changed?.Invoke(); } catch (Exception e) { Trace.TraceWarning("ORE terrain pane: {0}", e.Message); } }
 
         public static void Open(string routePath)
@@ -156,6 +187,18 @@ namespace ORE
                     var tile = Store?.Tile(region.TileX, region.TileZ);
                     return tile?.PmapIds == null || tile.PmapSide < side ? null : TerrainPaintRegion.Read(tile.PmapIds, tile.PmapSide, target, side);
                 }
+            };
+            TerrainViewer.EditorRawHeights = (x, z, use) =>
+            {
+                // A long calculation has the ground: the next frame asks again.
+                if (!System.Threading.Monitor.TryEnter(Lock)) return false;
+                try
+                {
+                    var tile = Store?.Loaded(x, z);
+                    if (tile != null) use(tile.Raw, tile.SampleCount, tile.Floor, tile.Scale);
+                    return true;
+                }
+                finally { System.Threading.Monitor.Exit(Lock); }
             };
             TileManager.EditorTileFolder = (x, z) => { lock (Live) return Live.Contains((x, z)) ? LiveFolder + Path.DirectorySeparatorChar : null; };
         }
@@ -239,7 +282,10 @@ namespace ORE
         /// <param name="unmerged">Leave out all merged paint (erasing: what is under it must show at once).</param>
         public static void Refresh(IEnumerable<(int X, int Z)> tiles, bool withMaterialMap = false, bool unmerged = false)
         {
-            foreach (var (x, z) in tiles.Distinct().ToList())
+            var list = tiles.Distinct().ToList();
+            // The heights show in the next frame; what follows here can take longer.
+            foreach (var t in list) TerrainViewer.EditorHeights.Enqueue(t);
+            foreach (var (x, z) in list)
             {
                 bool map, plain;
                 lock (Live)

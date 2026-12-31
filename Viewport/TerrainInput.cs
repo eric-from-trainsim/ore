@@ -37,6 +37,7 @@
 //   2026-12-29 03:49 UTC  Fixed: the brush outline was hidden under tiles with painted materials, because those are drawn later; it is drawn over the ground now.
 //   2026-12-29 18:18 UTC  User: line tool for painted materials (key 9, PaintLineTool.cs).
 //   2026-12-29 19:47 UTC  Capture of the ground inside the brush (MaterialCaptureTool.cs): key 0, or a click the button waits for (white outline).
+//   2026-12-31 21:18 UTC  User: Shift+Y, cut and fill for the track inside the brush. Height strokes show in the next frame, without files in between.
 
 using System;
 using System.Collections.Generic;
@@ -98,6 +99,7 @@ namespace Orts.Viewer3D
             FollowCapture();
             TerrainViewer.EditorProblem ??= problem => TerrainMessage("The 3D view can't show the last terrain edit, ORE keeps trying. The edit itself is kept. (" + problem + ")", true);
             HandleCutFillKeys();
+            FollowFocus();
             if (ORE.EditorKeys.Pressed("BrushToggle")) BrushToggleRequested = true;
             if (TerrainSession.Wireframe && !TerrainSession.Active) UpdateTerrainPointer();
             if (!TerrainSession.Active)
@@ -106,6 +108,7 @@ namespace Orts.Viewer3D
                 return false;
             }
             UpdateTerrainPointer();
+            HandleCutFillInBrush();
             if (ORE.EditorKeys.Pressed("EditorSelect"))
             {
                 EndTerrainStroke();
@@ -188,6 +191,15 @@ namespace Orts.Viewer3D
                 EndTerrainStroke();
             // In terrain mode the left button never selects objects.
             return UserInput.IsMouseLeftButtonPressed || UserInput.IsMouseLeftButtonDown;
+        }
+
+        /// <summary>Changed ground is drawn first where the user works: at the brush, else at the selection.</summary>
+        void FollowFocus()
+        {
+            if (TerrainSession.Active && TerrainPointerValid) { TerrainViewer.EditorFocus = (TerrainPointerX, TerrainPointerZ); return; }
+            EditorObject first;
+            lock (Lock) first = Selected.Count > 0 ? Selected[0] : null;
+            TerrainViewer.EditorFocus = first == null ? ((double, double)?)null : (first.TileX * 2048.0 + first.XnaMatrix.Translation.X, first.TileZ * 2048.0 - first.XnaMatrix.Translation.Z);
         }
 
         static string PaintName(uint uid) => uid == 0 ? "imagery (patch texture)" : TerrainSession.Materials?.Find(uid)?.Name ?? uid.ToString();
@@ -412,8 +424,10 @@ namespace Orts.Viewer3D
                 var first = new List<(int, int)>();
                 while (TerrainViewer.EditorPaintMissed.TryDequeue(out var missed)) if (LiveMapsMade.Add(missed)) first.Add(missed);
                 if (first.Count > 0) TerrainSession.Refresh(first, true);
-                // The 3D view follows the brush about four times a second (materials: see above, every dab).
-                if (now - LastLiveTicks > TimeSpan.TicksPerMillisecond * 250 && TerrainSession.Tool != TerrainToolKind.Materials)
+                // Heights show in the next frame, the files follow at the end of the stroke.
+                if (TerrainStroke != null) foreach (var t in StrokeTiles) TerrainViewer.EditorHeights.Enqueue(t);
+                // Patch textures and water: about four times a second (materials: see above, every dab).
+                else if (now - LastLiveTicks > TimeSpan.TicksPerMillisecond * 250 && TerrainSession.Tool != TerrainToolKind.Materials)
                 {
                     LastLiveTicks = now;
                     TerrainSession.Refresh(StrokeTiles.ToList());
@@ -688,6 +702,49 @@ namespace Orts.Viewer3D
 
         // ------------------------------------------------------------------ cut and fill (Y)
 
+        /// <summary>Updater thread: cut and fill for the track inside the brush.</summary>
+        void HandleCutFillInBrush()
+        {
+            if (!ORE.EditorKeys.Pressed("CutFillInBrush")) return;
+            EndTerrainStroke();
+            if (!TerrainPointerValid) { TerrainMessage("Cut and fill inside the brush: point at the ground first", true); return; }
+            double x = TerrainPointerX, z = TerrainPointerZ;
+            var radius = TerrainSession.Brush.Radius;
+            lock (Lock) PendingUiActions.Add(() => CutFillInBrush(x, z, radius));
+        }
+
+        /// <summary>UI thread: cut and fill with the pane's values along the track inside a circle, at once, one undo step. Selected track (or
+        /// buildings) inside it counts alone, else all track of the track database there. The formation stays in the circle, the side slopes go
+        /// past it as far as they need, up to the reach.</summary>
+        public void CutFillInBrush(double x, double z, float radius)
+        {
+            var store = TerrainSession.Store;
+            if (store == null) return;
+            lock (Lock) CutFillPlan = null;
+            List<EditorObject> objects;
+            lock (Lock) objects = Selected.Where(o => !o.Deleted && o.Source != null).ToList();
+            var c = CutFillValues(false);
+            var corridor = new TrackCorridor(Math.Max(c.Reach, c.FormationHalfWidth) + 1);
+            void Add(IList<TrackCorridor.Point> line)
+            {
+                foreach (var part in TrackCorridor.Inside(line, x, z, radius, c.FormationHalfWidth)) corridor.AddLine(part);
+            }
+            foreach (var line in CutFillLines(objects, c, out _, false)) Add(line);
+            var selected = corridor.Count > 0;
+            if (!selected) foreach (var line in TerrainSession.TrackLinesNear(x, z, radius)) Add(line);
+            if (corridor.Count == 0) { TerrainMessage(string.Format("Cut and fill inside the brush: no track within {0:0.#} m of the pointer", radius), true); return; }
+            CutFillResult plan;
+            lock (TerrainSession.Lock) plan = TerrainEdits.PlanCutFill(store, corridor, c);
+            if (plan.Changed == 0) { TerrainMessage("Cut and fill inside the brush: the ground fits already"); return; }
+            ApplyCutFill(plan, selected ? "Cut and fill inside the brush (selection): " : "Cut and fill inside the brush: ");
+        }
+
+        static CutFillSettings CutFillValues(bool formationOnly)
+        {
+            var settings = TerrainSession.CutFill;
+            return new CutFillSettings { FormationHalfWidth = settings.FormationHalfWidth, CutSlope = settings.CutSlope, FillSlope = settings.FillSlope, Reach = settings.Reach, Ballast = settings.Ballast, FormationOnly = formationOnly };
+        }
+
         void HandleCutFillKeys()
         {
             if (ORE.EditorKeys.Pressed("TerrainCancel") && CutFillPlan != null)
@@ -724,22 +781,36 @@ namespace Orts.Viewer3D
             List<EditorObject> objects;
             lock (Lock) objects = Selected.Where(o => !o.Deleted && o.Source != null).ToList();
             if (objects.Count == 0) { TerrainMessage("Cut and fill: select track, a building or a platform first (" + ORE.EditorKeys.BindingText("CutFillToTrack") + " works on the selection)", true); return; }
-            var settings = TerrainSession.CutFill;
-            var c = new CutFillSettings { FormationHalfWidth = settings.FormationHalfWidth, CutSlope = settings.CutSlope, FillSlope = settings.FillSlope, Reach = settings.Reach, Ballast = settings.Ballast, FormationOnly = formationOnly };
+            var c = CutFillValues(formationOnly);
             var corridor = new TrackCorridor(Math.Max(c.Reach, c.FormationHalfWidth) + 1);
-            float length = 0;
+            float length;
+            foreach (var line in CutFillLines(objects, c, out length, true)) corridor.AddLine(line);
+            if (corridor.Count == 0) { TerrainMessage("Cut and fill: no centre line or outline found for the selection", true); return; }
+            if (length > 500 * Math.Max(1, objects.Count)) TerrainMessage(string.Format("Cut and fill: {0:0} m of track; each piece is limited to 500 m", length), true);
+            CutFillResult plan;
+            lock (TerrainSession.Lock) plan = TerrainEdits.PlanCutFill(store, corridor, c);
+            lock (Lock) { CutFillPlan = plan; CutFillMessage = (formationOnly ? "Terrain to track: " : "Cut and fill: ") + plan; }
+            if (preview || plan.Changed == 0) TerrainMessage(CutFillMessage + (plan.Changed > 0 ? " Preview shown: " + ORE.EditorKeys.BindingText("TerrainApply") + " applies, " + ORE.EditorKeys.BindingText("TerrainCancel") + " drops." : ""), plan.Steepened > 0);
+            if (plan.Changed == 0) lock (Lock) CutFillPlan = null;
+        }
+
+        /// <summary>The lines cut and fill follows for these objects: centre lines of track (length: metres of it), outlines of others.</summary>
+        List<List<TrackCorridor.Point>> CutFillLines(List<EditorObject> objects, CutFillSettings c, out float length, bool tell)
+        {
+            var lines = new List<List<TrackCorridor.Point>>();
+            length = 0;
             foreach (var obj in objects)
             {
                 if (!TdbSession.IsTrackPiece(obj.Source))
                 {
                     // A building or platform (MSTS: Y on any object): the ground comes to the foot of its outline.
-                    foreach (var strip in FootprintLines(obj, c.FormationHalfWidth, c.Ballast) ?? new List<List<TrackCorridor.Point>>()) corridor.AddLine(strip);
+                    foreach (var strip in FootprintLines(obj, c.FormationHalfWidth, c.Ballast) ?? new List<List<TrackCorridor.Point>>()) lines.Add(strip);
                     continue;
                 }
                 var piece = TdbSession.PieceOf(obj);
                 if (piece == null) continue;
                 var layout = ORE.TrackDb.TrackPieces.Layout(piece, TdbSession.Catalog);
-                if (layout.Problem != null) { TerrainMessage("Cut and fill: " + layout.Problem, true); continue; }
+                if (layout.Problem != null) { if (tell) TerrainMessage("Cut and fill: " + layout.Problem, true); continue; }
                 // One centre line per path (a junction's legs both get ground).
                 foreach (var path in layout.Segments.Where(s => s.Geom != null).GroupBy(s => s.Path))
                 {
@@ -751,27 +822,25 @@ namespace Orts.Viewer3D
                         points.AddRange(pts);
                         length += seg.Length;
                     }
-                    corridor.AddLine(points);
+                    lines.Add(points);
                 }
             }
-            if (corridor.Count == 0) { TerrainMessage("Cut and fill: no centre line or outline found for the selection", true); return; }
-            if (length > 500 * Math.Max(1, objects.Count)) TerrainMessage(string.Format("Cut and fill: {0:0} m of track; each piece is limited to 500 m", length), true);
-            CutFillResult plan;
-            lock (TerrainSession.Lock) plan = TerrainEdits.PlanCutFill(store, corridor, c);
-            lock (Lock) { CutFillPlan = plan; CutFillMessage = (formationOnly ? "Terrain to track: " : "Cut and fill: ") + plan; }
-            if (preview || plan.Changed == 0) TerrainMessage(CutFillMessage + (plan.Changed > 0 ? " Preview shown: " + ORE.EditorKeys.BindingText("TerrainApply") + " applies, " + ORE.EditorKeys.BindingText("TerrainCancel") + " drops." : ""), plan.Steepened > 0);
-            if (plan.Changed == 0) lock (Lock) CutFillPlan = null;
+            return lines;
         }
 
         void ApplyCutFillPlan()
         {
             CutFillResult plan;
             lock (Lock) { plan = CutFillPlan; CutFillPlan = null; }
-            if (plan == null) return;
+            if (plan != null) ApplyCutFill(plan, "Applied: ");
+        }
+
+        void ApplyCutFill(CutFillResult plan, string text)
+        {
             var undo = new MstsTerrainStore.Snapshot(TerrainSession.Store);
             lock (TerrainSession.Lock) TerrainEdits.ApplyCutFill(undo, plan);
             TerrainSession.Done(undo, "cut and fill");
-            TerrainMessage("Applied: " + plan + " Ctrl+S saves.", plan.Steepened > 0);
+            TerrainMessage(text + plan + " Ctrl+S saves.", plan.Steepened > 0);
         }
 
         // ------------------------------------------------------------------ drawing

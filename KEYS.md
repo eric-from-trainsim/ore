@@ -285,6 +285,7 @@ Change history:
 - 2026-12-31 04:50 UTC  F2: as narrow as the Position window (F5). Moving table, car spawner and forest values are rows of the property table; no table offset rows. Copy Pos, Copy Pos/Rot, Paste Pos/Rot. File name of track: a shape of the route too, also while in the TDB / RDB, and a button ... .
 - 2026-12-31 14:11 UTC  Terrain pane: **Preset 1** to **Preset 3** for cut and fill and for the brush (Ctrl + click saves). Ballast below rail takes negative values.
 - 2026-12-31 14:34 UTC  Paint along: the texture can match the heading of the track or road or the orientation of a shape, with a rotation and a texture size (Terrain pane, Materials).
+- 2026-12-31 21:18 UTC  **Shift+Y** (brush on): cut and fill for the track inside the brush. Changed heights show at once, the ground at the brush or selection first.
 
 ## Starting ORE
 
@@ -738,6 +739,9 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
   negative **Ballast below rail** puts the ground above the rail. **Preset 1** to **Preset 3** under the values: a click uses the preset,
   **Ctrl + click** saves the values shown to it. The brush has three presets of its own (size, intensity, falloff). Their values and the
   names on the buttons can be changed in Settings > Presets. Also Tools > Cut and fill to track / Terrain to track.
+- **Shift+Y** (brush on, any terrain tool): **cut and fill inside the brush**, at once, with the values of the pane. It works on the track of
+  the track database inside the circle, also when nothing is selected; if track or a building inside the circle is selected, only that counts.
+  The formation stays inside the circle. The side slopes go past it as far as they need to meet the ground, up to the reach. One undo step.
 - **Tools > Terrain grid > 8 / 4 / 2 / 1 m** resamples the tile under the pointer; the ground keeps its shape (finer
   grids: Open Rails only; MSTS reads 8 m tiles only).
 - **Tools > Create terrain tile** makes a tile where the tile under the pointer has none (heights blended from the
@@ -991,6 +995,7 @@ animation plays in ORE and Open Rails. Undoable, saved by Ctrl+S, applies to eve
 |---|---|---|---|---|
 | Y | CutFillToTrack | Global | Cut and fill to the selected track, at once | TModify |
 | Alt+Y | TerrainToTrack | Global | Terrain to track (no side slopes), at once |  |
+| Shift+Y | CutFillInBrush | Terrain | Cut and fill for the track inside the brush, at once |  |
 | B | BrushToggle | Global | Terrain brush on / off (painting, height, water) |  |
 | Enter | TerrainApply | Terrain | Apply the cut and fill / holes preview, paint the line |  |
 | Escape | TerrainCancel | Terrain | Drop the cut and fill / holes preview, or the line |  |

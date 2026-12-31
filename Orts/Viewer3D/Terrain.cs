@@ -15,6 +15,8 @@
 //   2026-12-27 14:02 UTC  Patches that look the same are taken over from the older version of the tile, so an update builds a few patches only. An edit that can't be shown is tried again instead of ending the 3D view (EditorProblem).
 //   2026-12-29 16:49 UTC  EditorWaits, for objects that stand on changed ground.
 //   2026-12-30 04:49 UTC  EditorReload gets the camera's tile.
+//   2026-12-31 21:14 UTC  User: the ground is redrawn late. Changed heights go into the patches on screen in the next frame (EditorHeights, updater
+//                         thread), those nearest to the brush or selection first; the files and the loader follow later.
 
 // COPYRIGHT 2009, 2010, 2011, 2012, 2013, 2014 by the Open Rails project.
 // 
@@ -102,6 +104,97 @@ namespace Orts.Viewer3D
         /// <summary>ORE editor: true when a change of the ground of one of these tiles, or beside it, is still to be loaded.</summary>
         public bool EditorWaits(IEnumerable<(int X, int Z)> tiles) =>
             EditorRefresh.Any(e => tiles.Any(t => Math.Abs(e.X - t.X) <= 1 && Math.Abs(e.Z - t.Z) <= 1));
+
+        /// <summary>ORE editor: tiles whose heights changed in memory (any thread adds; the updater drains every frame).</summary>
+        public static readonly System.Collections.Concurrent.ConcurrentQueue<(int X, int Z)> EditorHeights = new System.Collections.Concurrent.ConcurrentQueue<(int X, int Z)>();
+        /// <summary>ORE editor: passes the edited heights (samples, samples per side, floor, scale) of a tile on. False = busy, ask again; a tile
+        /// that is not there is not passed on.</summary>
+        public static Func<int, int, Action<ushort[], int, float, float>, bool> EditorRawHeights;
+        /// <summary>ORE editor, updater thread: where the user works (world metres), drawn first; null = the camera.</summary>
+        public static (double X, double Z)? EditorFocus;
+        /// <summary>Time per frame for changed patches, ms. One patch is done in any case.</summary>
+        const double EditorBudget = 8;
+
+        List<TerrainTile> EditorSeen;
+        readonly HashSet<(int X, int Z)> EditorLive = new HashSet<(int X, int Z)>();
+        readonly HashSet<(int X, int Z)> EditorCheck = new HashSet<(int X, int Z)>();
+        readonly HashSet<(int X, int Z, int PX, int PZ)> EditorChanged = new HashSet<(int X, int Z, int PX, int PZ)>();
+        /// <summary>When patches changed: a version of their tile that was being built then may not have it.</summary>
+        readonly Dictionary<(int X, int Z, int PX, int PZ), long> EditorWhen = new Dictionary<(int X, int Z, int PX, int PZ), long>();
+        /// <summary>When the loader began the tiles that TerrainTiles has now.</summary>
+        long EditorBegan;
+        /// <summary>ORE editor: patches changed on screen so far, and those still waiting.</summary>
+        internal long EditorPatchesFollowed;
+        internal int EditorPatchesWaiting => EditorChanged.Count;
+
+        /// <summary>ORE editor: puts changed heights straight into the patches on screen.</summary>
+        [CallOnThread("Updater")]
+        internal void EditorFollow()
+        {
+            while (EditorHeights.TryDequeue(out var t)) { EditorCheck.Add(t); EditorLive.Add(t); }
+            var tiles = TerrainTiles;
+            if (tiles != EditorSeen)
+            {
+                // New versions of tiles, perhaps from files that are older than the last change.
+                EditorSeen = tiles;
+                EditorCheck.UnionWith(EditorLive);
+                var began = System.Threading.Interlocked.Read(ref EditorBegan);
+                foreach (var entry in EditorWhen.ToList())
+                    if (entry.Value >= began) EditorChanged.Add(entry.Key); else EditorWhen.Remove(entry.Key);
+            }
+            if (EditorCheck.Count == 0 && EditorChanged.Count == 0) return;
+            var shown = new Dictionary<(int X, int Z), TerrainTile>();
+            foreach (var tile in tiles) if (tile.Size == 1) shown[(tile.TileX, tile.TileZ)] = tile;
+            var now = Stopwatch.GetTimestamp();
+            foreach (var (x, z) in EditorCheck.ToList())
+            {
+                shown.TryGetValue((x, z), out var tile);
+                var newest = Viewer.Tiles.GetTile(x, z);
+                if (newest != null && newest.Size != 1) newest = null;
+                var done = EditorRawHeights == null || EditorRawHeights(x, z, (raw, count, floor, scale) =>
+                {
+                    // The loader may have read the tile again already, while the older one is still on screen.
+                    foreach (var source in new[] { tile?.EditorSource, newest }.Where(s => s != null).Distinct())
+                    {
+                        var n = count / source.PatchCount;
+                        var last = source.PatchCount - 1;
+                        source.EditorHeights(raw, count, floor, scale, (row, px, first, end) =>
+                        {
+                            // A patch also reads one sample past its last row and column, and one more all round for the light.
+                            for (var pz = (row + n - 2) / n - 1; pz <= (row + 1) / n; pz++)
+                                for (var p = first ? px - 1 : px; p <= (end ? px + 1 : px); p++)
+                                    EditorMark(x, z, p, pz, last, shown, now);
+                        });
+                    }
+                });
+                if (done) EditorCheck.Remove((x, z));
+            }
+            if (EditorChanged.Count == 0) return;
+            var focus = EditorFocus ?? (Viewer.Camera.TileX * 2048.0 + Viewer.Camera.CameraWorldLocation.Location.X, Viewer.Camera.TileZ * 2048.0 + Viewer.Camera.CameraWorldLocation.Location.Z);
+            double Away((int X, int Z, int PX, int PZ) p)
+            {
+                var size = 2048.0 / (shown.TryGetValue((p.X, p.Z), out var t) ? t.PatchCount : 16);
+                double dx = p.X * 2048.0 - 1024 + (p.PX + 0.5) * size - focus.X, dz = p.Z * 2048.0 + 1024 - (p.PZ + 0.5) * size - focus.Z;
+                return dx * dx + dz * dz;
+            }
+            var any = false;
+            var from = Stopwatch.GetTimestamp();
+            foreach (var p in EditorChanged.OrderBy(Away).ToList())
+            {
+                if (any && (Stopwatch.GetTimestamp() - from) * 1000.0 / Stopwatch.Frequency > EditorBudget) break;
+                EditorChanged.Remove(p);
+                if (shown.TryGetValue((p.X, p.Z), out var tile) && tile.EditorFollow(Viewer.Tiles, p.PX, p.PZ)) { EditorPatchesFollowed++; any = true; }
+            }
+        }
+
+        void EditorMark(int x, int z, int px, int pz, int last, Dictionary<(int X, int Z), TerrainTile> shown, long now)
+        {
+            int nx = px < 0 ? x - 1 : px > last ? x + 1 : x, nz = pz < 0 ? z + 1 : pz > last ? z - 1 : z;
+            if ((nx != x || nz != z) && (!shown.TryGetValue((nx, nz), out var next) || next.PatchCount != last + 1)) return;
+            var key = (nx, nz, (px + last + 1) % (last + 1), (pz + last + 1) % (last + 1));
+            EditorChanged.Add(key);
+            EditorWhen[key] = now;
+        }
 
         void EditorApplyRefresh()
         {
@@ -222,6 +315,7 @@ namespace Orts.Viewer3D
                 TileX = VisibleTileX;
                 TileZ = VisibleTileZ;
                 LoadTerrainMaterialLibrary();
+                var began = Stopwatch.GetTimestamp();
                 var terrainTiles = EditorDropped == null ? TerrainTiles : TerrainTiles.Except(EditorDropped).ToList();
                 var newTerrainTiles = new List<TerrainTile>();
 
@@ -283,6 +377,7 @@ namespace Orts.Viewer3D
                     EditorDropped = null;
                 }
                 var before = TerrainTiles;
+                System.Threading.Interlocked.Exchange(ref EditorBegan, began);
                 TerrainTiles = newTerrainTiles;
                 if (Program.EditorMode)
                     foreach (var tile in before.Except(newTerrainTiles)) EditorOld.Add((tile, GraphicsLeftovers.Frame));
@@ -328,6 +423,7 @@ namespace Orts.Viewer3D
         public void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
             GraphicsLeftovers.NextFrame();
+            if (Program.EditorMode) EditorFollow();
             if (Program.EditorMode && TerrainGrid.HideTerrain)
                 return;
             var tiles = TerrainTiles;
@@ -389,6 +485,20 @@ namespace Orts.Viewer3D
             return true;
         }
 
+        /// <summary>ORE editor: what this version of the tile was built from; null outside the editor.</summary>
+        internal readonly Tile EditorSource;
+
+        /// <summary>ORE editor, updater thread: the patch on screen takes the present heights. False when it is not drawn.</summary>
+        internal bool EditorFollow(TileManager tileManager, int x, int z)
+        {
+            var patch = x < PatchCount && z < PatchCount ? TerrainPatches[x, z] : null;
+            if (patch == null || EditorSource == null) return false;
+            patch.EditorFollow(EditorSource, EditorLookOf(tileManager, x, z));
+            return true;
+        }
+
+        ulong EditorLookOf(TileManager tileManager, int x, int z) => TerrainPrimitive.EditorLookOf(tileManager, EditorSource, x, z);
+
         /// <summary>ORE editor: the material map this version of the tile was built with, or null.</summary>
         internal Texture2D EditorMap => EditorProcedural?.MaterialMapTexture;
 
@@ -422,6 +532,8 @@ namespace Orts.Viewer3D
                 ProceduralTerrainTile.TryCreate(viewer, tile, terrainMaterialLibrary);
             if (Program.EditorMode)
                 EditorProcedural = proceduralTerrain;
+            if (Program.EditorMode)
+                EditorSource = tile;
             TerrainPatches = new TerrainPrimitive[PatchCount, PatchCount];
             for (var x = 0; x < PatchCount; ++x)
                 for (var z = 0; z < PatchCount; ++z)
@@ -471,7 +583,7 @@ namespace Orts.Viewer3D
     {
         readonly Viewer Viewer;
         readonly int TileX, TileZ, Size, PatchX, PatchZ, PatchSize, PatchSampleCount;
-        readonly float AverageElevation;
+        float AverageElevation;
 
         readonly Vector3 PatchLocation;        // In MSTS world coordinates relative to the center of the tile
         readonly VertexBuffer PatchVertexBuffer;  // Separate vertex buffer for each patch
@@ -541,8 +653,8 @@ namespace Orts.Viewer3D
 
         // These are only used while the contructor runs and are discarded after.
         readonly TileManager TileManager;
-        readonly Tile Tile;
-        readonly terrain_patchset_patch Patch;
+        Tile Tile;
+        terrain_patchset_patch Patch;
 
         internal TerrainPrimitive(Viewer viewer, TileManager tileManager, Tile tile, int x, int z,
             ProceduralTerrainTile proceduralTerrain)
@@ -601,6 +713,18 @@ namespace Orts.Viewer3D
             Patch = null;
 
             VertexBufferBindings = new[] { new VertexBufferBinding(PatchVertexBuffer), new VertexBufferBinding(GetDummyVertexBuffer(viewer.GraphicsDevice)) };
+        }
+
+        /// <summary>ORE editor: heights and light again, from the present heights of the tile. The rest of the patch stays.</summary>
+        [CallOnThread("Updater")]
+        internal void EditorFollow(Tile tile, ulong look)
+        {
+            Tile = tile;
+            Patch = tile.GetPatch(PatchX, PatchZ);
+            PatchVertexBuffer.SetData(GetVertices(out AverageElevation));
+            EditorLook = look;
+            Tile = null;
+            Patch = null;
         }
 
         [CallOnThread("Updater")]
@@ -771,6 +895,14 @@ namespace Orts.Viewer3D
 
         VertexBuffer GetVertexBuffer(out float averageElevation)
         {
+            var vertices = GetVertices(out averageElevation);
+            var patchVertexBuffer = new VertexBuffer(Viewer.GraphicsDevice, typeof(VertexPositionNormalTexture), vertices.Length, BufferUsage.WriteOnly);
+            patchVertexBuffer.SetData(vertices);
+            return patchVertexBuffer;
+        }
+
+        VertexPositionNormalTexture[] GetVertices(out float averageElevation)
+        {
             var totalElevation = 0f;
             var patchSampleCountPlus = 1 + PatchSampleCount;
             var vertexData = new List<VertexPositionNormalTexture>(patchSampleCountPlus * patchSampleCountPlus);
@@ -799,9 +931,7 @@ namespace Orts.Viewer3D
             }
 
             averageElevation = totalElevation / vertexData.Count;
-            var patchVertexBuffer = new VertexBuffer(Viewer.GraphicsDevice, typeof(VertexPositionNormalTexture), vertexData.Count, BufferUsage.WriteOnly);
-            patchVertexBuffer.SetData(vertexData.ToArray());
-            return patchVertexBuffer;
+            return vertexData.ToArray();
         }
 
         [CallOnThread("Loader")]

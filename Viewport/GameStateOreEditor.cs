@@ -237,6 +237,7 @@
 //   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. Leaving with one running asks the same question as for the plan view's queue; Reopen goes on with it.
 //   2026-12-31 02:14 UTC  User: Lift and shift tile opens from the plan view with its selected tiles.
 //   2026-12-31 02:33 UTC  Train paths moved with their tiles count as unsaved and are written by Save (SavePaths).
+//   2026-12-31 21:18 UTC  The loader starts at once when edited ground waits, not up to a quarter of a second later.
 
 using System;
 using System.Collections.Generic;
@@ -3531,8 +3532,8 @@ namespace Orts.Viewer3D.Processes
 
         internal override void Update(RenderFrame frame, double totalRealSeconds)
         {
-            // Every 250ms, check for new things to load and kick off the loader (as GameStateViewer3D); sooner while painting.
-            if (LastLoadRealTime + (TerrainViewer.EditorPaint.IsEmpty ? 0.25 : 0.03) < totalRealSeconds && Game.LoaderProcess.Finished)
+            // Every 250ms, check for new things to load and kick off the loader (as GameStateViewer3D); sooner while the ground is edited.
+            if (LastLoadRealTime + (TerrainViewer.EditorPaint.IsEmpty && TerrainViewer.EditorRefresh.IsEmpty ? 0.25 : 0.03) < totalRealSeconds && Game.LoaderProcess.Finished)
             {
                 LastLoadRealTime = totalRealSeconds;
                 Viewer.World.LoadPrep();

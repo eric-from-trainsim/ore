@@ -21,6 +21,7 @@
 //   2026-12-26 03:32 UTC  User: water on or off for every patch of a tile (SetTileWater).
 //   2026-12-31 14:11 UTC  User: the ballast depth may be negative: the ground lies above the rail.
 //   2026-12-31 14:31 UTC  TrackCorridor.Nearest also tells which line piece it was.
+//   2026-12-31 21:15 UTC  User: cut and fill inside the brush. TrackCorridor.Inside, the part of a line that lies in a circle.
 
 using System;
 using System.Collections.Generic;
@@ -101,6 +102,65 @@ namespace ORE.Terrain
                         list.Add(index);
                     }
             }
+        }
+
+        /// <summary>The parts of a line inside a circle. Where the circle cuts the line, a part ends short of it by back metres (the formation
+        /// goes on that far past the end of a line); something of every part is kept.</summary>
+        public static List<List<Point>> Inside(IList<Point> line, double cx, double cz, double radius, double back)
+        {
+            var parts = new List<(List<Point> Points, bool CutStart, bool CutEnd)>();
+            List<Point> part = null;
+            var cutStart = false;
+            for (var i = 0; i + 1 < line.Count; i++)
+            {
+                Point a = line[i], b = line[i + 1];
+                double dx = b.X - a.X, dz = b.Z - a.Z, fx = a.X - cx, fz = a.Z - cz;
+                double qa = dx * dx + dz * dz, qb = fx * dx + fz * dz, qc = fx * fx + fz * fz - radius * radius;
+                if (qa < 1e-12) continue;
+                var root = qb * qb - qa * qc;
+                var from = root < 0 ? 1 : (-qb - Math.Sqrt(root)) / qa;
+                var to = root < 0 ? 0 : (-qb + Math.Sqrt(root)) / qa;
+                double t0 = Math.Max(0, from), t1 = Math.Min(1, to);
+                if (t0 >= t1)
+                {
+                    if (part != null) parts.Add((part, cutStart, true));
+                    part = null;
+                    continue;
+                }
+                if (part == null) { part = new List<Point> { Between(a, b, t0) }; cutStart = t0 > 0 || i > 0; }
+                part.Add(Between(a, b, t1));
+                if (t1 < 1) { parts.Add((part, cutStart, true)); part = null; }
+            }
+            if (part != null) parts.Add((part, cutStart, false));
+            return parts.Select(p =>
+            {
+                double length = 0;
+                for (var i = 0; i + 1 < p.Points.Count; i++) length += Length(p.Points[i], p.Points[i + 1]);
+                var ends = (p.CutStart ? 1 : 0) + (p.CutEnd ? 1 : 0);
+                var off = ends == 0 ? 0 : Math.Min(back, Math.Max(0, length - 0.1) / ends);
+                return Cut(p.Points, p.CutStart ? off : 0, length - (p.CutEnd ? off : 0));
+            }).Where(p => p.Count > 1).ToList();
+        }
+
+        static Point Between(Point a, Point b, double t) => new Point(a.X + t * (b.X - a.X), a.Z + t * (b.Z - a.Z), (float)(a.Y + t * (b.Y - a.Y)));
+        static double Length(Point a, Point b) => Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Z - a.Z) * (b.Z - a.Z));
+
+        static List<Point> Cut(List<Point> points, double from, double to)
+        {
+            var made = new List<Point>();
+            double at = 0;
+            for (var i = 0; i + 1 < points.Count; i++)
+            {
+                var length = Length(points[i], points[i + 1]);
+                double t0 = length <= 0 ? 0 : Math.Max(0, (from - at) / length), t1 = length <= 0 ? 0 : Math.Min(1, (to - at) / length);
+                if (t0 < t1)
+                {
+                    if (made.Count == 0) made.Add(Between(points[i], points[i + 1], t0));
+                    made.Add(Between(points[i], points[i + 1], t1));
+                }
+                at += length;
+            }
+            return made;
         }
 
         static int Key(double v) => (int)Math.Floor(v / Cell);

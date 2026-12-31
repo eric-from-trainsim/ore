@@ -33,6 +33,7 @@
 //   2026-12-29 03:36 UTC  7 = eraser, 8 = brush round / square (terrain brush).
 //   2026-12-29 18:18 UTC  User: PaintLineToggle (9), the line tool for painted materials.
 //   2026-12-29 19:47 UTC  User: PaintCapture (0), the ground inside the brush becomes a material.
+//   2026-12-31 21:18 UTC  User: CutFillInBrush (Shift+Y; Alt+Y is terrain to track), cut and fill for the track inside the brush.
 
 using System;
 using System.Collections.Generic;
@@ -269,6 +270,7 @@ namespace ORE
             // Terrain
             new EditorCommand("CutFillToTrack", "Terrain", "Global", CommandKind.Pressed, "Y", "TModify", "Cut and fill to the selected track, at once"),
             new EditorCommand("TerrainToTrack", "Terrain", "Global", CommandKind.Pressed, "Alt+Y", "", "Terrain to track (no side slopes), at once"),
+            new EditorCommand("CutFillInBrush", "Terrain", "Terrain", CommandKind.Pressed, "Shift+Y", "", "Cut and fill for the track inside the brush, at once"),
             new EditorCommand("BrushToggle", "Terrain", "Global", CommandKind.Pressed, "B", "", "Terrain brush on / off (painting, height, water)"),
             new EditorCommand("TerrainApply", "Terrain", "Terrain", CommandKind.Pressed, "Enter", "", "Apply the cut and fill / holes preview, paint the line"),
             new EditorCommand("TerrainCancel", "Terrain", "Terrain", CommandKind.Pressed, "Escape", "", "Drop the cut and fill / holes preview, or the line"),
