@@ -1,12 +1,15 @@
-# ORE build 144
+# ORE build 145
 
-**ORE-144.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-145.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 143:
+New since build 144:
+- Fixed: Paint along selected with several objects, or on ground with paint already, could erase or skip parts. Open Rails draws 5 materials on a 128 m patch, and every direction of a texture is one. ORE now counts the materials that are there, takes the nearest direction when a patch has no room for another, and tells when a patch has too many materials.
+
+New in build 144:
 - Terrain > Height, Cut and fill: three preset buttons. A click fills in the saved values, Ctrl + click saves the current ones. The brush has three of its own. Values and button names are in Settings > Presets.
 - Cut and fill: "Ballast below rail" can be negative (down to -3 m), for ground above the rail.
 - Terrain > Materials, Paint along selected: the texture can follow the heading of the line or the direction of the object, turn by an angle you type, and be larger or smaller. ORE writes turned copies of the texture in the route's TERRTEX folder; they belong to the route.
-- Not yet tried in the 3D view or in Open Rails: painting with turned textures. Use a copy of your route.
+- Not yet tried in Open Rails: painting with turned textures. Use a copy of your route.
 - The user guide is not updated for this build.
 
 New in build 143:
@@ -62,6 +65,6 @@ New in build 136:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The source of build 144 is commit e8d84cc (branch claude/project-thread-z6k5ua); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The source of build 145 is commit a1f1048 (branch claude/project-thread-z6k5ua); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
-SHA256 of ORE-144.zip: cb9e28b2c854f1a8342dab92b541e6d17d091006b1eba7c2af99b9a2af7b1f35
+SHA256 of ORE-145.zip: 34ca083172aafc08f411e829bfd11627bc61bb930d4f6dd0b363c9254d354794
