@@ -7,6 +7,9 @@
 //                         Open Rails lays a material north up, once over every 128 m patch, and can't turn or resize it. So a turned and resized copy
 //                         of its texture is made, as a material of its own that fits to itself over 128 m (MaterialTurn). TurnPlan divides the lines
 //                         into headings: as fine as the numbers of materials Open Rails draws on a patch and on a tile allow.
+//   2026-12-31 15:04 UTC  User: with several objects some were erased or skipped. Fit: the materials that stay on a patch or tile count too, headings a
+//                         patch has no room for take the nearest one it has, and copies already there are used again. Lines that run the other
+//                         way than the first one are turned round, so they don't ask for a second set of copies.
 
 using System;
 using System.Collections.Concurrent;
@@ -42,6 +45,18 @@ namespace ORE.Terrain
             if (!match.Success) return m;
             return library.Materials.FirstOrDefault(o => o != m && o.Texture != null && !IsCopy(o) && string.Equals(Stem(o.Texture), match.Groups["of"].Value, StringComparison.OrdinalIgnoreCase)) ?? m;
         }
+
+        /// <summary>The turn of a material that is a copy of "of" in this size (or "of" itself at 100 %, turn 0), else null.</summary>
+        public static int? TurnOf(MaterialLibrary library, TerrainMaterial m, TerrainMaterial of, int size)
+        {
+            if (m == null) return null;
+            if (m == of) return size == 100 ? 0 : (int?)null;
+            var match = m.Texture == null ? Match.Empty : Named.Match(Stem(m.Texture));
+            if (!match.Success || int.Parse(match.Groups["size"].Value) != size || Original(library, m) != of) return null;
+            // Turned makes a new material when the close-up detail is another one.
+            if (!string.Equals(m.DetailTexture, of.DetailTexture, StringComparison.OrdinalIgnoreCase) || Math.Abs(m.DetailScale - of.DetailScale) >= 0.01f) return null;
+            return int.Parse(match.Groups["turn"].Value);
+        }
     }
 
     /// <summary>Which copy each piece of the painted lines gets.</summary>
@@ -51,10 +66,18 @@ namespace ORE.Terrain
         public readonly List<int[]> Turns = new List<int[]>();
         /// <summary>Degrees between two copies along a curve.</summary>
         public int Step;
-        public List<int> All => Turns.SelectMany(t => t).Distinct().OrderBy(t => t).ToList();
+        /// <summary>After Fit: on these patches (tile, patch column, patch row) some turns are painted as another one.</summary>
+        public readonly Dictionary<(int X, int Z, int PX, int PZ), Dictionary<int, int>> Swaps = new Dictionary<(int, int, int, int), Dictionary<int, int>>();
+        /// <summary>After Fit: the turns painted on each tile.</summary>
+        public readonly Dictionary<(int X, int Z), HashSet<int>> OnTile = new Dictionary<(int, int), HashSet<int>>();
+        /// <summary>After Fit: patches that keep more materials than Open Rails draws, whatever is painted.</summary>
+        public int Crowded;
+        bool Fitted;
+        /// <summary>Every turn that is painted.</summary>
+        public List<int> All => (Fitted ? OnTile.Values.SelectMany(t => t) : Turns.SelectMany(t => t)).Distinct().OrderBy(t => t).ToList();
 
         // Open Rails draws 5 materials on a patch and 32 on a tile; the ground beside the line needs some too.
-        const int PerPatch = 4, PerTile = 16, PerPass = 36;
+        const int PerPatch = 4, PerTile = 16, PerPass = 36, DrawnOnPatch = 5, DrawnOnTile = 32;
         static readonly int[] Steps = { 1, 5, 10, 15, 30, 45, 90 };
 
         /// <summary>Compass heading of a piece: 0 = north, 90 = east.</summary>
@@ -62,9 +85,11 @@ namespace ORE.Terrain
 
         /// <param name="headings">For each line: the heading of the object itself, or null to follow the line.</param>
         /// <param name="match">False: the rotation alone, from north.</param>
-        public static TurnPlan Make(IList<IList<TrackCorridor.Point>> lines, IList<double?> headings, bool match, double rotation, double radius)
+        /// <param name="minStep">Copies at least this many degrees apart.</param>
+        public static TurnPlan Make(IList<IList<TrackCorridor.Point>> lines, IList<double?> headings, bool match, double rotation, double radius, int minStep = 1)
         {
-            for (var s = 0; ; s++)
+            var round = TurnedRound(lines, headings);
+            for (var s = Math.Max(0, Array.FindIndex(Steps, v => v >= minStep)); ; s++)
             {
                 var step = Steps[s];
                 var plan = new TurnPlan { Step = step };
@@ -92,7 +117,7 @@ namespace ORE.Terrain
                         TrackCorridor.Point a = line[i], b = line[Math.Min(i + 1, line.Count - 1)];
                         // Two sections meet in one place: such a piece has no direction of its own.
                         if (own != null) last = own.Value;
-                        else if (Math.Abs(a.X - b.X) + Math.Abs(a.Z - b.Z) > 0.01) last = Heading(a, b);
+                        else if (Math.Abs(a.X - b.X) + Math.Abs(a.Z - b.Z) > 0.01) last = Heading(a, b) + (round[l] ? 180 : 0);
                         turns[i] = MaterialTurn.Whole(match ? Math.Round(last / step) * step + rotation : rotation);
                         Count(patches, 128, a, b, turns[i]);
                         Count(tiles, TerrainTile.TileSize, a, b, turns[i]);
@@ -101,6 +126,118 @@ namespace ORE.Terrain
                 }
                 if (s == Steps.Length - 1 || patches.Values.All(p => p.Count <= PerPatch) && tiles.Values.All(t => t.Count <= PerTile) && plan.All.Count <= PerPass) return plan;
             }
+        }
+
+        /// <summary>Which lines run the other way than the first one: a texture along them would only stand upside down.</summary>
+        static bool[] TurnedRound(IList<IList<TrackCorridor.Point>> lines, IList<double?> headings)
+        {
+            var round = new bool[lines.Count];
+            (double X, double Z)? first = null;
+            for (var l = 0; l < lines.Count; l++)
+            {
+                var line = lines[l];
+                if (line == null || headings != null && l < headings.Count && headings[l] != null) continue;
+                // The way of the whole line; a closed one has none and stays as it is.
+                double x = line[line.Count - 1].X - line[0].X, z = line[line.Count - 1].Z - line[0].Z;
+                if (Math.Abs(x) + Math.Abs(z) < 0.01) continue;
+                if (first == null) first = (x, z);
+                else round[l] = x * first.Value.X + z * first.Value.Z < 0;
+            }
+            return round;
+        }
+
+        /// <summary>A plan that Open Rails can draw on the ground as it is now: 5 materials on a patch, 32 on a tile, and the ones that stay there count.
+        /// Changes nothing.</summary>
+        /// <param name="turnOf">The turn of a material that is a copy of this texture in this size (it can be used again), else null.</param>
+        public static TurnPlan Fit(MstsTerrainStore store, IList<IList<TrackCorridor.Point>> lines, IList<double?> headings, bool match, double rotation, float radius,
+            PaintBrushType type, Func<uint, int?> turnOf)
+        {
+            radius = Math.Max(0.25f, radius);
+            var step = 1;
+            while (true)
+            {
+                var plan = Make(lines, headings, match, rotation, radius, step);
+                if (plan.FitTo(store, lines, radius, type, turnOf) || plan.Step >= Steps[Steps.Length - 1]) return plan;
+                step = plan.Step + 1;
+            }
+        }
+
+        static int Apart(int a, int b) { var d = Math.Abs(a - b) % 360; return Math.Min(d, 360 - d); }
+
+        /// <summary>Fills Swaps, OnTile and Crowded. False when a tile would have more materials than Open Rails draws.</summary>
+        bool FitTo(MstsTerrainStore store, IList<IList<TrackCorridor.Point>> lines, float radius, PaintBrushType type, Func<uint, int?> turnOf)
+        {
+            Fitted = true;
+            var fits = true;
+            var corridor = TerrainPaintPath.Corridor(lines, radius, Turns, 0, out var turns);
+            foreach (var pair in TerrainPaintPath.TilesOf(corridor, radius))
+            {
+                var tile = store.Tile(pair.Key.X, pair.Key.Z);
+                if (tile == null || !tile.LoadMaterials(out _)) continue;
+                var ids = tile.PmapIds;
+                int side = ids == null ? 2048 : tile.PmapSide, n = tile.PatchCount, size = side / n;
+                double texel = TerrainTile.TileSize / side, baseX = MstsTerrainStore.WorldX(pair.Key.X, -1024f), baseZ = MstsTerrainStore.WorldZ(pair.Key.Z, 1024f);
+                var stays = new int[256];   // texels of each id on the tile after the pass
+                if (ids != null) foreach (var id in ids) stays[id]++;
+                var here = new HashSet<int>();
+                var patches = new HashSet<(int X, int Z)>();
+                foreach (var (a, b) in pair.Value)
+                {
+                    int Patch(double v) => Math.Max(0, Math.Min(n - 1, (int)Math.Floor(v / texel / size)));
+                    for (var z = Patch(baseZ - Math.Max(a.Z, b.Z) - radius); z <= Patch(baseZ - Math.Min(a.Z, b.Z) + radius); z++)
+                        for (var x = Patch(Math.Min(a.X, b.X) - radius - baseX); x <= Patch(Math.Max(a.X, b.X) + radius - baseX); x++) patches.Add((x, z));
+                }
+                foreach (var (px, pz) in patches)
+                {
+                    var wanted = new Dictionary<int, int>();   // turn, texels
+                    var left = new int[256];
+                    for (var z = pz * size; z < (pz + 1) * size; z++)
+                        for (var x = px * size; x < (px + 1) * size; x++)
+                        {
+                            var id = ids == null ? 0 : ids[z * side + x];
+                            if (corridor.Nearest(baseX + (x + 0.5) * texel, baseZ - (z + 0.5) * texel, out _, out _, out _, out _, out var piece))
+                            {
+                                wanted.TryGetValue(turns[piece], out var so);
+                                wanted[turns[piece]] = so + 1;
+                                if (type == PaintBrushType.Solid) { stays[id]--; continue; }
+                            }
+                            left[id]++;
+                        }
+                    if (wanted.Count == 0) continue;
+                    var there = new HashSet<int>();
+                    var others = 0;
+                    for (var id = 1; id < 256; id++)
+                    {
+                        if (left[id] == 0) continue;
+                        others++;
+                        if (turnOf(tile.MaterialUidOf((byte)id)) is int turn && there.Add(turn)) continue;
+                    }
+                    var room = DrawnOnPatch - others;
+                    if (room < 0 || room == 0 && there.Count == 0) Crowded++;
+                    if (wanted.Keys.Count(t => !there.Contains(t)) > room)
+                    {
+                        // Take the turns that leave the others nearest to theirs, the wider painted ones first.
+                        var use = new HashSet<int>(there);
+                        if (use.Count == 0) room = Math.Max(1, room);
+                        for (; room > 0; room--)
+                        {
+                            double Off(int extra) => wanted.Sum(w => (double)w.Value * Math.Min(Apart(w.Key, extra), use.Count == 0 ? 360 : use.Min(u => Apart(w.Key, u))));
+                            use.Add(wanted.Keys.Where(t => !use.Contains(t)).OrderBy(Off).ThenBy(t => t).First());
+                        }
+                        var swap = wanted.Keys.ToDictionary(t => t, t => use.OrderBy(u => Apart(t, u)).ThenBy(u => u).First());
+                        Swaps[(pair.Key.X, pair.Key.Z, px, pz)] = swap;
+                        here.UnionWith(swap.Values);
+                    }
+                    else here.UnionWith(wanted.Keys);
+                }
+                if (here.Count == 0) continue;
+                OnTile[pair.Key] = here;
+                var all = here.Count;
+                for (var id = 1; id < 256; id++)
+                    if (stays[id] > 0 && !(turnOf(tile.MaterialUidOf((byte)id)) is int turn && here.Contains(turn))) all++;
+                if (all > DrawnOnTile) fits = false;
+            }
+            return fits;
         }
     }
 

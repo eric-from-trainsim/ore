@@ -10,6 +10,7 @@
 //                         the TDB / RDB vector nearest a ground point, by ground distance, with no limit on its length.
 //   2026-12-29 18:18 UTC  User: Line, one straight strip between two places for the line tool, with round or cut off ends; Solid or Airbrush.
 //   2026-12-31 14:31 UTC  Along: a material for each line piece (uids), for textures turned with the line.
+//   2026-12-31 15:04 UTC  Along takes the whole TurnPlan: on a patch without room for a turn the nearest one is painted.
 
 using System;
 using System.Collections;
@@ -104,16 +105,11 @@ namespace ORE.Terrain
             return result;
         }
 
-        /// <summary>One pass along the lines (world x, z north). uid 0 = restore imagery. One snapshot = one undo step.</summary>
-        /// <param name="uids">When given: for each line the material of each of its pieces (TurnPlan), used instead of uid.</param>
-        public static PaintResult Along(MstsTerrainStore store, MstsTerrainStore.Snapshot undo, IEnumerable<IList<TrackCorridor.Point>> lines,
-            float radius, uint uid, int newSide, PaintBrushType type, double intensity, Random random = null, IList<uint[]> uids = null)
+        /// <summary>The lines as a corridor, with the turn of every line piece in it (turns: TurnPlan.Turns; null = none).</summary>
+        internal static TrackCorridor Corridor(IEnumerable<IList<TrackCorridor.Point>> lines, float radius, IList<int[]> turns, int none, out List<int> pieces)
         {
-            var result = new PaintResult();
-            random = random ?? new Random();
-            radius = Math.Max(0.25f, radius);
             var corridor = new TrackCorridor(radius);
-            var pieces = new List<uint>();   // the material of every line piece in the corridor
+            pieces = new List<int>();
             var number = -1;
             foreach (var line in lines)
             {
@@ -124,44 +120,55 @@ namespace ORE.Terrain
                 if (line.All(p => Math.Abs(p.X - first.X) < 0.01 && Math.Abs(p.Z - first.Z) < 0.01))
                 {
                     corridor.AddLine(new[] { first, new TrackCorridor.Point(first.X + 0.01, first.Z, first.Y) });
-                    pieces.Add(uids == null ? uid : uids[number][0]);
+                    pieces.Add(turns == null ? none : turns[number][0]);
                 }
                 else
                     for (var i = 0; i + 1 < line.Count; i++)
                     {
                         corridor.AddLine(new[] { line[i], line[i + 1] });
-                        while (pieces.Count < corridor.Count) pieces.Add(uids == null ? uid : uids[number][i]);
+                        while (pieces.Count < corridor.Count) pieces.Add(turns == null ? none : turns[number][i]);
                     }
             }
-            if (corridor.Count == 0) return result;
+            return corridor;
+        }
 
-            // The line pieces that reach each tile.
+        /// <summary>The line pieces that reach each tile.</summary>
+        internal static Dictionary<(int X, int Z), List<(TrackCorridor.Point A, TrackCorridor.Point B)>> TilesOf(TrackCorridor corridor, float radius)
+        {
             var tiles = new Dictionary<(int X, int Z), List<(TrackCorridor.Point A, TrackCorridor.Point B)>>();
-            var wanted = new Dictionary<(int X, int Z), HashSet<uint>>();
-            var at = 0;
             foreach (var s in corridor.All)
-            {
-                var own = pieces[at++];
                 for (var tz = MstsTerrainStore.TileOf(Math.Min(s.A.Z, s.B.Z) - radius); tz <= MstsTerrainStore.TileOf(Math.Max(s.A.Z, s.B.Z) + radius); tz++)
                     for (var tx = MstsTerrainStore.TileOf(Math.Min(s.A.X, s.B.X) - radius); tx <= MstsTerrainStore.TileOf(Math.Max(s.A.X, s.B.X) + radius); tx++)
                     {
                         if (!tiles.TryGetValue((tx, tz), out var list)) tiles[(tx, tz)] = list = new List<(TrackCorridor.Point, TrackCorridor.Point)>();
                         list.Add(s);
-                        if (!wanted.TryGetValue((tx, tz), out var set)) wanted[(tx, tz)] = set = new HashSet<uint>();
-                        set.Add(own);
                     }
-            }
+            return tiles;
+        }
 
-            foreach (var pair in tiles)
+        /// <summary>One pass along the lines (world x, z north). uid 0 = restore imagery. One snapshot = one undo step.</summary>
+        /// <param name="plan">When given (from TurnPlan.Fit): the turn of each line piece on each patch, painted with the material uidOf has for it.</param>
+        public static PaintResult Along(MstsTerrainStore store, MstsTerrainStore.Snapshot undo, IEnumerable<IList<TrackCorridor.Point>> lines,
+            float radius, uint uid, int newSide, PaintBrushType type, double intensity, Random random = null, TurnPlan plan = null, IReadOnlyDictionary<int, uint> uidOf = null)
+        {
+            var result = new PaintResult();
+            random = random ?? new Random();
+            radius = Math.Max(0.25f, radius);
+            var corridor = Corridor(lines, radius, plan?.Turns, 0, out var pieces);
+            if (corridor.Count == 0) return result;
+
+            foreach (var pair in TilesOf(corridor, radius))
             {
                 var tile = store.Tile(pair.Key.X, pair.Key.Z);
                 if (tile == null) continue;
-                var idOf = new Dictionary<uint, byte>();
-                foreach (var one in wanted[pair.Key])
-                    if (MaterialPaint.Prepare(undo, tile, one, newSide, out var its, out var problem)) idOf[one] = its;
+                var idOf = new Dictionary<int, byte>();   // by turn
+                HashSet<int> turns = null;
+                if (plan != null && !plan.OnTile.TryGetValue(pair.Key, out turns)) continue;
+                foreach (var turn in turns ?? new HashSet<int> { 0 })
+                    if (MaterialPaint.Prepare(undo, tile, plan == null ? uid : uidOf[turn], newSide, out var its, out var problem)) idOf[turn] = its;
                     else if (problem != null) result.Problems.Add(problem);
                 if (idOf.Count == 0) continue;
-                var side = tile.PmapSide;
+                int side = tile.PmapSide, patch = side / tile.PatchCount;
                 double texel = TerrainTile.TileSize / side;
                 double baseX = MstsTerrainStore.WorldX(pair.Key.X, -1024f), baseZ = MstsTerrainStore.WorldZ(pair.Key.Z, 1024f);
                 var seen = new BitArray(side * side);     // each texel is looked at once, however many line pieces pass it
@@ -180,9 +187,11 @@ namespace ORE.Terrain
                             var i = z * side + x;
                             if (seen[i]) continue;
                             seen[i] = true;
-                            if (idOf.Count == 1 && uids == null && tile.PmapIds[i] == idOf[uid]) continue;
+                            if (plan == null && tile.PmapIds[i] == idOf[0]) continue;
                             if (!corridor.Nearest(baseX + (x + 0.5) * texel, wz, out var distance, out _, out _, out _, out var piece)) continue;
-                            if (!idOf.TryGetValue(pieces[piece], out var id) || tile.PmapIds[i] == id) continue;
+                            var turn = pieces[piece];
+                            if (plan != null && plan.Swaps.TryGetValue((pair.Key.X, pair.Key.Z, x / patch, z / patch), out var swap) && swap.TryGetValue(turn, out var other)) turn = other;
+                            if (!idOf.TryGetValue(turn, out var id) || tile.PmapIds[i] == id) continue;
                             if (type == PaintBrushType.Airbrush && random.NextDouble() >= MaterialPaint.Coverage(type, distance, radius, intensity)) continue;
                             tile.PmapIds[i] = id;
                             count++;
