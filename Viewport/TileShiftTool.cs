@@ -11,6 +11,7 @@
 //                         the border go to the tile they stand in, with their TDB / RDB entries. FinishShifting takes the marks off.
 
 //   2026-12-31 02:07 UTC  User: a move repairs the joints of its tile itself (RepairAfterShift), in the same undo step.
+//   2026-12-31 02:13 UTC  User: several tiles (selected in the plan view) are shifted in one pass and one undo step (ShiftTiles). Joints between them stay closed.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -31,6 +32,8 @@ namespace Orts.Viewer3D
         public readonly Dictionary<(int X, int Z), int> Waiting = new Dictionary<(int, int), int>();
         /// <summary>Objects in the tile's .w file that came from another tile's shift and stay, and the tile's own ones in other .w files.</summary>
         public int Staying, Along;
+        /// <summary>The tiles that have objects to move.</summary>
+        public readonly HashSet<(int X, int Z)> Tiles = new HashSet<(int X, int Z)>();
         public readonly List<string> Notes = new List<string>();
     }
 
@@ -53,7 +56,7 @@ namespace Orts.Viewer3D
         {
             var homes = new Dictionary<PieceKey, (int X, int Z)>();
             lock (Lock)
-                foreach (var (x, z) in tiles.SelectMany(t => Enumerable.Range(0, 9).Select(i => (t.X + i % 3 - 1, t.Z + i / 3 - 1))).Distinct().ToList())
+                foreach (var (x, z) in Around(tiles))
                     foreach (var o in GetTile(x, z))
                         if (!o.Deleted && !o.IsSound && TileMark.Home(o.Source.StaticFlags, x, z) is (int, int) home)
                             homes[new PieceKey(x, z, (int)o.Source.UID)] = home;
@@ -63,30 +66,33 @@ namespace Orts.Viewer3D
         static Func<PieceKey, (int X, int Z)> HomeOf(Dictionary<PieceKey, (int X, int Z)> marked) => key => marked.TryGetValue(key, out var home) ? home : (key.TileX, key.TileZ);
 
         /// <summary>The objects that go with a tile: those of its .w file that did not come from another tile, and its own in the files next to it.</summary>
-        List<EditorObject> ShiftGroup(int tileX, int tileZ, TileShiftReport report)
+        List<EditorObject> ShiftGroup(HashSet<(int X, int Z)> tiles, TileShiftReport report)
         {
             var group = new List<EditorObject>();
             lock (Lock)
-                for (var x = tileX - 1; x <= tileX + 1; x++)
-                    for (var z = tileZ - 1; z <= tileZ + 1; z++)
+                foreach (var (x, z) in Around(tiles))
+                    foreach (var o in GetTile(x, z))
                     {
-                        var own = (x, z) == (tileX, tileZ);
-                        foreach (var o in GetTile(x, z))
-                        {
-                            if (o.Deleted || o.Source == null) continue;
-                            var home = o.IsSound ? null : TileMark.Home(o.Source.StaticFlags, x, z);
-                            if (own ? home == null : home == (tileX, tileZ)) { group.Add(o); if (!own) report.Along++; }
-                            else if (own) report.Staying++;
-                        }
+                        if (o.Deleted || o.Source == null) continue;
+                        var home = (o.IsSound ? null : TileMark.Home(o.Source.StaticFlags, x, z)) ?? (x, z);
+                        if (tiles.Contains(home)) { group.Add(o); report.Tiles.Add(home); if (home != (x, z)) report.Along++; }
+                        else if (tiles.Contains((x, z))) report.Staying++;
                     }
             return group;
         }
 
+        /// <summary>The tiles and the ones next to them, each once.</summary>
+        static List<(int X, int Z)> Around(IEnumerable<(int X, int Z)> tiles) =>
+            tiles.SelectMany(t => Enumerable.Range(0, 9).Select(i => (X: t.X + i % 3 - 1, Z: t.Z + i / 3 - 1))).Distinct().ToList();
+
         /// <summary>What Move would take along.</summary>
-        public TileShiftReport CountTile(int tileX, int tileZ)
+        public TileShiftReport CountTiles(IEnumerable<(int X, int Z)> tiles) => CountTiles(new HashSet<(int X, int Z)>(tiles), out _);
+
+        TileShiftReport CountTiles(HashSet<(int X, int Z)> tiles, out List<EditorObject> group)
         {
             var report = new TileShiftReport();
-            foreach (var o in ShiftGroup(tileX, tileZ, report))
+            group = ShiftGroup(tiles, report);
+            foreach (var o in group)
             {
                 if (o.IsSound) report.Sounds++; else report.Objects++;
                 if (TdbSession.IsTrackPiece(o.Source))
@@ -95,22 +101,24 @@ namespace Orts.Viewer3D
             return report;
         }
 
-        /// <summary>UI thread: move everything of a tile (x east, y up, z north, metres). One undo step.</summary>
-        public TileShiftReport ShiftTile(int tileX, int tileZ, Vector3 by)
+        static string NameOf(ICollection<(int X, int Z)> tiles) => tiles.Count == 1 ? "tile " + tiles.First().X + " " + tiles.First().Z : tiles.Count + " tiles";
+
+        /// <summary>UI thread: move everything of these tiles (x east, y up, z north, metres). One undo step. Tiles without objects are left out (report.Tiles has the moved ones).</summary>
+        public TileShiftReport ShiftTiles(IEnumerable<(int X, int Z)> wanted, Vector3 by)
         {
             TileShiftReport Refuse(string why) => new TileShiftReport { Problem = why };
             if (RouteAccess.ReadOnly) return Refuse("the route is read-only");
             if (SpikeTool.Running) return Refuse("a spike path is being edited: Apply or Cancel it first");
             if (by.Length() < 0.0005f) return Refuse("all three offsets are 0");
-            var report = CountTile(tileX, tileZ);
-            if (report.Objects + report.Sounds == 0) return Refuse(report.Staying > 0 ? "all objects in this tile came from another tile that was moved" : "there are no objects in this tile");
+            var report = CountTiles(new HashSet<(int X, int Z)>(wanted), out var group);
+            var tiles = report.Tiles;
+            if (report.Objects + report.Sounds == 0) return Refuse(report.Staying > 0 ? "all objects there came from another tile that was moved" : "there are no objects there");
             if (report.Track + report.Roads > 0 && !TdbSession.Ready) return Refuse(TdbSession.Busy ? "the track database is still loading" : "the track database is not available, and this tile has track");
 
-            var label = "shift of tile " + tileX + " " + tileZ;
+            var label = "shift of " + NameOf(tiles);
             // Paths first: which spike belongs to which object is told by where the objects are now.
-            var paths = PlanSplineShift(tileX, tileZ, by);
-            var group = ShiftGroup(tileX, tileZ, new TileShiftReport());
-            var homeOf = HomeOf(MarkedRound(new[] { (tileX, tileZ) }));
+            var paths = PlanSplineShift(tiles, by);
+            var homeOf = HomeOf(MarkedRound(tiles));
             var actions = new List<IEditAction>();
             if (TdbSession.Ready)
             {
@@ -119,13 +127,13 @@ namespace Orts.Viewer3D
                     foreach (var model in new[] { tdb, rdb })
                     {
                         if (model == null) continue;
-                        var done = TileShift.Apply(model, TdbSession.Catalog, piece => homeOf(piece) == (tileX, tileZ), by);
+                        var done = TileShift.Apply(model, TdbSession.Catalog, piece => tiles.Contains(homeOf(piece)), by);
                         report.Sections += done.Sections; report.Nodes += done.Nodes; report.Items += done.Items;
                         foreach (var joint in TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap, homeOf).Where(j => !j.Meets))
                         {
                             var a = homeOf(joint.A); var b = homeOf(joint.B);
-                            if (a != (tileX, tileZ) && b != (tileX, tileZ)) continue;
-                            var other = a == (tileX, tileZ) ? b : a;
+                            if (tiles.Contains(a) == tiles.Contains(b)) continue;
+                            var other = tiles.Contains(a) ? b : a;
                             report.Waiting.TryGetValue(other, out var n);
                             report.Waiting[other] = n + 1;
                         }
@@ -145,8 +153,8 @@ namespace Orts.Viewer3D
                     if (o.IsSound)
                     {
                         var at = new Vector3(p.X, p.Y, p.Z) + by;
-                        if (o.Source is SoundSourceObj source) sounds.Add((tileX, tileZ, source.WsUid, at));
-                        else if (o.Source is SoundRegionObj region) sounds.Add((tileX, tileZ, region.WsUid, at));
+                        if (o.Source is SoundSourceObj source) sounds.Add((o.TileX, o.TileZ, source.WsUid, at));
+                        else if (o.Source is SoundRegionObj region) sounds.Add((o.TileX, o.TileZ, region.WsUid, at));
                         continue;
                     }
                     var before = ObjectState.Capture(o.Source);
@@ -163,20 +171,20 @@ namespace Orts.Viewer3D
             var poles = objects.Count(o => o.Source is TelepoleObj);
             if (poles > 0) report.Notes.Add("The start and end points of " + poles + " telegraph pole line(s) stay in the .w file as they were.");
             if (paths != null) { paths.Redo(); actions.Add(paths); }
-            var log = new TileShiftAction(tileX, tileZ, by);
+            var log = new TileShiftAction(tiles.ToList(), by);
             log.Redo();
             actions.Add(log);
             EditHistory.Done(new GroupAction(label, actions));
-            OreLog.Step(string.Format(System.Globalization.CultureInfo.InvariantCulture, "Tile shift {0} {1} by {2:0.###} east, {3:0.###} north, {4:0.###} up: {5} objects, {6} sounds, {7} sections, {8} nodes, {9} track items",
-                tileX, tileZ, by.X, by.Z, by.Y, objects.Count, sounds.Count, report.Sections, report.Nodes, report.Items));
+            OreLog.Step(string.Format(System.Globalization.CultureInfo.InvariantCulture, "Tile shift: {0}{1} by {2:0.###} east, {3:0.###} north, {4:0.###} up: {5} objects, {6} sounds, {7} sections, {8} nodes, {9} track items",
+                NameOf(tiles), tiles.Count == 1 ? "" : " (" + string.Join(", ", tiles.Take(30).Select(t => t.X + " " + t.Z)) + (tiles.Count > 30 ? ", ..." : "") + ")", by.X, by.Z, by.Y, objects.Count, sounds.Count, report.Sections, report.Nodes, report.Items));
             return report;
         }
 
-        /// <summary>UI thread, right after ShiftTile: the joints of that tile are repaired, in the same undo step. Null = there were none.</summary>
-        public List<TdbRebuildResult> RepairAfterShift(int tileX, int tileZ)
+        /// <summary>UI thread, right after ShiftTiles: the joints of those tiles are repaired, in the same undo step. Null = there were none.</summary>
+        public List<TdbRebuildResult> RepairAfterShift(HashSet<(int X, int Z)> tiles)
         {
-            var results = RepairBorderJoints((tileX, tileZ));
-            if (results != null) EditHistory.CombineLast(2, "shift of tile " + tileX + " " + tileZ);
+            var results = RepairBorderJoints(tiles);
+            if (results != null) EditHistory.CombineLast(2, "shift of " + NameOf(tiles));
             return results;
         }
 
@@ -278,12 +286,12 @@ namespace Orts.Viewer3D
         /// <summary>The list of moved tiles follows Undo and Redo.</summary>
         sealed class TileShiftAction : IEditAction
         {
-            readonly int TileX, TileZ;
+            readonly List<(int X, int Z)> Tiles;
             readonly Vector3 By;
-            public TileShiftAction(int tileX, int tileZ, Vector3 by) { TileX = tileX; TileZ = tileZ; By = by; }
-            public string Description => "shift of tile " + TileX + " " + TileZ;
-            public void Undo() => TileShiftStore.Add(TileX, TileZ, -By);
-            public void Redo() => TileShiftStore.Add(TileX, TileZ, By);
+            public TileShiftAction(List<(int X, int Z)> tiles, Vector3 by) { Tiles = tiles; By = by; }
+            public string Description => "shift of " + NameOf(Tiles);
+            public void Undo() => TileShiftStore.Add(Tiles, -By);
+            public void Redo() => TileShiftStore.Add(Tiles, By);
         }
 
         // ------------------------------------------------------------------ spike paths
@@ -314,23 +322,23 @@ namespace Orts.Viewer3D
             }
         }
 
-        /// <summary>The spikes that go along: those whose nearest object of the path is in the tile. Null when there are none.</summary>
-        SplineShiftAction PlanSplineShift(int tileX, int tileZ, Vector3 by)
+        /// <summary>The spikes that go along: those whose nearest object of the path is in one of the tiles. Null when there are none.</summary>
+        SplineShiftAction PlanSplineShift(HashSet<(int X, int Z)> tiles, Vector3 by)
         {
+            var around = new HashSet<(int X, int Z)>(Around(tiles));
             EnsureSplinesLoaded();
             List<SplineRecord> records;
             lock (SplineRecords) records = SplineRecords.ToList();
             var action = new SplineShiftAction(by);
             foreach (var record in records)
             {
-                bool Near(int x, int z) => Math.Abs(x - tileX) <= 1 && Math.Abs(z - tileZ) <= 1;
-                if (!record.Keys.Any(k => Near(k.TileX, k.TileZ)) && !record.Objects.Any(o => Near(o.TileX, o.TileZ))) continue;
+                if (!record.Keys.Any(k => around.Contains((k.TileX, k.TileZ))) && !record.Objects.Any(o => around.Contains((o.TileX, o.TileZ)))) continue;
                 var objects = ResolveSplineObjects(record).Where(o => o.Source?.Position != null).ToList();
                 if (objects.Count == 0) continue;
                 bool Along(int x, int z, Vector3 p)
                 {
                     var near = objects.OrderBy(o => TrackGeometry.Delta(x, z, p, o.TileX, o.TileZ, new Vector3(o.Source.Position.X, o.Source.Position.Y, o.Source.Position.Z)).LengthSquared()).First();
-                    return (TileMark.Home(near.Source.StaticFlags, near.TileX, near.TileZ) ?? (near.TileX, near.TileZ)) == (tileX, tileZ);
+                    return tiles.Contains(TileMark.Home(near.Source.StaticFlags, near.TileX, near.TileZ) ?? (near.TileX, near.TileZ));
                 }
                 action.Spikes.AddRange(record.Spikes.Where(s => Along(s.TileX, s.TileZ, s.P)));
                 if (record.Start is TrackPose start && Along(start.TileX, start.TileZ, start.P)) action.Ends.Add((record, true));
@@ -355,8 +363,8 @@ namespace Orts.Viewer3D
 
         /// <summary>UI thread: rebuild the nodes round every joint between tiles that needs it. Pieces that lie apart get open ends, ends
         /// that meet are linked. One undo step; null when nothing was to be done.</summary>
-        /// <param name="only">Only the joints of this tile (after its move); null = all.</param>
-        public List<TdbRebuildResult> RepairBorderJoints((int X, int Z)? only = null)
+        /// <param name="only">Only the joints of these tiles (after their move); null = all.</param>
+        public List<TdbRebuildResult> RepairBorderJoints(HashSet<(int X, int Z)> only = null)
         {
             if (RouteAccess.ReadOnly || !TdbSession.Ready) return null;
             var results = new List<TdbRebuildResult>();
@@ -367,7 +375,7 @@ namespace Orts.Viewer3D
                 {
                     if (model == null) continue;
                     var keys = new HashSet<PieceKey>(TileShift.Joints(model, TdbSession.Catalog, TdbSession.Settings.JoinGap, homeOf)
-                        .Where(j => only == null || homeOf(j.A) == only || homeOf(j.B) == only).SelectMany(j => new[] { j.A, j.B }));
+                        .Where(j => only == null || only.Contains(homeOf(j.A)) || only.Contains(homeOf(j.B))).SelectMany(j => new[] { j.A, j.B }));
                     var layouts = new List<PieceLayout>();
                     foreach (var tile in keys.GroupBy(k => (k.TileX, k.TileZ)))
                     {

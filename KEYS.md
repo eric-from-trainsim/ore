@@ -277,6 +277,7 @@ Change history:
 - 2026-12-31 01:42 UTC  F2: Static flags and Grade are rows of the property table, which is under the rotation; moving table rows are last. Enter in the table applies. Copy position and Copy position + rotation buttons.
 - 2026-12-31 01:49 UTC  Only the camera's tile and the 8 around it are loaded, without the distant mountains (Settings > Viewport > Load only the 9 nearest tiles; off = as Open Rails).
 - 2026-12-31 02:07 UTC  Lift and shift tile: joints are repaired with each move (tick). Names and lines of platforms, sidings and speed posts follow a move before the save.
+- 2026-12-31 02:14 UTC  Plan view, right-click > Lift and shift tiles: the selected tiles are moved together, in one Undo step.
 
 ## Starting ORE
 
@@ -1025,6 +1026,7 @@ Right-click a tile. Each entry is switched on and off by clicking it; the tick s
 - **Clear imagery**: the map pictures give way to the ground texture used most on the tile (or beside it). Their files in TERRTEX are deleted at the save. Downloaded images stay in the cache (Map tab > Clear cache).
 - **Remove tile (terrain and imagery)**: the tile's files in TILES and TERRTEX are deleted at the save and the quad tree (TD) is updated. The .w file with its objects and track stays.
 - **Stop all tile jobs** empties the queue.
+- **Lift and shift tiles...**: opens Tools > Lift and shift tile for the selected tiles; nothing moves until you click Move there.
 
 You can mark as many tiles as you like and go on working; they are done one after the other, also with the plan view closed. Waiting tiles have a frame, the running one shows how far it is, removed ones are crossed until the save. Each tile is one Ctrl+Z step, and nothing is deleted before Ctrl+S. **Deleted files have no backup**: after the save, undo can bring the terrain back but not the pictures (download them again). Jobs wait while the Height or Map tab is working. Leaving the route asks when tiles are still waiting.
 
@@ -1322,6 +1324,9 @@ signals, forests and sounds, and its places in the track and road databases.
   the next session (ORE-route.ini [TileShift]).
 - **Move tile**: one Undo step; Ctrl+S saves. The tiles moved so far are listed, and a tile in the list is only moved again after
   a question.
+- **Several tiles**: select them in the plan view (Ctrl + click, or Shift and a box), right-click one of them > **Lift and shift tiles...**.
+  They move together in one Undo step, and the track between them stays joined. ORE asks what to do with tiles that were moved before;
+  tiles without objects are left out. **One tile instead** goes back to the tile under the camera.
 - **TDB nodes**: every section, junction, end node and track item on the moved pieces goes along. Node numbers, links and signal
   links stay, so nothing needs a rebuild. Track into the next tile has a gap until that tile is moved by the same offsets; the
   window names the tiles that wait.

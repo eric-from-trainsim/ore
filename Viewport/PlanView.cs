@@ -37,6 +37,7 @@
 //   2026-12-29 14:46 UTC  User: OSM as a key below the topo maps: tick OSM map (planViewStreets). The topo maps have their own opacity and offset (button Topo map...).
 //   2026-12-30 04:51 UTC  User: tiles found by Tools > Tile cleanup are marked: too far from track, or near track and not in the quadtree.
 //   2026-12-30 05:31 UTC  Fixed (user): tiles whose empty .w file was removed by Tools > Tile cleanup stayed pale green until the route was opened again.
+//   2026-12-31 02:14 UTC  User: right-click > Lift and shift tiles, for the selected ones.
 //                         They have the cross of a removed tile until the save, also when they had no terrain.
 
 using System;
@@ -98,6 +99,9 @@ namespace ORE
         const int MostTiles = 5000;
         /// <summary>From here on a download asks first.</summary>
         const int ManyTiles = 50;
+
+        /// <summary>Opens Lift and shift tile for these tiles.</summary>
+        public Action<IReadOnlyCollection<(int X, int Z)>> ShiftTiles;
 
         void ClearMarked()
         {
@@ -168,6 +172,16 @@ namespace ORE
                 var item = new ToolStripMenuItem("Forget what went wrong" + (several ? " (" + wrong.Count + ")" : ""));
                 item.Click += (s, e) => { foreach (var j in wrong) TileJobs.Drop(j); };
                 menu.Items.Add(item);
+            }
+            if (ShiftTiles != null)
+            {
+                var shift = new ToolStripMenuItem(several ? "Lift and shift " + tiles.Count + " tiles..." : "Lift and shift tile...")
+                {
+                    ToolTipText = "Move their objects, track, roads and signals by the same distance, in one Undo step. Terrain stays", Enabled = !ORE.Formats.RouteAccess.ReadOnly,
+                };
+                shift.Click += (s, e) => ShiftTiles(tiles);
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add(shift);
             }
             // EXPERIMENTAL-OSM
             if (OsmTool.On) menu.Items.Add(new ToolStripSeparator());

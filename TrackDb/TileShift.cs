@@ -277,11 +277,14 @@ namespace ORE.TrackDb
         }
 
         /// <summary>A tile was moved by this much (an undo gives the opposite).</summary>
-        public static void Add(int tileX, int tileZ, Vector3 by)
+        public static void Add(IEnumerable<(int X, int Z)> tiles, Vector3 by)
         {
-            moved.TryGetValue((tileX, tileZ), out var total);
-            total += by;
-            if (total.Length() < 0.0005f) moved.Remove((tileX, tileZ)); else moved[(tileX, tileZ)] = total;
+            foreach (var tile in tiles)
+            {
+                moved.TryGetValue(tile, out var total);
+                total += by;
+                if (total.Length() < 0.0005f) moved.Remove(tile); else moved[tile] = total;
+            }
             Dirty = true;
             Version++;
             Changed?.Invoke();

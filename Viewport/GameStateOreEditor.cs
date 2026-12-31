@@ -235,6 +235,7 @@
 //   2026-12-30 18:07 UTC  The log tells what closed the window: the close button, Alt+F4, Windows, another program or a menu.
 //   2026-12-30 18:11 UTC  User: a double click on the plan view's close button closed ORE too. A close within 1.5 s after a pane or window closed is left out.
 //   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. Leaving with one running asks the same question as for the plan view's queue; Reopen goes on with it.
+//   2026-12-31 02:14 UTC  User: Lift and shift tile opens from the plan view with its selected tiles.
 
 using System;
 using System.Collections.Generic;
@@ -1564,7 +1565,7 @@ namespace Orts.Viewer3D.Processes
             };
             try
             {
-                PlanView = new ORE.PlanView(Viewer.EditorSelection, Start.RoutePath, CameraPlace, MoveCameraFromPlan, ShowTopoOffset);
+                PlanView = new ORE.PlanView(Viewer.EditorSelection, Start.RoutePath, CameraPlace, MoveCameraFromPlan, ShowTopoOffset) { ShiftTiles = tiles => ShowTileShift(tiles) };
                 PlanHost = new ORE.EditorLayout.DockHost(PlanView, "Plan view", "Plan", 5, "planViewDockSide") { DefaultFloatSize = new System.Drawing.Size(560, 560) };
             }
             catch (Exception error)
@@ -3041,7 +3042,7 @@ namespace Orts.Viewer3D.Processes
         ORE.TileShiftWindow TileShiftWindow;
 
         /// <summary>Tools > Lift and shift tile.</summary>
-        void ShowTileShift()
+        void ShowTileShift(IReadOnlyCollection<(int X, int Z)> tiles = null)
         {
             if (Viewer.EditorSelection == null) return;
             RunGuarded(() =>
@@ -3052,6 +3053,7 @@ namespace Orts.Viewer3D.Processes
                         results => TdbReportWindow.ShowReport(GameForm, Viewer, "ORE - joints between tiles", results));
                     TileShiftWindow.Show(GameForm);
                 }
+                if (tiles != null) TileShiftWindow.Pick(tiles);
                 TileShiftWindow.Activate();
             });
         }

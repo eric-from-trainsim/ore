@@ -9,6 +9,7 @@
 //   2026-12-26 23:09 UTC  User: Finish shifting...; the tile line tells how many objects came from another tile.
 //   2026-12-27 21:01 UTC  User: Find shifted tiles, from the .w files and their backups, for a list that was lost.
 //   2026-12-31 02:07 UTC  User: joints are repaired right after Move tile, in the same Undo step (tick, on by default).
+//   2026-12-31 02:14 UTC  User: the tiles selected in the plan view are moved together (Pick).
 
 using System;
 using System.Collections.Generic;
@@ -34,6 +35,15 @@ namespace ORE
         readonly Label Content, Status;
         readonly Timer Watch = new Timer { Interval = 400 };
         (int X, int Z)? Counted;
+        /// <summary>The tiles from the plan view, or null = the one tile of the window.</summary>
+        HashSet<(int X, int Z)> Picked;
+        readonly Control TileRow, PickedRow;
+        readonly Label PickedText;
+        readonly Button MoveButton;
+        /// <summary>More tiles than this are not counted before the move: every .w file has to be read for it.</summary>
+        const int CountUpTo = 40;
+        /// <summary>From here on the move asks first.</summary>
+        const int ManyTiles = 100;
 
         public TileShiftWindow(ObjectSelection selection, string routePath, Func<(int, int)> tileHere, Action<List<TdbRebuildResult>> showResults)
         {
@@ -101,14 +111,20 @@ namespace ORE
             tips.SetToolTip(days, "Only .w files saved in this many days are looked at");
             Controls.Add(Row(Text_("Tiles moved so far:"), Button_("Find shifted tiles", "For tiles that are missing below: compares the .w files with their backups and lists the tiles whose objects all moved by the same distance", () => Find((int)days.Value)), Text_("saved in the last"), days, Text_("days")));
             Controls.Add(Row(AutoRepair));
-            Controls.Add(Row(Button_("Move tile", "Move every object, track piece, road and sound of the tile, and its track database nodes and items (one Undo step)", MoveTile),
+            MoveButton = Button_("Move tile", "Move every object, track piece, road and sound of the tile, and its track database nodes and items (one Undo step)", MoveTiles);
+            Controls.Add(Row(MoveButton,
                 Button_("Repair joints between tiles...", "After the last tile: where a moved tile meets one that was not moved, give both tracks an open end; link open ends that meet", Repair),
                 Button_("Finish shifting...", "After the last tile and its save: take the marks off the objects that went to another tile, and empty the list below", Finish)));
             Controls.Add(Row(Caption("Vertical, up + / down - (m)"), Up));
             Controls.Add(Row(Caption("North + / south - (m)"), North));
             Controls.Add(Row(Caption("East + / west - (m)"), East));
             Controls.Add(Content);
-            Controls.Add(Row(Text_("Tile:"), TileX, TileZ, Follow));
+            PickedText = Text_("");
+            PickedText.Font = new Font(Font, FontStyle.Bold);
+            PickedRow = Row(PickedText, Button_("One tile instead", "Back to the tile under the camera. The selection in the plan view stays", () => Pick(null)));
+            PickedRow.Visible = false;
+            Controls.Add(PickedRow);
+            Controls.Add(TileRow = Row(Text_("Tile:"), TileX, TileZ, Follow));
 
             Watch.Tick += (s, e) => Look();
             TileShiftStore.Changed += FillList;
@@ -124,6 +140,19 @@ namespace ORE
             FillList();
             Look();
             Watch.Start();
+        }
+
+        /// <summary>These tiles are moved together; null = one tile again.</summary>
+        public void Pick(IEnumerable<(int X, int Z)> tiles)
+        {
+            Picked = tiles == null ? null : new HashSet<(int X, int Z)>(tiles);
+            if (Picked?.Count == 0) Picked = null;
+            PickedText.Text = Picked == null ? "" : Picked.Count == 1 ? "Tile " + Picked.First().X + " " + Picked.First().Z + " from the plan view" : Picked.Count + " tiles selected in the plan view";
+            TileRow.Visible = Picked == null;
+            PickedRow.Visible = Picked != null;
+            MoveButton.Text = Picked?.Count > 1 ? "Move " + Picked.Count + " tiles" : "Move tile";
+            Counted = null;
+            Look();
         }
 
         Vector3 Offset => new Vector3((float)East.Value, (float)Up.Value, (float)North.Value);
@@ -151,10 +180,13 @@ namespace ORE
         {
             var tile = ((int)TileX.Value, (int)TileZ.Value);
             Counted = tile;
-            var c = Selection.CountTile(tile.Item1, tile.Item2);
-            Content.Text = c.Objects + c.Sounds == 0 ? "No objects in this tile"
+            var moved = Picked?.Count(TileShiftStore.Tiles.ContainsKey) ?? 0;
+            var already = moved > 0 ? "; " + (moved == Picked.Count ? "already moved" : moved + " of the tiles already moved") : "";
+            if (Picked?.Count > CountUpTo) { Content.Text = "The objects are counted when they are moved" + already; return; }
+            var c = Selection.CountTiles(Picked ?? new HashSet<(int X, int Z)> { tile });
+            Content.Text = c.Objects + c.Sounds == 0 ? (Picked?.Count > 1 ? "No objects in these tiles" : "No objects in this tile")
                 : c.Objects + " objects, " + c.Track + " of them track and " + c.Roads + " road; " + c.Sounds + " sounds"
-                + (TileShiftStore.Tiles.TryGetValue(tile, out var by) ? "; already moved" : "")
+                + (Picked != null ? already : TileShiftStore.Tiles.ContainsKey(tile) ? "; already moved" : "")
                 + (c.Staying > 0 ? "; " + c.Staying + " from another tile stay" : "") + (c.Along > 0 ? "; " + c.Along + " of them in the next tile's file" : "");
         }
 
@@ -179,27 +211,59 @@ namespace ORE
             if (state != null) state.RunGuarded(work); else work();
         }
 
-        void MoveTile()
+        /// <summary>Asks about tiles that were moved before; null = cancelled.</summary>
+        HashSet<(int X, int Z)> ToMove(Vector3 by)
+        {
+            var tiles = new HashSet<(int X, int Z)>(Picked ?? new HashSet<(int X, int Z)> { ((int)TileX.Value, (int)TileZ.Value) });
+            var before = tiles.Where(TileShiftStore.Tiles.ContainsKey).ToList();
+            if (before.Count > 0 && before.Count == tiles.Count)
+            {
+                var text = tiles.Count == 1 ? "Tile " + before[0].X + " " + before[0].Z + " was already moved: " + Say(TileShiftStore.Tiles[before[0]]) + ". Move it again?"
+                    : "All " + tiles.Count + " tiles were already moved. Move them again?";
+                return MessageBox.Show(this, text, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes ? tiles : null;
+            }
+            if (before.Count > 0)
+            {
+                var ways = before.Select(t => Say(TileShiftStore.Tiles[t])).Distinct().ToList();
+                var answer = MessageBox.Show(this, before.Count + " of the " + tiles.Count + " tiles were already moved" + (ways.Count == 1 ? " (" + ways[0] + ")" : "") + ".\r\n\r\nYes: leave them where they are and move only the other "
+                    + (tiles.Count - before.Count) + ".\r\nNo: move all " + tiles.Count + ", these once more.", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (answer == DialogResult.Cancel) return null;
+                if (answer == DialogResult.Yes) tiles.ExceptWith(before);
+            }
+            if (tiles.Count >= ManyTiles && MessageBox.Show(this, "Move " + tiles.Count + " tiles " + Say(by) + "? This can take minutes, and ORE does not answer until it is done. Every changed .w file is written at the next save.",
+                Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return null;
+            return tiles;
+        }
+
+        void MoveTiles()
         {
             var by = Offset;
-            var (x, z) = ((int)TileX.Value, (int)TileZ.Value);
-            if (TileShiftStore.Tiles.TryGetValue((x, z), out var before)
-                && MessageBox.Show(this, "Tile " + x + " " + z + " was already moved: " + Say(before) + ". Move it again?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-                return;
+            var tiles = ToMove(by);
+            if (tiles == null) return;
             Keep();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            if (tiles.Count > 1) { Status.Text = "Moving " + tiles.Count + " tiles..."; Status.Refresh(); }
+            Cursor = Cursors.WaitCursor;
             TileShiftReport report = null;
             List<TdbRebuildResult> repaired = null;
-            Guarded(() =>
+            try
             {
-                report = Selection.ShiftTile(x, z, by);
-                if (AutoRepair.Checked && report.Problem == null) repaired = Selection.RepairAfterShift(x, z);
-            });
+                Guarded(() =>
+                {
+                    report = Selection.ShiftTiles(tiles, by);
+                    if (AutoRepair.Checked && report.Problem == null) repaired = Selection.RepairAfterShift(report.Tiles);
+                });
+            }
+            finally { Cursor = Cursors.Default; }
             if (report == null) return;
+            OreLog.Step("Tile shift: " + tiles.Count + " tile(s) took " + clock.ElapsedMilliseconds + " ms");
             if (report.Problem != null) { Status.Text = "Not moved: " + report.Problem; return; }
-            var text = "Tile " + x + " " + z + " moved " + Say(by) + ": " + report.Objects + " objects, " + report.Sounds + " sounds, "
+            var one = tiles.First();
+            var empty = tiles.Count - report.Tiles.Count;
+            var text = (tiles.Count == 1 ? "Tile " + one.X + " " + one.Z : report.Tiles.Count + " tiles") + " moved " + Say(by) + (empty > 0 ? " (" + empty + " without objects left out)" : "") + ": " + report.Objects + " objects, " + report.Sounds + " sounds, "
                 + report.Sections + " track sections, " + report.Nodes + " junctions and ends, " + report.Items + " track items.";
             if (report.Waiting.Count > 0)
-                text += " Track to tile " + string.Join(", ", report.Waiting.OrderBy(w => w.Key).Select(w => w.Key.X + " " + w.Key.Z + " (" + w.Value + ")")) + (repaired != null ? " has open ends until that tile is moved too." : " has a gap until that tile is moved too.");
+                text += " Track to tile " + string.Join(", ", report.Waiting.OrderBy(w => w.Key).Take(6).Select(w => w.Key.X + " " + w.Key.Z + " (" + w.Value + ")")) + (report.Waiting.Count > 6 ? " and " + (report.Waiting.Count - 6) + " more" : "") + (repaired != null ? " has open ends until that tile is moved too." : " has a gap until that tile is moved too.");
             if (repaired != null)
             {
                 var problems = repaired.Sum(r => r.Rows.Count(p => p.IsProblem));
