@@ -275,6 +275,7 @@ Change history:
 - 2026-12-30 21:08 UTC  A changed StaticDetailLevel also moves the object under the Tr_Watermark of that level at the save; copies keep the level of their source.
 - 2026-12-30 21:19 UTC  A saved .w file has its objects grouped by StaticDetailLevel, one Tr_Watermark a level, all above 10 under 10. Setting Delete Tr watermarks removed.
 - 2026-12-31 01:42 UTC  F2: Static flags and Grade are rows of the property table, which is under the rotation; moving table rows are last. Enter in the table applies. Copy position and Copy position + rotation buttons.
+- 2026-12-31 01:49 UTC  Only the camera's tile and the 8 around it are loaded, without the distant mountains (Settings > Viewport > Load only the 9 nearest tiles; off = as Open Rails).
 
 ## Starting ORE
 

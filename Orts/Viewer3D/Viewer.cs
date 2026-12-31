@@ -1322,7 +1322,7 @@ namespace Orts.Viewer3D
 
                 Simulator.Settings.SuppressConfirmations = suppressConfirmationsEntry;
                 Settings.SuppressConfirmations = suppressConfirmationsEntry;
-                Settings.Save();
+                Settings.Save("SuppressConfirmations"); // ORE: only this one, the viewing distance may be ORE's own (OreViewport.LimitTiles)
             }
 
             //ALT-F10 : display request stop info for player train - to be restored later when user setting can be defined

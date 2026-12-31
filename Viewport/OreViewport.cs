@@ -13,6 +13,7 @@
 //   2026-12-20 15:02 UTC  Loading splash (OreSplash) shown while the route loads; closed on the first frame or when the window closes.
 //   2026-12-23 22:36 UTC  User: libraries in a subfolder; program files are looked for there (ProgramFolders).
 //   2026-12-29 23:51 UTC  Closing: the graphics are left to Windows (user's log: ORE took 107 s to close and kept the route locked).
+//   2026-12-31 01:49 UTC  User: only the camera's tile and the 8 around it are loaded (onlyNearTiles): no distant mountains, viewing distance at most 2000 m.
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -28,6 +29,19 @@ namespace ORE
         [DllImport("kernel32.dll", CallingConvention = CallingConvention.StdCall)]
         static extern bool SetDllDirectory(string pathName);
 
+        /// <summary>The camera's tile and the 8 around it, unless the user wants all that Open Rails shows. Only for this run:
+        /// nothing may save these settings as a whole, they are Open Rails' own.</summary>
+        internal static void LimitTiles(UserSettings settings, bool onlyNear)
+        {
+            if (onlyNear)
+            {
+                settings.DistantMountains = false;
+                settings.ViewingDistance = Math.Min(settings.ViewingDistance, 2000);   // more than 2048 m is a second ring of tiles
+            }
+            var ring = 2 * (int)Math.Ceiling(settings.ViewingDistance / 2048f) + 1;
+            OreLog.Step("Viewport: viewing distance " + settings.ViewingDistance + " m, " + ring + " x " + ring + " tiles, distant mountains " + (settings.DistantMountains ? "on" : "off"));
+        }
+
         /// <summary>
         /// Runs the viewport on the calling (main, STA) thread until its window is closed.
         /// </summary>
@@ -40,6 +54,7 @@ namespace ORE
             // draws the route the way the simulator does on this computer.
             OreLog.Step("Viewport: reading Open Rails settings");
             var settings = new UserSettings(new string[0]);
+            LimitTiles(settings, EditorSettings.Current.GetBool("onlyNearTiles", true));
 
             // Same as RunActivity: OpenAL32.dll is loaded from Native\X64 or Native\X86.
             var nativePath = Path.Combine(ProgramFolders.Libraries, "Native", Environment.Is64BitProcess ? "X64" : "X86");
