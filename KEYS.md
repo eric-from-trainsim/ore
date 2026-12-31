@@ -280,6 +280,7 @@ Change history:
 - 2026-12-31 02:14 UTC  Plan view, right-click > Lift and shift tiles: the selected tiles are moved together, in one Undo step.
 - 2026-12-31 02:33 UTC  Lift and shift tile: Move train paths too (tick), Bring paths along.
 - 2026-12-31 04:19 UTC  Plan view: Shift + box works over the whole route, and the number of selected tiles stands on the map.
+- 2026-12-31 04:22 UTC  Plan view: button Select tiles with objects.
 
 ## Starting ORE
 
@@ -1020,7 +1021,8 @@ when a map is loading, when the server gives no answer (asked again after a minu
 **Several tiles at once**: hold **Shift** and draw a box, every tile it touches is selected; hold **Ctrl** and click to select or let go single tiles. Both add to
 what is selected. The selection stays while you drag, zoom or click the map. A right-click on a selected tile then acts on all of them, a right-click
 beside them on that tile only (Lift and shift is there for the selected ones as well). The number of selected tiles stands at the top left of the map.
-A box over more than 5000 squares, such as the whole route, takes the tiles that have a .w file. **Esc** in the plan view, or right-click > Clear tile selection, lets them go. Clear imagery and Remove leave out tiles without
+A box over more than 5000 squares, such as the whole route, takes the tiles that have a .w file. The button **Select tiles with objects** selects every tile of the route that has objects, track or sounds,
+and lets go of the rest; empty tiles stay out. **Esc** in the plan view, or right-click > Clear tile selection, lets them go. Clear imagery and Remove leave out tiles without
 terrain; a download of 50 tiles or more asks first.
 
 Right-click a tile. Each entry is switched on and off by clicking it; the tick shows what the tile has been asked for (a filled box: only some of the selected ones).
@@ -1327,7 +1329,7 @@ signals, forests and sounds, and its places in the track and road databases.
   the next session (ORE-route.ini [TileShift]).
 - **Move tile**: one Undo step; Ctrl+S saves. The tiles moved so far are listed, and a tile in the list is only moved again after
   a question.
-- **Several tiles**: select them in the plan view (Ctrl + click, or Shift and a box), right-click one of them > **Lift and shift tiles...**.
+- **Several tiles**: select them in the plan view (**Select tiles with objects** for the whole route, Ctrl + click, or Shift and a box), right-click one of them > **Lift and shift tiles...**.
   They move together in one Undo step, and the track between them stays joined. ORE asks what to do with tiles that were moved before;
   tiles without objects are left out. **One tile instead** goes back to the tile under the camera.
 - **TDB nodes**: every section, junction, end node and track item on the moved pieces goes along. Node numbers, links and signal

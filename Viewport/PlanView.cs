@@ -41,6 +41,7 @@
 //   2026-12-31 02:14 UTC  User: right-click > Lift and shift tiles, for the selected ones.
 //   2026-12-31 04:19 UTC  Fixed (user: no sign of tiles being selected): a box over more than 5000 squares selected nothing. It now takes the route's own
 //                         tiles in it. The number of selected tiles stands on the map, and the menu beside them offers Lift and shift for them too.
+//   2026-12-31 04:22 UTC  User: button Select tiles with objects.
 
 using System;
 using System.Collections.Generic;
@@ -73,6 +74,7 @@ namespace ORE
 
         // ------------------------------------------------------------------ selected tiles
 
+        readonly Button withObjects;
         /// <summary>Tiles selected with Ctrl or Shift. They stay selected while the map is moved or zoomed; Esc or the menu lets them go.</summary>
         readonly HashSet<(int X, int Z)> marked = new HashSet<(int X, int Z)>();
         /// <summary>The corners of the box being drawn with Shift, in the window.</summary>
@@ -112,6 +114,31 @@ namespace ORE
             marked.Clear(); boxFrom = null;
             canvas.Capture = false;
             ShowMarked();
+        }
+
+        /// <summary>Selects every tile of the route that has objects, track or sounds, with the unsaved changes; the rest is let go.</summary>
+        async void SelectTilesWithObjects()
+        {
+            withObjects.Enabled = false;
+            info.Text = "Looking for tiles with objects...";
+            try
+            {
+                var tiles = await Task.Run(() => WorldFileFacts.TilesWithObjects(routeFolder));
+                if (IsDisposed) return;
+                foreach (var tile in WorldEdits.Snapshot().Keys)
+                    if (selection.ObjectsInTile(tile.Item1, tile.Item2).Count > 0) tiles.Add(tile); else tiles.Remove(tile);
+                tiles.ExceptWith(ORE.Terrain.TileFileList.WaitingWorlds);
+                boxFrom = null;
+                marked.Clear();
+                marked.UnionWith(tiles);
+                ShowMarked(tiles.Count == 0 ? "No tiles with objects" : null);
+            }
+            catch (Exception error)
+            {
+                OreLog.Write("Plan view: tiles with objects: " + error);
+                if (!IsDisposed) ShowMarked("That did not work: " + error.Message);
+            }
+            finally { if (!IsDisposed) withObjects.Enabled = true; }
         }
 
         void ShowMarked(string text = null)
@@ -480,7 +507,10 @@ namespace ORE
             follow.CheckedChanged += (s, e) => { if (follow.Checked) CentreOnCamera(); };
             var home = new Button { Text = "Camera", AutoSize = true };
             home.Click += (s, e) => CentreOnCamera();
-            bar.Controls.AddRange(new Control[] { showObjects, showItems, showRailways, showStreets, showTopo, sheets, follow, home });
+            withObjects = new Button { Text = "Select tiles with objects", AutoSize = true };
+            withObjects.Click += (s, e) => SelectTilesWithObjects();
+            new ToolTip().SetToolTip(withObjects, "Selects every tile that has objects, track or sounds; empty tiles stay out. Then right-click the map > Lift and shift. Esc lets them go");
+            bar.Controls.AddRange(new Control[] { showObjects, showItems, showRailways, showStreets, showTopo, sheets, follow, home, withObjects });
             info = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = 18, TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 8f) };
             canvas = new DoubleBufferedBox { Dock = DockStyle.Fill, BackColor = Color.FromArgb(236, 236, 228) };
             canvas.Paint += (s, e) => PaintMap(e.Graphics);

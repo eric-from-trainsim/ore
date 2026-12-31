@@ -80,6 +80,31 @@ namespace ORE
             catch (Exception e) when (e is IOException || e is InvalidDataException || e is UnauthorizedAccessException) { return false; }
         }
 
+        static readonly Regex SoundWord = new Regex(@"\bSound(source|region)\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        /// <summary>Tiles whose files on disk hold an object or a sound. A file that is online only is not fetched for this, and one that can't be read counts as having objects.</summary>
+        public static HashSet<(int X, int Z)> TilesWithObjects(string routePath)
+        {
+            var found = new HashSet<(int X, int Z)>();
+            var world = FilesOf(routePath, true);
+            var sounds = world.Select(System.IO.Path.GetDirectoryName).Distinct().SelectMany(Directory.EnumerateFiles).Where(f => System.IO.Path.GetExtension(f).Equals(".ws", StringComparison.OrdinalIgnoreCase));
+            Parallel.ForEach(world.Concat(sounds).ToList(), new ParallelOptions { MaxDegreeOfParallelism = 4 }, file =>
+            {
+                var sound = file.EndsWith("s", StringComparison.OrdinalIgnoreCase);
+                var name = sound ? file.Substring(0, file.Length - 1) : file;
+                if (!TrackPieces.TileOf(name, out var x, out var z) || !System.IO.Path.GetFileName(name).Equals(TrackPieces.WorldFileName(x, z), StringComparison.OrdinalIgnoreCase)) return;
+                if (!OnlineFiles.IsOnlineOnly(new FileInfo(file)) && (sound ? NoSounds(file) : IsEmpty(file))) return;
+                lock (found) found.Add((x, z));
+            });
+            return found;
+        }
+
+        static bool NoSounds(string path)
+        {
+            try { return WorldFileWriter.TryDecode(File.ReadAllBytes(path), out var text, out _, out _) && !SoundWord.IsMatch(text); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
+        }
+
         /// <summary>The route's .w files, those with additions for Open Rails (WORLD\OpenRails) too.</summary>
         public static List<string> FilesOf(string routePath, bool additions)
         {
