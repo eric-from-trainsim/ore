@@ -13,6 +13,7 @@
 //   2026-12-31 02:07 UTC  User: a move repairs the joints of its tile itself (RepairAfterShift), in the same undo step.
 //   2026-12-31 02:13 UTC  User: several tiles (selected in the plan view) are shifted in one pass and one undo step (ShiftTiles). Joints between them stay closed.
 //   2026-12-31 02:33 UTC  User: train paths go along with a shift (PlanPathShift), and can be brought to tiles that were moved before.
+//   2026-12-31 04:33 UTC  User: signals, mileposts and platforms that a shift takes past a border go to the next tile's .w file as well; ones saved in the old tile follow at the next save.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -193,16 +194,42 @@ namespace Orts.Viewer3D
             return results;
         }
 
+        bool LookedForLeftBehind;
+        static readonly System.Text.RegularExpressions.Regex PlaceInFile = new System.Text.RegularExpressions.Regex(@"\bPosition\s*\(\s*(\S+)\s+\S+\s+(\S+?)\s*\)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>Once in a session: moved tiles whose saved .w file has an object past the border (builds up to 142 left signals and posts there).</summary>
+        void FindLeftBehind()
+        {
+            if (LookedForLeftBehind) return;
+            LookedForLeftBehind = true;
+            TileShiftStore.Open(Viewer.Simulator.RoutePath);
+            bool Past(string number) => float.TryParse(number, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && Math.Abs(v) > TileBorder.Half;
+            foreach (var tile in TileShiftStore.Tiles.Keys)
+            {
+                if (ShiftedFiles.Contains(tile)) continue;
+                try
+                {
+                    var file = new System.IO.FileInfo(WorldPathOf(tile.X, tile.Z));
+                    if (!file.Exists || OnlineFiles.IsOnlineOnly(file)) continue;
+                    if (PlaceInFile.Matches(System.IO.File.ReadAllText(file.FullName)).Any(m => Past(m.Groups[1].Value) || Past(m.Groups[2].Value))) ShiftedFiles.Add(tile);
+                }
+                catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException) { OreLog.Step("Tile shift: tile " + tile.X + " " + tile.Z + " not read: " + error.Message); }
+            }
+        }
+
         /// <summary>UI thread, before a save: objects of shifted tiles that lie past the border of their .w file's tile go to the tile they
         /// stand in, marked with the tile they started in. Track in the databases keeps its place there and gets its new tile and UiD.
         /// One undo step of its own. Returns how many went.</summary>
         public int SettleShifted()
         {
-            if (ShiftedFiles.Count == 0 || RouteAccess.ReadOnly || TdbSession.Working) return 0;
+            if (RouteAccess.ReadOnly || TdbSession.Working) return 0;
+            FindLeftBehind();
+            if (ShiftedFiles.Count == 0) return 0;
             List<EditorObject> crossing;
             lock (Lock)
                 crossing = ShiftedFiles.SelectMany(t => GetTile(t.X, t.Z)).Where(o => !o.Deleted && !o.IsSound && o.Source?.Position != null
-                    && TileBorder.Outside(o.Source.Position.X, o.Source.Position.Z) && StaysInTile(o) == null && ShiftHome(o) != null
+                    && TileBorder.Outside(o.Source.Position.X, o.Source.Position.Z) && StaysInTile(o, true) == null && ShiftHome(o) != null
                     && (TdbSession.Ready || !TdbSession.IsTrackPiece(o.Source))).ToList();
             var swaps = new List<TileSwap>();
             foreach (var from in crossing)

@@ -16,6 +16,7 @@
 //   2026-12-26 00:44 UTC  New objects never get a UiD the track or road database still names in that tile (a deleted road that kept its line).
 //   2026-12-26 23:09 UTC  An object of a shifted tile gets the mark of the tile it started in (TileMark). JNodePosn of a switch names the new tile.
 //   2026-12-29 19:07 UTC  A hidden object that changes tile or number stays hidden.
+//   2026-12-31 04:32 UTC  User: after a lift and shift, objects with track items (signals, mileposts, platforms) go to the next tile's .w file too.
 
 using System;
 using System.Collections.Generic;
@@ -69,11 +70,12 @@ namespace Orts.Viewer3D
     public partial class ObjectSelection
     {
         /// <summary>null when the object may go to another tile's .w file, else why it stays in its own.</summary>
-        static string StaysInTile(EditorObject obj)
+        /// <param name="shifted">After a lift and shift: the track items moved along and name no .w file, so their objects can go.</param>
+        static string StaysInTile(EditorObject obj, bool shifted = false)
         {
             if (obj?.Source == null) return "no object";
             if (obj.IsSound) return "sound sources and regions stay in their tile";
-            if (IsItemObject(obj)) return "objects with track items stay in their tile";
+            if (!shifted && IsItemObject(obj)) return "objects with track items stay in their tile";
             if (ORE.Formats.RouteAccess.ReadOnly) return "the route is read-only";
             if (!TdbSession.IsTrackPiece(obj.Source)) return null;
             var key = new PieceKey(obj.TileX, obj.TileZ, (int)obj.Source.UID);

@@ -281,6 +281,7 @@ Change history:
 - 2026-12-31 02:33 UTC  Lift and shift tile: Move train paths too (tick), Bring paths along.
 - 2026-12-31 04:19 UTC  Plan view: Shift + box works over the whole route, and the number of selected tiles stands on the map.
 - 2026-12-31 04:22 UTC  Plan view: button Select tiles with objects.
+- 2026-12-31 04:34 UTC  Lift and shift tile: signals, mileposts and platforms past a border go to the next tile's .w file at the save too, no more Outside its tile rows for them.
 
 ## Starting ORE
 
