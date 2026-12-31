@@ -124,6 +124,7 @@ Change history:
 - 2026-12-30 18:13 UTC  Fixed: a double click on a pane's close button could close ORE.
 - 2026-12-30 18:51 UTC  A running Map tab download can also go on in ORE-Downloads.exe when ORE is closed.
 - 2026-12-30 19:48 UTC  Fixed: an error while typing in the search box of the object list.
+- 2026-12-31 22:42 UTC  Builds 141 to 146 are described in KEYS.md, in the user guide (branch `builds`) and in the beta test script.
 
 ORE is a standalone C# program (.NET 6, Windows Forms, 64-bit) that lives in its own folder, e.g. `E:\ORE`.
 It carries its own copy of the Open Rails libraries it was built with (currently the unstable build

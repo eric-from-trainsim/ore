@@ -286,6 +286,7 @@ Change history:
 - 2026-12-31 14:11 UTC  Terrain pane: **Preset 1** to **Preset 3** for cut and fill and for the brush (Ctrl + click saves). Ballast below rail takes negative values.
 - 2026-12-31 14:34 UTC  Paint along: the texture can match the heading of the track or road or the orientation of a shape, with a rotation and a texture size (Terrain pane, Materials).
 - 2026-12-31 21:18 UTC  **Shift+Y** (brush on): cut and fill for the track inside the brush. Changed heights show at once, the ground at the brush or selection first.
+- 2026-12-31 22:42 UTC  Corrected: which objects stay in their .w file after Lift and shift tile. No new keys.
 
 ## Starting ORE
 
@@ -1366,7 +1367,7 @@ signals, forests and sounds, and its places in the track and road databases.
   and at any time: a marked object stays when the tile it is in now is shifted, and goes along when the tile it started in is
   shifted again. An object dragged over the border by hand after its tile was shifted is marked too. The line below the tile
   tells how many there are.
-- These stay in their .w file and still move once: signals, platforms and other objects with track items, sounds, turntables.
+- These stay in their .w file and still move once: sounds, turntables and transfer tables, dynamic switches and overlay track. Signals, platforms and posts go along like other objects.
 - A new object placed in a tile that is still to be shifted moves with that tile.
 - **Find shifted tiles**: for tiles that are missing in the list. Compares the .w files saved in the last days (2 to start with) with their
   backups; a tile whose objects nearly all moved by the same distance was shifted. It shows what it found and asks before it adds them.
