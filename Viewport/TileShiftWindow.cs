@@ -10,6 +10,7 @@
 //   2026-12-27 21:01 UTC  User: Find shifted tiles, from the .w files and their backups, for a list that was lost.
 //   2026-12-31 02:07 UTC  User: joints are repaired right after Move tile, in the same Undo step (tick, on by default).
 //   2026-12-31 02:14 UTC  User: the tiles selected in the plan view are moved together (Pick).
+//   2026-12-31 02:33 UTC  User: Move train paths too (tick; on when tiles come from the plan view), and Bring paths along for tiles moved before.
 
 using System;
 using System.Collections.Generic;
@@ -29,7 +30,7 @@ namespace ORE
         readonly Func<(int X, int Z)> TileHere;
         readonly Action<List<TdbRebuildResult>> ShowResults;
         readonly NumericUpDown TileX, TileZ;
-        readonly CheckBox Follow, AutoRepair;
+        readonly CheckBox Follow, AutoRepair, WithPaths;
         readonly UnitBox East, North, Up;
         readonly ListView Moved;
         readonly Label Content, Status;
@@ -96,6 +97,8 @@ namespace ORE
             {
                 if (EditorSettings.Current.TrySetText("tileShiftRepair", AutoRepair.Checked ? "true" : "false", out _)) EditorSettings.Current.Save("tileShiftRepair");
             };
+            WithPaths = new CheckBox { Text = "Move train paths too", AutoSize = true };
+            tips.SetToolTip(WithPaths, "The points of the train paths (.pat) go with the track they lie on, also on tiles that were moved before without them. On when the tiles come from the plan view");
             var offset = TileShiftStore.Offset;
             East = Metres(offset.X, 500); North = Metres(offset.Z, 500); Up = Metres(offset.Y, 200);
 
@@ -110,7 +113,7 @@ namespace ORE
             var days = new NumericUpDown { Minimum = 1, Maximum = 60, Value = 2, Width = 50 };
             tips.SetToolTip(days, "Only .w files saved in this many days are looked at");
             Controls.Add(Row(Text_("Tiles moved so far:"), Button_("Find shifted tiles", "For tiles that are missing below: compares the .w files with their backups and lists the tiles whose objects all moved by the same distance", () => Find((int)days.Value)), Text_("saved in the last"), days, Text_("days")));
-            Controls.Add(Row(AutoRepair));
+            Controls.Add(Row(AutoRepair, WithPaths, Button_("Bring paths along", "For the tiles in the list below that were moved without their train paths: their points go to the track again. No object is moved", BringPaths)));
             MoveButton = Button_("Move tile", "Move every object, track piece, road and sound of the tile, and its track database nodes and items (one Undo step)", MoveTiles);
             Controls.Add(Row(MoveButton,
                 Button_("Repair joints between tiles...", "After the last tile: where a moved tile meets one that was not moved, give both tracks an open end; link open ends that meet", Repair),
@@ -136,7 +139,7 @@ namespace ORE
                 Units.Changed -= FillList;
                 Keep();
             };
-            Status.Text = "Terrain, paths, activities and the route's start position stay where they are.";
+            Status.Text = "Terrain, activities and the route's start position stay where they are.";
             FillList();
             Look();
             Watch.Start();
@@ -151,8 +154,22 @@ namespace ORE
             TileRow.Visible = Picked == null;
             PickedRow.Visible = Picked != null;
             MoveButton.Text = Picked?.Count > 1 ? "Move " + Picked.Count + " tiles" : "Move tile";
+            WithPaths.Checked = Picked?.Count > 1;
             Counted = null;
             Look();
+        }
+
+        void BringPaths()
+        {
+            if (Formats.RouteAccess.ReadOnly) { Status.Text = "The route is read-only."; return; }
+            if (!TdbSession.Ready || TdbSession.Working) { Status.Text = "The track database is busy or not loaded yet."; return; }
+            TileShiftReport report = null;
+            Cursor = Cursors.WaitCursor;
+            try { Guarded(() => report = Selection.BringPaths()); }
+            finally { Cursor = Cursors.Default; }
+            if (report == null) return;
+            Status.Text = (report.Paths == 0 ? "No train path was left behind by the tiles in the list." : report.PathPoints + " points of " + report.Paths + " train paths moved to the track again. Ctrl+S saves, Undo takes it back.")
+                + (report.Notes.Count > 0 ? " " + string.Join(" ", report.Notes) : "");
         }
 
         Vector3 Offset => new Vector3((float)East.Value, (float)Up.Value, (float)North.Value);
@@ -250,7 +267,7 @@ namespace ORE
             {
                 Guarded(() =>
                 {
-                    report = Selection.ShiftTiles(tiles, by);
+                    report = Selection.ShiftTiles(tiles, by, WithPaths.Checked);
                     if (AutoRepair.Checked && report.Problem == null) repaired = Selection.RepairAfterShift(report.Tiles);
                 });
             }
@@ -269,6 +286,7 @@ namespace ORE
                 var problems = repaired.Sum(r => r.Rows.Count(p => p.IsProblem));
                 text += " Joints repaired" + (problems > 0 ? "; " + problems + " remark(s), see the log" : "") + ".";
             }
+            if (report.Paths > 0) text += " " + report.PathPoints + " points of " + report.Paths + " train paths went along" + (report.PathOffTrack > 0 ? " (" + report.PathOffTrack + " of them lie on no track)" : "") + ".";
             if (report.Notes.Count > 0) text += " " + string.Join(" ", report.Notes);
             Status.Text = text;
         }

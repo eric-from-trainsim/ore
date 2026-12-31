@@ -12,6 +12,7 @@
 
 //   2026-12-31 02:07 UTC  User: a move repairs the joints of its tile itself (RepairAfterShift), in the same undo step.
 //   2026-12-31 02:13 UTC  User: several tiles (selected in the plan view) are shifted in one pass and one undo step (ShiftTiles). Joints between them stay closed.
+//   2026-12-31 02:33 UTC  User: train paths go along with a shift (PlanPathShift), and can be brought to tiles that were moved before.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -34,6 +35,8 @@ namespace Orts.Viewer3D
         public int Staying, Along;
         /// <summary>The tiles that have objects to move.</summary>
         public readonly HashSet<(int X, int Z)> Tiles = new HashSet<(int X, int Z)>();
+        /// <summary>Train paths: files, points, and how many of the points belong to tiles moved before or lie on no track.</summary>
+        public int Paths, PathPoints, PathEarlier, PathOffTrack;
         public readonly List<string> Notes = new List<string>();
     }
 
@@ -104,7 +107,7 @@ namespace Orts.Viewer3D
         static string NameOf(ICollection<(int X, int Z)> tiles) => tiles.Count == 1 ? "tile " + tiles.First().X + " " + tiles.First().Z : tiles.Count + " tiles";
 
         /// <summary>UI thread: move everything of these tiles (x east, y up, z north, metres). One undo step. Tiles without objects are left out (report.Tiles has the moved ones).</summary>
-        public TileShiftReport ShiftTiles(IEnumerable<(int X, int Z)> wanted, Vector3 by)
+        public TileShiftReport ShiftTiles(IEnumerable<(int X, int Z)> wanted, Vector3 by, bool withPaths = false)
         {
             TileShiftReport Refuse(string why) => new TileShiftReport { Problem = why };
             if (RouteAccess.ReadOnly) return Refuse("the route is read-only");
@@ -118,6 +121,7 @@ namespace Orts.Viewer3D
             var label = "shift of " + NameOf(tiles);
             // Paths first: which spike belongs to which object is told by where the objects are now.
             var paths = PlanSplineShift(tiles, by);
+            var trains = withPaths ? PlanPathShift(tiles, by, report) : null;
             var homeOf = HomeOf(MarkedRound(tiles));
             var actions = new List<IEditAction>();
             if (TdbSession.Ready)
@@ -171,6 +175,7 @@ namespace Orts.Viewer3D
             var poles = objects.Count(o => o.Source is TelepoleObj);
             if (poles > 0) report.Notes.Add("The start and end points of " + poles + " telegraph pole line(s) stay in the .w file as they were.");
             if (paths != null) { paths.Redo(); actions.Add(paths); }
+            if (trains != null) { trains.Redo(); actions.Add(trains); }
             var log = new TileShiftAction(tiles.ToList(), by);
             log.Redo();
             actions.Add(log);
@@ -292,6 +297,53 @@ namespace Orts.Viewer3D
             public string Description => "shift of " + NameOf(Tiles);
             public void Undo() => TileShiftStore.Add(Tiles, -By);
             public void Redo() => TileShiftStore.Add(Tiles, By);
+        }
+
+        // ------------------------------------------------------------------ train paths
+
+        sealed class PathShiftAction : IEditAction
+        {
+            readonly List<(string File, string Before, string After)> Files;
+            public PathShiftAction(List<(string, string, string)> files) { Files = files; }
+            public string Description => "shift of " + Files.Count + " train path(s)";
+            public void Undo() => Give(false);
+            public void Redo() => Give(true);
+            void Give(bool after)
+            {
+                foreach (var (file, before, moved) in Files)
+                    if (!PathEdits.Put(file, after ? before : moved, after ? moved : before))
+                        OreLog.Step("Train path " + System.IO.Path.GetFileName(file) + " left as it is: it was changed since");
+            }
+        }
+
+        /// <summary>The train paths as they are after the move; null when none is touched. Asked before anything moves.</summary>
+        PathShiftAction PlanPathShift(HashSet<(int X, int Z)> tiles, Vector3 by, TileShiftReport report)
+        {
+            var folder = System.IO.Path.Combine(Viewer.Simulator.RoutePath, "PATHS");
+            if (!TdbSession.Ready || TdbSession.Tdb == null || !System.IO.Directory.Exists(folder)) return null;
+            var texts = new List<(string, string)>();
+            foreach (var file in System.IO.Directory.GetFiles(folder, "*.pat"))
+                try { texts.Add((file, PathEdits.Read(file))); }
+                catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException) { report.Notes.Add(System.IO.Path.GetFileName(file) + " could not be read, so it stays as it is."); }
+            TileShiftStore.Open(Viewer.Simulator.RoutePath);
+            var homeOf = HomeOf(MarkedRound(tiles.Union(TileShiftStore.Tiles.Keys)));
+            PathShift.Result plan;
+            lock (TdbSession.Lock)
+                plan = PathShift.Plan(texts, new TrackIndex(TdbSession.Tdb, TdbSession.Catalog), homeOf, TileShiftStore.Tiles, tiles, by);
+            report.Paths = plan.Files.Count; report.PathPoints = plan.Points; report.PathEarlier = plan.Earlier; report.PathOffTrack = plan.OffTrack;
+            OreLog.Step("Tile shift: " + plan.Points + " points of " + plan.Files.Count + " train paths go along, " + plan.Earlier + " of them on tiles moved before, " + plan.OffTrack + " on no track");
+            return plan.Files.Count == 0 ? null : new PathShiftAction(plan.Files);
+        }
+
+        /// <summary>UI thread: the train paths follow the tiles in the list that were moved without them. One undo step.</summary>
+        public TileShiftReport BringPaths()
+        {
+            var report = new TileShiftReport();
+            var action = PlanPathShift(new HashSet<(int X, int Z)>(), Vector3.Zero, report);
+            if (action == null) return report;
+            action.Redo();
+            EditHistory.Done(action);
+            return report;
         }
 
         // ------------------------------------------------------------------ spike paths

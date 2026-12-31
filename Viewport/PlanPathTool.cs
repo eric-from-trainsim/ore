@@ -70,6 +70,7 @@ namespace ORE
         {
             this.surface = surface;
             pathsFolder = System.IO.Path.Combine(routePath, "PATHS");
+            PathEdits.Clear();
             var tips = new ToolTip();
             Bar = new Panel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
             var row = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, WrapContents = true };
@@ -425,6 +426,7 @@ namespace ORE
         public void Load(string file)
         {
             TrainPath read;
+            if (PathEdits.Has(file)) { Say("Save first (Ctrl+S): this path was moved with its tiles, and the file does not have that yet."); return; }
             try { read = TrainPath.FromFile(file, graph); }
             catch (Exception error) { Say(System.IO.Path.GetFileName(file) + " can't be shown: " + error.Message + "."); return; }
             Drop();
@@ -489,6 +491,7 @@ namespace ORE
                 Directory.CreateDirectory(pathsFolder);
                 if (File.Exists(file)) Formats.BackupStore.Copy(file, file + "." + DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture) + ".bak");
                 Formats.RouteTrkFile.SafeWrite(file, path.ToBytes());
+                PathEdits.Forget(file);
             }
             catch (Exception error)
             {

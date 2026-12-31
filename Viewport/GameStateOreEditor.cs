@@ -236,6 +236,7 @@
 //   2026-12-30 18:11 UTC  User: a double click on the plan view's close button closed ORE too. A close within 1.5 s after a pane or window closed is left out.
 //   2026-12-30 18:43 UTC  User: no offer of the download program with a Map tab download running. Leaving with one running asks the same question as for the plan view's queue; Reopen goes on with it.
 //   2026-12-31 02:14 UTC  User: Lift and shift tile opens from the plan view with its selected tiles.
+//   2026-12-31 02:33 UTC  Train paths moved with their tiles count as unsaved and are written by Save (SavePaths).
 
 using System;
 using System.Collections.Generic;
@@ -1045,7 +1046,7 @@ namespace Orts.Viewer3D.Processes
 
         /// <summary>Right-click menu for objects in the 3D view.</summary>
         /// <summary>Unsaved changes: .w objects plus sound sources (.ws).</summary>
-        static int UnsavedCount => WorldEdits.EditedObjectCount + WorldSoundEdits.EditedCount + TurntableEdits.EditedCount + TdbSession.UnsavedCount + (ObjectSelection.SplinesDirty ? 1 : 0) + ORE.TerrainSession.UnsavedCount + ORE.ConsistTool.UnsavedCount;
+        static int UnsavedCount => WorldEdits.EditedObjectCount + WorldSoundEdits.EditedCount + TurntableEdits.EditedCount + TdbSession.UnsavedCount + (ObjectSelection.SplinesDirty ? 1 : 0) + ORE.TrackDb.PathEdits.Count + ORE.TerrainSession.UnsavedCount + ORE.ConsistTool.UnsavedCount;
 
         /// <summary>Object menu: pick a .sms file and add a sound source on the ground under the right click.</summary>
         void AddSoundSourceAtClick()
@@ -2163,7 +2164,7 @@ namespace Orts.Viewer3D.Processes
                 return false;
             var tsectionOk = SaveRouteTsection() && SaveSwitchShapes() && SaveOverlays(); // EXPERIMENTAL-SPIKESWITCH: SaveSwitchShapes
             var worldOk = tsectionOk && (!parts.Value.World || SaveWorld());
-            var otherOk = SaveSounds() & SaveTurntables() & SaveSplines() & SaveConsists() & (!parts.Value.Terrain || SaveTerrain());
+            var otherOk = SaveSounds() & SaveTurntables() & SaveSplines() & SavePaths() & SaveConsists() & (!parts.Value.Terrain || SaveTerrain());
             KeepQuadTree();
             var tdbOk = SaveTrackDatabase(offerReopen && worldOk && otherOk);
             var allOk = worldOk && otherOk && tdbOk;
@@ -2451,6 +2452,18 @@ namespace Orts.Viewer3D.Processes
             {
                 Trace.TraceWarning("ORE save: the quad tree (TD folder) was not written: {0}", error.Message);
             }
+        }
+
+        /// <summary>The train paths that went along with a tile shift.</summary>
+        bool SavePaths()
+        {
+            if (ORE.TrackDb.PathEdits.Count == 0) return true;
+            var (written, problems) = ORE.TrackDb.PathEdits.Save();
+            ORE.OreLog.Step("Save: " + written + " train paths written, each with a backup");
+            foreach (var problem in problems) Trace.TraceWarning("ORE save: train path {0}", problem);
+            if (problems.Count > 0)
+                ReportWindow.Show(GameForm, "ORE", "Not all train paths were saved:\r\n" + string.Join("\r\n", problems), System.Windows.Forms.MessageBoxIcon.Warning);
+            return problems.Count == 0;
         }
 
         /// <summary>P3: &lt;route&gt;\ORE-splines.dat (spike paths, so they can be edited again).</summary>

@@ -278,6 +278,7 @@ Change history:
 - 2026-12-31 01:49 UTC  Only the camera's tile and the 8 around it are loaded, without the distant mountains (Settings > Viewport > Load only the 9 nearest tiles; off = as Open Rails).
 - 2026-12-31 02:07 UTC  Lift and shift tile: joints are repaired with each move (tick). Names and lines of platforms, sidings and speed posts follow a move before the save.
 - 2026-12-31 02:14 UTC  Plan view, right-click > Lift and shift tiles: the selected tiles are moved together, in one Undo step.
+- 2026-12-31 02:33 UTC  Lift and shift tile: Move train paths too (tick), Bring paths along.
 
 ## Starting ORE
 
@@ -1330,6 +1331,10 @@ signals, forests and sounds, and its places in the track and road databases.
 - **TDB nodes**: every section, junction, end node and track item on the moved pieces goes along. Node numbers, links and signal
   links stay, so nothing needs a rebuild. Track into the next tile has a gap until that tile is moved by the same offsets; the
   window names the tiles that wait.
+- **Move train paths too** (tick; on when several tiles come from the plan view): each point of the .pat files goes with the track it lies on, in the
+  same Undo step. A point on no track goes with the tile it is in. Points that earlier moves left behind on tiles in the list are brought along.
+  Ctrl+S writes the files, each with a backup.
+- **Bring paths along**: only that last part, for tiles moved before without their paths. Do it before Finish shifting, which empties the list.
 - **Repair joints after each move** (tick, on): the moved tile's joints are repaired in the same Undo step: open ends where the
   next tile has not been moved, linked again once it has.
 - **Repair joints between tiles...**: all of them at once, for when the tick is off: after the last tile. Where moved track meets a tile that was not moved, both sides get an
@@ -1346,7 +1351,7 @@ signals, forests and sounds, and its places in the track and road databases.
   backups; a tile whose objects nearly all moved by the same distance was shifted. It shows what it found and asks before it adds them.
   No object is moved. It needs the backups; tiles that were finished are found too.
 - **Finish shifting...**: after the last tile, its save and the joint repair. Takes the marks off and empties the list.
-- **Not moved**: terrain and its textures, paths (.pat), activities, the start position in the .trk, markers, consists placed in
+- **Not moved**: terrain and its textures, activities, the start position in the .trk, markers, consists placed in
   ORE, and the start and end points of telegraph pole lines. Not while a spike path is being edited.
 
 ## Tools from the MSTS guide comparison
