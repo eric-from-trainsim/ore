@@ -1528,7 +1528,8 @@ items / active minutes (0 = off).
   and saved like the other values; the 3D view and the forest's selection box update after Apply.
   **File name of track**: type a shape's name, or choose it with **...**; also for track in the TDB / RDB. It is looked up in the route's
   SHAPES folder first, then in GLOBAL\SHAPES. Open Rails looks for track shapes in GLOBAL\SHAPES only, so one of the route is
-  written with the way there: `../../ROUTES/<route folder>/SHAPES/name.s`. A name in neither folder is refused.
+  written with the way there: `../../ROUTES/<route folder>/SHAPES/name.s`. The box shows the name only; hold the pointer on it to see which folder it is from. When both folders have the name,
+  choose the one of GLOBAL\SHAPES with **...**. A name in neither folder is refused.
   Track pieces have moving-table rows in the table (openrails\turntables.dat), changed while the piece is in the TDB: **Moving table**
   (No / Turntable / Transfer table) and, when it is one, **Animation** (matrix name in the shape, e.g. BRIDGE), **Shape index** (a new
   table takes the piece's own), **Diameter** and **Max angle** (degrees, empty = none) for a turntable or **Length**

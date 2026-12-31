@@ -63,7 +63,8 @@
 //                         User: Copy position and Copy position + rotation buttons (PoseClipboard.cs, as on the right-click menu).
 //   2026-12-31 04:47 UTC  User: as narrow as the Position window: moving table, car and forest values are rows of the property table, the table
 //                         offset rows are gone (the offsets come from the shape and stay as they are in turntables.dat). Copy Pos, Copy Pos/Rot,
-//                         Paste Pos/Rot. The "Applied" message stays. The file name of track can be a shape of the route (TrackShapeName.cs), in the TDB / RDB too; button ... .
+//                         Paste Pos/Rot. The "Applied" message stays.
+//   2026-12-31 04:56 UTC  User: the file name of track is shown without the way to it; the way is put in and kept silently. The file name of track can be a shape of the route (TrackShapeName.cs), in the TDB / RDB too; button ... .
 
 using System;
 using System.Collections.Generic;
@@ -342,19 +343,25 @@ namespace ORE
             }
         }
 
-        /// <summary>The file name with its end in view: a shape of the route starts with the way there.</summary>
+        /// <summary>The FileName behind the box: for track the box has the name only, without the way to a shape of the route.</summary>
+        string FileNameBehind = "";
+
         void ShowFileName(string name)
         {
-            EditFileName.Text = name;
-            EditFileName.Select(name.Length, 0);
-            FileTip.SetToolTip(EditFileName, name);
+            FileNameBehind = name;
+            var track = EditTarget?.Source is TrackObj;
+            EditFileName.Text = track ? BareName(name) : name;
+            FileTip.SetToolTip(EditFileName, !track || name.Length == 0 ? name : BareName(name) == name ? "From GLOBAL\\SHAPES" : "Not from GLOBAL\\SHAPES: a shape of the route");
         }
+
+        static string BareName(string name) => name.Substring(name.LastIndexOfAny(new[] { '/', '\\' }) + 1);
 
         /// <summary>The typed file name as the .w file gets it; for track the way to a shape of the route is put in. False = no such name.</summary>
         bool ReadFileName(EditorObject obj, out string name)
         {
             name = EditFileName.Text.Trim();
-            if (name == (obj.Source.FileName ?? "").Trim()) { name = obj.Source.FileName ?? ""; return true; }
+            // Not typed over: what is behind the box, which "..." may have changed.
+            if (name == (obj.Source is TrackObj ? BareName(FileNameBehind) : FileNameBehind).Trim()) { name = FileNameBehind; return true; }
             string problem = null;
             if (obj.Source is TrackObj) name = TrackShapeName.Resolve(name, Viewer.Simulator.RoutePath, out problem);
             else if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) problem = "Fix the red boxes";
@@ -708,7 +715,8 @@ namespace ORE
 
         static string HeaderText(EditorObject obj)
         {
-            var text = obj.ToString() + "   (" + obj.WorldFileName + ")";
+            var name = obj.Source is TrackObj ? obj.Source.FileName : null;
+            var text = (string.IsNullOrEmpty(name) ? obj.ToString() : obj.ToString().Replace(name, BareName(name))) + "   (" + obj.WorldFileName + ")";
             var tdb = TdbSession.StateText(obj);
             if (tdb != null)
                 text += "   " + tdb;
