@@ -715,13 +715,24 @@ namespace Orts.Viewer3D
             VertexBufferBindings = new[] { new VertexBufferBinding(PatchVertexBuffer), new VertexBufferBinding(GetDummyVertexBuffer(viewer.GraphicsDevice)) };
         }
 
+        /// <summary>ORE editor: changed vertices, for the next time the patch is drawn. The render thread uploads them: another thread would wait
+        /// for the graphics card at every patch.</summary>
+        VertexPositionNormalTexture[] EditorVertices;
+
+        [CallOnThread("Render")]
+        internal void EditorUpload()
+        {
+            var vertices = System.Threading.Interlocked.Exchange(ref EditorVertices, null);
+            if (vertices != null) PatchVertexBuffer.SetData(vertices);
+        }
+
         /// <summary>ORE editor: heights and light again, from the present heights of the tile. The rest of the patch stays.</summary>
         [CallOnThread("Updater")]
         internal void EditorFollow(Tile tile, ulong look)
         {
             Tile = tile;
             Patch = tile.GetPatch(PatchX, PatchZ);
-            PatchVertexBuffer.SetData(GetVertices(out AverageElevation));
+            EditorVertices = GetVertices(out AverageElevation);
             EditorLook = look;
             Tile = null;
             Patch = null;
@@ -741,6 +752,7 @@ namespace Orts.Viewer3D
 
         public override void Draw(GraphicsDevice graphicsDevice)
         {
+            if (EditorVertices != null) EditorUpload();
             graphicsDevice.SetVertexBuffers(VertexBufferBindings);
             graphicsDevice.Indices = PatchIndexBuffer ?? SharedPatchIndexBuffers[PatchSampleCount];
             graphicsDevice.DrawIndexedPrimitives(PrimitiveType.TriangleList, baseVertex: 0, startIndex: 0, PatchPrimitiveCount);
