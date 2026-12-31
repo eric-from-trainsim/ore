@@ -1,8 +1,15 @@
-# ORE build 143
+# ORE build 144
 
-**ORE-143.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-144.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-New since build 142:
+New since build 143:
+- Terrain > Height, Cut and fill: three preset buttons. A click fills in the saved values, Ctrl + click saves the current ones. The brush has three of its own. Values and button names are in Settings > Presets.
+- Cut and fill: "Ballast below rail" can be negative (down to -3 m), for ground above the rail.
+- Terrain > Materials, Paint along selected: the texture can follow the heading of the line or the direction of the object, turn by an angle you type, and be larger or smaller. ORE writes turned copies of the texture in the route's TERRTEX folder; they belong to the route.
+- Not yet tried in the 3D view or in Open Rails: painting with turned textures. Use a copy of your route.
+- The user guide is not updated for this build.
+
+New in build 143:
 - Edit window (F2) is as narrow as the Position window (F5). The values of moving tables, car spawners and forests are rows of the table; the table offsets are no longer shown and stay as they are.
 - Edit window (F2): Copy Pos, Copy Pos/Rot and Paste Pos/Rot.
 - The file name of track can be a shape in the route's SHAPES folder, typed or chosen with the button "...", also while the track is in the track database. ORE writes the path that Open Rails needs.
@@ -55,6 +62,6 @@ New in build 136:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The source of build 143 is commit 3dfd0b2 (branch claude/f2-static-detail-level); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The source of build 144 is commit e8d84cc (branch claude/project-thread-z6k5ua); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
-SHA256 of ORE-143.zip: 0e919088a018c6d21826467712bec2e9caa6b5d63baaf3653df41516af47a44d
+SHA256 of ORE-144.zip: cb9e28b2c854f1a8342dab92b541e6d17d091006b1eba7c2af99b9a2af7b1f35
