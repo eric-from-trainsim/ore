@@ -1,10 +1,17 @@
-# ORE build 145
+# ORE build 147
 
-**ORE-145.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**, also in the program's Reference folder), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
+**ORE-147.zip** is the program, ready to run. The user guide is there as a PDF (**ORE-User-Guide.pdf**), for e-readers (**ORE-User-Guide.epub**) and as text with pictures (**ORE-User-Guide.zip**). This is a beta: keep a copy of your route before you edit it.
 
-The user guide was updated for build 146 on 2026-12-31. The program here is build 145, so one thing in the guide is not in it yet: Shift+Y, cut and fill inside the brush. The PDF in the program's Reference folder is the older guide.
+The user guide describes build 146. This zip has no Reference folder (guide, KEYS.md, test script): take the guide from here.
 
-New since build 144:
+New in build 147:
+- ORE-ConsistEditor.exe, an editor for consists.
+
+New in build 146:
+- Terrain brush: Shift+Y makes the cut or fill for the track inside the brush, with the values of the pane. One Undo step.
+- Changed ground shows at once, the ground at the brush or selection first.
+
+New in build 145:
 - Fixed: Paint along selected with several objects, or on ground with paint already, could erase or skip parts. Open Rails draws 5 materials on a 128 m patch, and every direction of a texture is one. ORE now counts the materials that are there, takes the nearest direction when a patch has no room for another, and tells when a patch has too many materials.
 
 New in build 144:
@@ -63,6 +70,6 @@ New in build 136:
 
 The program is not signed, so Windows can show a warning at the first start.
 
-License: GPL 3 or later. The source of build 145 is commit a1f1048 (now in branch main); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
+License: GPL 3 or later. The source of build 147 will follow in branch main, which is at build 146 now (commit 6713c1c); licenses of the libraries are in THIRD-PARTY-NOTICES.txt.
 
-SHA256 of ORE-145.zip: 34ca083172aafc08f411e829bfd11627bc61bb930d4f6dd0b363c9254d354794
+SHA256 of ORE-147.zip: d96f5489dc6b2017a2e632cd273f2c4e0467a132ef79db160c0dde862db087f6
