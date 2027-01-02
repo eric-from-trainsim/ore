@@ -49,6 +49,16 @@ namespace ORE
         public ShapeSwitches Switches(ViewedShape shape) => Switched.TryGetValue(shape, out var s) ? s : Switched[shape] = new ShapeSwitches();
     }
 
+
+    /// <summary>A floating label projected from a 3D point inside ShapeView (ORTS F6/F7 style).</summary>
+    public sealed class ViewLabel
+    {
+        public Vector3 Position;
+        public string Text = "";
+    }
+
+
+
     /// <summary>Draws the files of the shape viewer. UI thread only.</summary>
     public sealed class ShapeView : Control
     {
@@ -72,6 +82,8 @@ namespace ORE
         bool sideBySide, showGrid = true, bothSides, wireframe;
         float brightness = 1, shade = 0.45f;
 
+
+
         // Camera: round Centre at Distance; yaw 0 looks at the front of a vehicle.
         Vector3 Centre;
         float Yaw = 0.6f, Pitch = 0.3f, Distance = 20;
@@ -82,7 +94,10 @@ namespace ORE
         /// <summary>The picture was changed by the mouse or the keys, or a texture came in.</summary>
         public event Action Changed;
 
-        static readonly SamplerState Repeat = Sampler(TextureAddressMode.Wrap), Mirror = Sampler(TextureAddressMode.Mirror), Clamp = Sampler(TextureAddressMode.Clamp);
+        /// <summary>When true, left-drag pans horizontally instead of orbiting in 3D.</summary>
+        public bool LockRotation { get; set; }
+
+        SamplerState Repeat, Mirror, Clamp;
         static SamplerState Sampler(TextureAddressMode mode) => new SamplerState { AddressU = mode, AddressV = mode, AddressW = mode, Filter = TextureFilter.Anisotropic, MaxAnisotropy = 8 };
 
         /// <summary>samples = anti-aliasing samples (0, 2, 4, 8).</summary>
@@ -239,9 +254,15 @@ namespace ORE
                     Found[key] = file;
                     if (file.Length > 0 && !Textures.ContainsKey(file) && !Waiting.Contains(file)) Waiting.Enqueue(file);
                 }
+            if (Effect != null && !Effect.IsDisposed) Effect.Texture = White;
+            if (Device != null && !Device.IsDisposed) Device.Textures[0] = null;
             var used = new HashSet<string>(Found.Values, StringComparer.OrdinalIgnoreCase);
             foreach (var gone in Textures.Keys.Where(k => !used.Contains(k)).ToList()) { Textures[gone]?.Dispose(); Textures.Remove(gone); }
-            if (Waiting.Count > 0) Loader.Start();
+            if (Waiting.Count > 0)
+            {
+                LoadTextures();
+                if (Waiting.Count > 0) Loader.Start();
+            }
             Changed?.Invoke();
         }
 
@@ -280,6 +301,9 @@ namespace ORE
         public float Brightness { get => brightness; set { brightness = value; Invalidate(); } }
         /// <summary>Grey of the background, 0 to 1.</summary>
         public float Shade { get => shade; set { shade = value; Invalidate(); } }
+
+        /// <summary>Uses flat orthographic projection (no perspective/fisheye distortion).</summary>
+        public bool Orthographic { get; set; }
         #endregion
 
         #region Camera
@@ -306,6 +330,12 @@ namespace ORE
             {
                 var box = Box;
                 var far = Vector3.Distance(Eye, (box.Min + box.Max) / 2) + (box.Max - box.Min).Length() + 50;
+                if (Orthographic)
+                {
+                    float orthoHeight = Math.Max(1f, 2f * Distance * (float)Math.Tan(FieldOfView / 2f));
+                    float orthoWidth = orthoHeight * Aspect;
+                    return Matrix.CreateOrthographic(orthoWidth, orthoHeight, -500f, far);
+                }
                 return Matrix.CreatePerspectiveFieldOfView(FieldOfView, Aspect, Math.Max(0.01f, Math.Min(Distance * 0.02f, 0.5f)), far);
             }
         }
@@ -333,6 +363,30 @@ namespace ORE
         }
 
         public void LookFrom(float yaw, float pitch) { Yaw = yaw; Pitch = pitch; Fit(); }
+
+        /// <summary>Captures the current camera state so edits can preserve zoom and scroll.</summary>
+        public (float Yaw, float Pitch, Vector3 Centre, float Distance) CaptureCamera() =>
+            (Yaw, Pitch, Centre, Distance);
+
+        /// <summary>Restores a previously captured camera state.</summary>
+        public void RestoreCamera((float Yaw, float Pitch, Vector3 Centre, float Distance) state)
+        {
+            Yaw = state.Yaw;
+            Pitch = state.Pitch;
+            Centre = state.Centre;
+            Distance = MathHelper.Clamp(state.Distance, 0.05f, 20000f);
+            Invalidate();
+        }
+
+        /// <summary>Sets orbit angle, focal point, and distance directly without fitting the whole scene.</summary>
+        public void LookAt(float yaw, float pitch, Vector3 centre, float distance)
+        {
+            Yaw = yaw;
+            Pitch = pitch;
+            Centre = centre;
+            Distance = MathHelper.Clamp(distance, 0.05f, 20000f);
+            Invalidate();
+        }
 
         void Orbit(float yaw, float pitch)
         {
@@ -365,18 +419,18 @@ namespace ORE
             var far = view.Unproject(new Vector3(at.X, at.Y, 1), Projection, View, Matrix.Identity);
             var best = float.MaxValue;
             foreach (var (p, world, shape, off) in AllPieces)
+            {
+                Ray Seen(Matrix place)
                 {
-                    Ray Seen(Matrix place)
-                    {
-                        var back = Matrix.Invert(place);
-                        var from = Vector3.Transform(near, back);
-                        return new Ray(from, Vector3.Normalize(Vector3.Transform(far, back) - from));
-                    }
-                    var ray = Seen(world);
-                    if (!off.Moves && ray.Intersects(shape.Box) == null) continue;
-                    var v = shape.Vertices;
-                    foreach (var part in shape.Parts.Where(x => Visible_(x, off)))
-                    {
+                    var back = Matrix.Invert(place);
+                    var from = Vector3.Transform(near, back);
+                    return new Ray(from, Vector3.Normalize(Vector3.Transform(far, back) - from));
+                }
+                var ray = Seen(world);
+                if (!off.Moves && ray.Intersects(shape.Box) == null) continue;
+                var v = shape.Vertices;
+                foreach (var part in shape.Parts.Where(x => Visible_(x, off)))
+                {
                     if (off.Moves) ray = Seen(off.At(part.Node) * world);
                     if (ray.Intersects(part.Box) == null) continue;
                     for (var i = part.First; i + 2 < part.First + part.Count; i += 3)
@@ -394,8 +448,8 @@ namespace ORE
                         var t = Vector3.Dot(e2, q) / d;
                         if (t > 0 && t < best) best = t;
                     }
-                    }
                 }
+            }
             if (best == float.MaxValue) return false;
             var eye = Eye;
             Centre = near + Vector3.Normalize(far - near) * best;
@@ -425,7 +479,8 @@ namespace ORE
             float dx = e.X - Last.X, dy = e.Y - Last.Y;
             if (dx == 0 && dy == 0) return;
             Last = e.Location;
-            if (Dragging == MouseButtons.Left && ModifierKeys != Keys.Shift) Orbit(dx * 0.008f, dy * 0.008f);
+            if (Dragging == MouseButtons.Left && ModifierKeys != Keys.Shift && !LockRotation) Orbit(dx * 0.008f, dy * 0.008f);
+            else if (LockRotation) MoveFocus(-dx, 0);
             else MoveFocus(-dx, dy);
         }
 
@@ -452,13 +507,25 @@ namespace ORE
             var x = e.KeyCode == Keys.Left ? -1 : e.KeyCode == Keys.Right ? 1 : 0;
             var y = e.KeyCode == Keys.Up ? 1 : e.KeyCode == Keys.Down ? -1 : 0;
             e.Handled = true;
-            if (x != 0 || y != 0) { if (e.Shift) MoveFocus(x * 20, y * 20); else Orbit(-x * 0.08f, y * 0.08f); }
+            if (x != 0 || y != 0)
+            {
+                if (LockRotation) MoveFocus(x * 20, 0);
+                else if (e.Shift) MoveFocus(x * 20, y * 20);
+                else Orbit(-x * 0.08f, y * 0.08f);
+            }
             else if (e.KeyCode == Keys.PageUp || e.KeyCode == Keys.Add || e.KeyCode == Keys.Oemplus) Zoom(1);
             else if (e.KeyCode == Keys.PageDown || e.KeyCode == Keys.Subtract || e.KeyCode == Keys.OemMinus) Zoom(-1);
             else if (e.KeyCode == Keys.F || e.KeyCode == Keys.Home) Fit();
             else e.Handled = false;
             base.OnKeyDown(e);
         }
+            /// <summary>Moves the camera focal point along Z without changing orbit or zoom.</summary>
+            public void FocusAlongZ(float z)
+            {
+                Centre = new Vector3(Centre.X, Centre.Y, z);
+                Invalidate();
+            }
+        
         #endregion
 
         #region Drawing
@@ -471,13 +538,23 @@ namespace ORE
                 var adapter = GraphicsAdapter.DefaultAdapter;
                 Device = new GraphicsDevice(adapter, adapter.IsProfileSupported(GraphicsProfile.HiDef) ? GraphicsProfile.HiDef : GraphicsProfile.Reach, new PresentationParameters
                 {
-                    DeviceWindowHandle = Handle, BackBufferWidth = Math.Max(1, Width), BackBufferHeight = Math.Max(1, Height), IsFullScreen = false,
-                    BackBufferFormat = SurfaceFormat.Color, DepthStencilFormat = DepthFormat.Depth24Stencil8, MultiSampleCount = Samples, PresentationInterval = PresentInterval.Immediate,
+                    DeviceWindowHandle = Handle,
+                    BackBufferWidth = Math.Max(1, Width),
+                    BackBufferHeight = Math.Max(1, Height),
+                    IsFullScreen = false,
+                    BackBufferFormat = SurfaceFormat.Color,
+                    DepthStencilFormat = DepthFormat.Depth24Stencil8,
+                    MultiSampleCount = Samples,
+                    PresentationInterval = PresentInterval.Immediate,
                 });
                 Effect = new AlphaTestEffect(Device) { VertexColorEnabled = true };
                 Lines = new BasicEffect(Device) { VertexColorEnabled = true };
                 White = new Texture2D(Device, 1, 1);
                 White.SetData(new[] { XnaColor.White });
+                Repeat = Sampler(TextureAddressMode.Wrap);
+                Mirror = Sampler(TextureAddressMode.Mirror);
+                Clamp = Sampler(TextureAddressMode.Clamp);
+                Sprites = new SpriteBatch(Device);
                 return true;
             }
             catch (Exception error)
@@ -495,6 +572,11 @@ namespace ORE
             Buffers.Clear();
             foreach (var t in Textures.Values) t?.Dispose();
             Textures.Clear();
+            ClearLabelTextures();
+            Sprites?.Dispose();
+            Sprites = null;
+            Repeat?.Dispose(); Mirror?.Dispose(); Clamp?.Dispose();
+            Repeat = Mirror = Clamp = null;
             Effect?.Dispose(); Lines?.Dispose(); White?.Dispose(); Device?.Dispose();
             Effect = null; Lines = null; White = null; Device = null;
         }
@@ -589,7 +671,11 @@ namespace ORE
             }
             DrawMarked(view, projection);
             if (MarkerUntil > 0) DrawMarker(view, projection);
+            if (Labels.Count > 0) DrawLabels(view, projection);
+
             Device.RasterizerState = RasterizerState.CullCounterClockwise;
+
+
         }
 
         /// <summary>Draws the solid parts, or the see-through edges of the blended ones.</summary>
@@ -683,5 +769,111 @@ namespace ORE
             DrawLines(lines, view, projection, DepthStencilState.None);
         }
         #endregion
+
+        readonly List<ViewLabel> Labels = new List<ViewLabel>();
+        readonly Dictionary<string, Texture2D> LabelTextures = new Dictionary<string, Texture2D>(StringComparer.Ordinal);
+        SpriteBatch Sprites;
+        bool showLabels = true;
+        public bool ShowLabels { get => showLabels; set { if (showLabels == value) return; showLabels = value; Invalidate(); } }
+
+        public void SetLabels(IEnumerable<ViewLabel> labels)
+        {
+            Labels.Clear();
+            if (labels != null) Labels.AddRange(labels);
+            ClearLabelTextures();
+            Invalidate();
+        }
+
+        void ClearLabelTextures()
+        {
+            foreach (var t in LabelTextures.Values) t?.Dispose();
+            LabelTextures.Clear();
+        }
+
+        void DrawLabels(Matrix view, Matrix projection)
+        {
+            if (Sprites == null || Device == null || Device.IsDisposed) return;
+            var vp = Device.Viewport;
+
+            Sprites.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, RasterizerState.CullNone);
+            foreach (var label in Labels)
+            {
+                if (string.IsNullOrEmpty(label.Text)) continue;
+                var screen = vp.Project(label.Position, projection, view, Matrix.Identity);
+                if (screen.Z < 0f || screen.Z > 1f) continue;
+
+                var tex = GetLabelTexture(label.Text);
+                if (tex == null) continue;
+
+                float x = (float)Math.Round(screen.X - tex.Width / 2f);
+                float y = (float)Math.Round(screen.Y - tex.Height);
+                if (x + tex.Width < 0 || x > Width || y + tex.Height < 0 || y > Height) continue;
+
+                Sprites.Draw(tex, new Vector2(x, y), XnaColor.White);
+            }
+            Sprites.End();
+
+            Device.DepthStencilState = DepthStencilState.Default;
+            Device.BlendState = BlendState.Opaque;
+        }
+
+        Texture2D GetLabelTexture(string text)
+        {
+            if (LabelTextures.TryGetValue(text, out var existing) && !existing.IsDisposed)
+                return existing;
+
+            using var font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            Size measured;
+            using (var probe = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(probe))
+            {
+                var sz = g.MeasureString(text, font);
+                measured = new Size((int)Math.Ceiling(sz.Width) + 10, (int)Math.Ceiling(sz.Height) + 4);
+            }
+
+            using var bmp = new Bitmap(measured.Width, measured.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.FromArgb(205, 32, 32, 32));
+                using var border = new Pen(Color.FromArgb(230, 180, 180, 180));
+                g.DrawRectangle(border, 0, 0, bmp.Width - 1, bmp.Height - 1);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                g.DrawString(text, font, Brushes.White, new RectangleF(0, 0, bmp.Width, bmp.Height), fmt);
+            }
+
+            var rect = new Rectangle(0, 0, bmp.Width, bmp.Height);
+            var data = bmp.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            var bytes = new byte[Math.Abs(data.Stride) * bmp.Height];
+            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            bmp.UnlockBits(data);
+
+            // GDI+ Format32bppArgb is BGRA in memory; swap R/B for MonoGame SurfaceFormat.Color (RGBA).
+            for (int i = 0; i < bytes.Length; i += 4)
+            {
+                byte b = bytes[i];
+                bytes[i] = bytes[i + 2];
+                bytes[i + 2] = b;
+            }
+
+            var tex = new Texture2D(Device, bmp.Width, bmp.Height, false, SurfaceFormat.Color);
+            tex.SetData(bytes);
+            LabelTextures[text] = tex;
+            return tex;
+        }
+
+        /// <summary>Returns the world Z coordinate on the X=0 plane under the pointer, or null.</summary>
+        public float? WorldZAt(Point at)
+        {
+            if (Width < 1 || Height < 1) return null;
+            var vp = new Viewport(0, 0, Width, Height);
+            var near = vp.Unproject(new Vector3(at.X, at.Y, 0f), Projection, View, Matrix.Identity);
+            var far = vp.Unproject(new Vector3(at.X, at.Y, 1f), Projection, View, Matrix.Identity);
+            var dir = far - near;
+            if (Math.Abs(dir.X) < 1e-6f) return null;
+            float t = -near.X / dir.X;
+            if (t < 0f) return null;
+            return near.Z + dir.Z * t;
+        }
     }
 }

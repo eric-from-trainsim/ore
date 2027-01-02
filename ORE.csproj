@@ -264,6 +264,11 @@
     <!-- The shape viewer by itself (Viewport\ShapeViewerProgram.cs). -->
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)" AppHostDestinationPath="$(OutDir)..\ORE-ShapeViewer.exe" AppBinaryName="Libraries\ORE.dll" IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')" WindowsGraphicalUserInterface="true" />
     <Delete Files="$(OutDir)ORE.exe" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+				 AppHostDestinationPath="$(OutDir)..\ORE-ConsistEditor.exe"
+				 AppBinaryName="Libraries\ORE.dll"
+				 IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+				 WindowsGraphicalUserInterface="true" />
   </Target>
 
 </Project>

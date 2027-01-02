@@ -47,6 +47,12 @@ namespace ORE
                 ShapeViewerProgram.Run(args);
                 return;
             }
+            if (ORE.ConsistEditor.ConsistEditorProgram.IsThis)
+            {
+                ORE.ConsistEditor.ConsistEditorProgram.Run(args);
+                return;
+            }
+
             OreLog.Start();
             DebugLog.Refresh();
             LogCleanup.Start();

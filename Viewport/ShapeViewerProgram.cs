@@ -81,6 +81,7 @@ namespace ORE
             {
                 // From here on: what the readers of the settings say has nothing to do with shapes.
                 Trace.Listeners.Add(new ShapeViewerLog.Rest());
+                ShapeViewerLog.Write("Started");
                 window.Shown += (s, e) => { if (file != null) window.Open(file); else window.Start(); };
                 Application.Run(window);
             }
@@ -121,7 +122,10 @@ namespace ORE
         static readonly HashSet<string> Said = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         static bool begun;
         public static string Folder;
-        public static string FilePath => Path.Combine(Folder ?? OreLog.Folder(), "ORE-ShapeViewer.txt");
+        static readonly string Stamp = DateTime.Now.ToString("yyyyMMdd-HHmm", CultureInfo.InvariantCulture);
+        public static string FilePrefix = "ORE-ShapeViewer";
+        public static string FilePath => Path.Combine(Folder ?? OreLog.Folder(), $"{FilePrefix}-{Stamp}.txt");
+
 
         /// <summary>Lines about one file; each is written once as long as the program runs. A file that is all right is not named.</summary>
         public static void Problems(string file, IEnumerable<string> lines)

@@ -1,0 +1,6 @@
+<!-- Add inside <Target Name="RootExe" AfterTargets="Build"> in ORE.csproj -->
+<CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+               AppHostDestinationPath="$(OutDir)..\ORE-ConsistEditor.exe"
+               AppBinaryName="Libraries\ORE.dll"
+               IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+               WindowsGraphicalUserInterface="true" />
